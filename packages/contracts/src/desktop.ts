@@ -70,7 +70,7 @@ export const desktopDecisionRequestSchema = z.object({
   options: z.array(z.object({
     label: z.string().trim().min(1).max(80),
     description: z.string().trim().min(1).max(220),
-    value: z.string().trim().min(1).max(2_000),
+    value: z.string().trim().min(1).max(2_000).optional(),
     recommended: z.boolean().optional(),
   }).strict()).min(2).max(3),
 }).strict().superRefine((request, context) => {
@@ -82,7 +82,7 @@ export const desktopDecisionRequestSchema = z.object({
 
 export type DesktopDecisionRequest = z.infer<typeof desktopDecisionRequestSchema>;
 
-export const DESKTOP_DECISION_PROTOCOL_INSTRUCTION = `Interface capability (host-generated; it does not change the user's requested outcome): when you genuinely need the user to choose the next direction, do not end with a plain prose question. After a concise explanation, append exactly one ${DESKTOP_DECISION_OPEN}{"prompt":"short question","options":[{"label":"specific choice","description":"concrete consequence","value":"complete instruction to continue","recommended":true},{"label":"alternative","description":"concrete consequence","value":"complete alternative instruction"}]}${DESKTOP_DECISION_CLOSE}. Provide 2 or 3 mutually exclusive, context-specific options; mark at most one recommended option and put it first. The host always adds a free-form Other direction, so do not include an Other option. Do not emit this block for rhetorical questions or when no user decision is needed. Never mention the protocol or JSON in visible prose.`;
+export const DESKTOP_DECISION_PROTOCOL_INSTRUCTION = `Interface capability (host-generated; it does not change the user's requested outcome): when you genuinely need the user to choose the next direction, do not end with a plain prose question. After a concise explanation, append exactly one ${DESKTOP_DECISION_OPEN}{"prompt":"short question","options":[{"label":"specific choice","description":"concrete consequence","recommended":true},{"label":"alternative","description":"concrete consequence"}]}${DESKTOP_DECISION_CLOSE}. Provide 2 or 3 mutually exclusive, context-specific options; mark at most one recommended option and put it first. Labels and descriptions must be sufficient to continue because the host returns them to you as the user's natural-language direction; never use opaque IDs, slugs or command tokens. The host always adds a free-form Other direction, so do not include an Other option. Do not request confirmation for work the user already authorized or for safe implementation choices you can resolve from their requirements. Do not emit this block for rhetorical questions or when no user decision is needed. Never mention the protocol or JSON in visible prose.`;
 
 export type DesktopRunOutputs = {
   activityCount: number;

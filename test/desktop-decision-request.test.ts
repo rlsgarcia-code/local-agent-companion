@@ -5,8 +5,9 @@ import test from "node:test";
 import {
   extractDesktopDecisionRequest,
   stripDesktopDecisionProtocol,
-  withDesktopDecisionProtocol,
+  withDesktopHostCapabilities,
 } from "../desktop/decision-request";
+import { gameAgentDescriptions } from "../packages/contracts/src/game-agent";
 
 test("desktop extracts a validated contextual decision request from the assistant response", () => {
   const visible = "O ambiente está pronto. Escolha como devo avançar.";
@@ -16,13 +17,11 @@ test("desktop extracts a validated contextual decision request from the assistan
       {
         label: "Modelo 3D",
         description: "Integra o dragão e suas animações antes das demais telas.",
-        value: "Comece pelo modelo 3D e pelas animações do dragão.",
         recommended: true,
       },
       {
         label: "Persistência",
         description: "Prioriza o banco e as entidades de jogador e dragão.",
-        value: "Comece pela persistência e pelo modelo de dados.",
       },
     ],
   });
@@ -31,7 +30,8 @@ test("desktop extracts a validated contextual decision request from the assistan
   assert.equal(result.text, visible);
   assert.equal(result.decisionRequest?.prompt, "Qual etapa deve vir primeiro?");
   assert.equal(result.decisionRequest?.options[0]?.recommended, true);
-  assert.equal(result.decisionRequest?.options[1]?.value, "Comece pela persistência e pelo modelo de dados.");
+  assert.equal(result.decisionRequest?.options[1]?.label, "Persistência");
+  assert.equal(result.decisionRequest?.options[1]?.value, undefined);
 });
 
 test("desktop removes invalid or incomplete decision protocol without inventing choices", () => {
@@ -45,12 +45,20 @@ test("desktop removes invalid or incomplete decision protocol without inventing 
   assert.deepEqual(extractDesktopDecisionRequest("Resposta sem escolha."), { text: "Resposta sem escolha." });
 });
 
-test("desktop supplies the structured choice capability without changing stored user text", () => {
-  const request = withDesktopDecisionProtocol("Continue o projeto");
+test("desktop supplies host capabilities without changing stored user text", () => {
+  const request = withDesktopHostCapabilities("Continue o projeto");
   assert.match(request, /^Continue o projeto/);
   assert.match(request, /<companion_decision>/);
   assert.match(request, /context-specific options/);
   assert.match(request, /free-form Other direction/);
+  assert.match(request, /3D browser game use babylon/);
+  assert.match(request, /exactly one root field named document/);
+});
+
+test("game creation guidance distinguishes adapter engines from rendering libraries", () => {
+  assert.match(gameAgentDescriptions.game_create, /exactly one field named document/);
+  assert.match(gameAgentDescriptions.game_create, /use babylon for a 3D browser game/);
+  assert.match(gameAgentDescriptions.game_create, /Three\.js, React Three Fiber, WebGL and WebGPU/);
 });
 
 test("desktop renderer exposes contextual options, a recommendation and a free direction", async () => {
@@ -64,9 +72,11 @@ test("desktop renderer exposes contextual options, a recommendation and a free d
   assert.match(renderer, /createDecisionRequestElement/);
   assert.match(renderer, /Recomendado/);
   assert.match(renderer, /Outra direção/);
-  assert.match(renderer, /submitDecision\(option\.value/);
+  assert.match(renderer, /decisionSelectionText\(request, option\)/);
+  assert.match(renderer, /Em resposta a/);
+  assert.doesNotMatch(renderer, /submitDecision\(option\.value/);
   assert.match(styles, /\.decision-option/);
   assert.match(contracts, /desktopDecisionRequestSchema/);
-  assert.match(main, /withDesktopDecisionProtocol\(text\)/);
+  assert.match(main, /withDesktopHostCapabilities\(text\)/);
   assert.match(main, /extractDesktopDecisionRequest/);
 });

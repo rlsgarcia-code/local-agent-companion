@@ -372,7 +372,7 @@ function updateDecisionRequestElement(section, request, answered) {
     description.textContent = option.description;
     copy.append(title, description);
     button.append(mark, copy);
-    button.addEventListener("click", () => void submitDecision(option.value, section));
+    button.addEventListener("click", () => void submitDecision(decisionSelectionText(request, option), section));
     options.append(button);
   }
   const custom = document.createElement("div");
@@ -417,6 +417,10 @@ async function submitDecision(value, section) {
     section.classList.remove("submitting");
     render();
   }
+}
+
+function decisionSelectionText(request, option) {
+  return `Em resposta a "${request.prompt}", escolho "${option.label}". ${option.description}`;
 }
 
 function outputDescriptors(outputs) {

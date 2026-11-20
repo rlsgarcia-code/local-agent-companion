@@ -32,7 +32,7 @@ import { startInterfaceBroker, type InterfaceModelConfiguration } from "./interf
 import { configureManagedSearxng } from "./searxng-service";
 import { listDesktopWorkspaceDirectory, resolveDesktopWorkspaceFile } from "./workspace-browser";
 import { canAutoApproveDocker, isDockerSandboxApproval } from "./approval-policy";
-import { extractDesktopDecisionRequest, stripDesktopDecisionProtocol, withDesktopDecisionProtocol } from "./decision-request";
+import { extractDesktopDecisionRequest, stripDesktopDecisionProtocol, withDesktopHostCapabilities } from "./decision-request";
 import { fetchPublicOllamaCatalog, type PublicOllamaCatalog } from "../src/ollama-public-catalog";
 import { DEFAULT_WEB_RESEARCH_CONFIGURATION, webResearchConfiguration } from "@companion/client-sdk/contracts";
 import {
@@ -666,7 +666,7 @@ async function send(request: SendRequest): Promise<void> {
   try {
     const result = await runtime.run({
       thread: priorThread,
-      request: withDesktopDecisionProtocol(text),
+      request: withDesktopHostCapabilities(text),
       workspacePath: state.workspacePath,
       modelRoles: state.modelRoles,
       provider,
