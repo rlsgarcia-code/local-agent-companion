@@ -76,6 +76,13 @@ test("desktop state migrates a single model and persists role configuration", as
       text: "Validação ajustada.",
       createdAt: 2,
       executionSteps: [{ id: "s1", text: "Vou primeiro inspecionar o arquivo.", createdAt: 2 }],
+      decisionRequest: {
+        prompt: "Qual direção devo seguir?",
+        options: [
+          { label: "Testes", description: "Amplia a cobertura primeiro.", value: "Amplie os testes.", recommended: true },
+          { label: "Interface", description: "Prioriza o acabamento visual.", value: "Priorize a interface." }
+        ]
+      },
       outputs: {
         activityCount: 4,
         commandCount: 1,
@@ -99,6 +106,7 @@ test("desktop state migrates a single model and persists role configuration", as
     assert.equal(snapshot.dockerAutoApprove, true);
     assert.equal(snapshot.threads[0]?.messages[0]?.text, "Ajuste a validação");
     assert.equal(snapshot.threads[0]?.messages[1]?.executionSteps?.[0]?.text, "Vou primeiro inspecionar o arquivo.");
+    assert.equal(snapshot.threads[0]?.messages[1]?.decisionRequest?.options[0]?.label, "Testes");
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.changeCount, 2);
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.previewUrls[0], "http://127.0.0.1:43123/");
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.changes[0]?.path, "src/check.ts");

@@ -287,12 +287,14 @@ function renderConversation(thread, effect) {
   const existing = new Map([...el.conversation.querySelectorAll(".message")].map((node) => [node.dataset.messageId, node]));
   const existingStepGroups = new Map([...el.conversation.querySelectorAll(".run-steps")].map((node) => [node.dataset.messageId, node]));
   const existingOutputGroups = new Map([...el.conversation.querySelectorAll(".message-outputs")].map((node) => [node.dataset.messageId, node]));
+  const existingDecisionGroups = new Map([...el.conversation.querySelectorAll(".decision-request")].map((node) => [node.dataset.messageId, node]));
   const desiredIds = new Set(messages.map((message) => message.id));
   for (const [id, node] of existing) if (!desiredIds.has(id)) node.remove();
   for (const [id, node] of existingStepGroups) if (!desiredIds.has(id)) node.remove();
   for (const [id, node] of existingOutputGroups) if (!desiredIds.has(id)) node.remove();
+  for (const [id, node] of existingDecisionGroups) if (!desiredIds.has(id)) node.remove();
   let position = el.welcome.nextSibling;
-  for (const message of messages) {
+  for (const [messageIndex, message] of messages.entries()) {
     const steps = message.role === "assistant" && Array.isArray(message.executionSteps) ? message.executionSteps : [];
     let stepGroup = existingStepGroups.get(message.id);
     if (steps.length) {
@@ -308,6 +310,16 @@ function renderConversation(thread, effect) {
     updateMessageElement(article, message);
     if (article !== position) el.conversation.insertBefore(article, position);
     position = article.nextSibling;
+    let decision = existingDecisionGroups.get(message.id);
+    if (message.role === "assistant" && message.decisionRequest) {
+      if (!decision) decision = createDecisionRequestElement(message.id);
+      const answered = messages.slice(messageIndex + 1).some((candidate) => candidate.role === "user");
+      updateDecisionRequestElement(decision, message.decisionRequest, answered);
+      if (decision !== position) el.conversation.insertBefore(decision, position);
+      position = decision.nextSibling;
+    } else {
+      decision?.remove();
+    }
     let outputs = existingOutputGroups.get(message.id);
     if (message.role === "assistant" && message.outputs && outputDescriptors(message.outputs).length) {
       if (!outputs) outputs = createMessageOutputsElement(message.id);
@@ -319,6 +331,92 @@ function renderConversation(thread, effect) {
     }
   }
   applyConversationEffect(effect);
+}
+
+function createDecisionRequestElement(messageId) {
+  const section = document.createElement("section");
+  section.className = "decision-request";
+  section.dataset.messageId = messageId;
+  section.setAttribute("aria-label", "Escolha a próxima direção");
+  return section;
+}
+
+function updateDecisionRequestElement(section, request, answered) {
+  const unavailable = answered || appState.snapshot.running || appState.snapshot.workspaceRun?.busy;
+  const signature = `${JSON.stringify(request)}:${unavailable}:${answered}`;
+  if (section.dataset.signature === signature) return;
+  section.dataset.signature = signature;
+  section.classList.toggle("answered", answered);
+  const eyebrow = paragraph(answered ? "DIREÇÃO RESPONDIDA" : "ESCOLHA A DIREÇÃO", "decision-eyebrow");
+  const prompt = document.createElement("h4");
+  prompt.textContent = request.prompt;
+  const options = document.createElement("div");
+  options.className = "decision-options";
+  for (const [index, option] of request.options.entries()) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "decision-option";
+    button.disabled = unavailable;
+    const mark = document.createElement("span");
+    mark.className = "decision-option-mark";
+    mark.textContent = String(index + 1);
+    const copy = document.createElement("span");
+    const title = document.createElement("strong");
+    title.textContent = option.label;
+    if (option.recommended) {
+      const recommended = document.createElement("em");
+      recommended.textContent = "Recomendado";
+      title.append(recommended);
+    }
+    const description = document.createElement("small");
+    description.textContent = option.description;
+    copy.append(title, description);
+    button.append(mark, copy);
+    button.addEventListener("click", () => void submitDecision(option.value, section));
+    options.append(button);
+  }
+  const custom = document.createElement("div");
+  custom.className = "decision-custom";
+  const customToggle = document.createElement("button");
+  customToggle.type = "button";
+  customToggle.className = "decision-custom-toggle";
+  customToggle.textContent = "＋ Outra direção";
+  customToggle.disabled = unavailable;
+  const customForm = document.createElement("form");
+  customForm.className = "decision-custom-form hidden";
+  const input = document.createElement("textarea");
+  input.rows = 2;
+  input.maxLength = 2_000;
+  input.placeholder = "Diga o que deve ser priorizado ou como o alvo deve mudar…";
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.textContent = "Enviar direção";
+  customForm.append(input, submit);
+  customToggle.addEventListener("click", () => {
+    customToggle.classList.add("hidden");
+    customForm.classList.remove("hidden");
+    input.focus();
+  });
+  customForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (input.value.trim()) void submitDecision(input.value.trim(), section);
+  });
+  custom.append(customToggle, customForm);
+  section.replaceChildren(eyebrow, prompt, options, custom);
+}
+
+async function submitDecision(value, section) {
+  if (!value || appState.snapshot.running || appState.snapshot.workspaceRun?.busy || section.classList.contains("submitting")) return;
+  section.classList.add("submitting");
+  section.querySelectorAll("button, textarea").forEach((control) => { control.disabled = true; });
+  el.prompt.value = value;
+  resizePrompt();
+  try {
+    await send();
+  } finally {
+    section.classList.remove("submitting");
+    render();
+  }
 }
 
 function outputDescriptors(outputs) {
@@ -1490,4 +1588,13 @@ function formatBytes(value) { if (!value) return ""; const units = ["B", "KB", "
 function relativeTime(value) { const minutes = Math.floor((Date.now() - value) / 60000); if (minutes < 1) return "agora"; if (minutes < 60) return `${minutes} min`; const hours = Math.floor(minutes / 60); if (hours < 24) return `${hours} h`; return new Date(value).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }); }
 function paragraph(text, className) { const node = document.createElement("p"); node.textContent = text; if (className) node.className = className; return node; }
 function activityIcon(kind) { return ({ context: "⌁", read: "▤", search: "⌕", edit: "✎", command: ">_", thinking: "◇", verification: "✓" })[kind] || "·"; }
-function stripProtocolMarkers(value) { return String(value || "").replace(/<\/?tool_call>/gi, ""); }
+function stripProtocolMarkers(value) {
+  let text = String(value || "").replace(/<\/?tool_call>/gi, "");
+  const marker = "<companion_decision>";
+  const start = text.indexOf(marker);
+  if (start >= 0) return text.slice(0, start).trimEnd();
+  for (let length = marker.length - 1; length > 0; length--) {
+    if (text.endsWith(marker.slice(0, length))) return text.slice(0, -length).trimEnd();
+  }
+  return text;
+}

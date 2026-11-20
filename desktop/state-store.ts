@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import type { DesktopAgentRuntime, DesktopMessage, DesktopRunMode, DesktopRunOutputs, DesktopState, DesktopThread } from "./contracts";
+import { desktopDecisionRequestSchema, type DesktopAgentRuntime, type DesktopMessage, type DesktopRunMode, type DesktopRunOutputs, type DesktopState, type DesktopThread } from "./contracts";
 import { redactSensitiveText } from "../src/redaction";
 import {
   OLLAMA_RECOMMENDATION_SCHEMA_VERSION,
@@ -202,6 +202,7 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
       }).slice(-MAX_EXECUTION_STEPS)
     : undefined;
   const outputs = normalizeRunOutputs(message.outputs);
+  const decision = desktopDecisionRequestSchema.safeParse(message.decisionRequest);
   return [{
     id: typeof message.id === "string" ? message.id : randomUUID(),
     role: message.role,
@@ -209,7 +210,8 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
     createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
     ...(message.status === "complete" || message.status === "streaming" || message.status === "failed" ? { status: message.status } : {}),
     ...(executionSteps?.length ? { executionSteps } : {}),
-    ...(outputs ? { outputs } : {})
+    ...(outputs ? { outputs } : {}),
+    ...(decision.success ? { decisionRequest: decision.data } : {})
   }];
 }
 

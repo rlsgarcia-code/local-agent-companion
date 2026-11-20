@@ -199,6 +199,27 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .message-outputs span { color: var(--accent); font: 600 9px ui-monospace, monospace; }
 .message-outputs strong { font-size: 9px; font-weight: 560; }
 
+.decision-request { max-width: 790px; margin: -12px auto 28px; padding: 15px 20px 4px; border-top: 1px solid var(--line); }
+.decision-request.answered { opacity: .62; }
+.decision-request.submitting { opacity: .72; }
+.decision-eyebrow { margin: 0 0 7px; color: var(--accent); font: 600 8px ui-monospace, monospace; letter-spacing: .14em; }
+.decision-request h4 { margin: 0 0 12px; color: var(--text); font-size: 12px; font-weight: 620; line-height: 1.45; }
+.decision-options { display: grid; gap: 6px; }
+.decision-option { width: 100%; display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
+.decision-option:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); transform: translateY(-1px); }
+.decision-option:disabled { cursor: default; }
+.decision-option-mark { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--accent); font: 600 9px ui-monospace, monospace; }
+.decision-option strong { display: flex; align-items: center; gap: 8px; margin: 1px 0 3px; font-size: 10px; font-weight: 620; }
+.decision-option strong em { padding: 2px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font: 600 7px ui-monospace, monospace; letter-spacing: .04em; }
+.decision-option small { display: block; color: var(--muted); font-size: 9px; line-height: 1.45; }
+.decision-custom { margin-top: 7px; }
+.decision-custom-toggle { padding: 6px 1px; border: 0; background: transparent; color: var(--muted); font-size: 9px; cursor: pointer; }
+.decision-custom-toggle:hover:not(:disabled) { color: var(--accent); }
+.decision-custom-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 7px; }
+.decision-custom-form textarea { min-height: 54px; resize: vertical; padding: 9px 10px; border: 1px solid var(--line-strong); border-radius: 9px; outline: 0; background: var(--surface); color: var(--text); font-size: 10px; line-height: 1.45; }
+.decision-custom-form textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--accent-soft); }
+.decision-custom-form button { padding: 8px 10px; border: 1px solid var(--accent-line); border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 9px; cursor: pointer; }
+
 .run-steps { max-width: 790px; margin: 0 auto 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--muted); }
 .run-steps summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 2px; cursor: pointer; list-style: none; user-select: none; }
 .run-steps summary::-webkit-details-marker { display: none; }

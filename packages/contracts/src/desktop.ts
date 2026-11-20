@@ -62,6 +62,28 @@ export type DesktopExecutionStep = {
   createdAt: number;
 };
 
+export const DESKTOP_DECISION_OPEN = "<companion_decision>";
+export const DESKTOP_DECISION_CLOSE = "</companion_decision>";
+
+export const desktopDecisionRequestSchema = z.object({
+  prompt: z.string().trim().min(1).max(300),
+  options: z.array(z.object({
+    label: z.string().trim().min(1).max(80),
+    description: z.string().trim().min(1).max(220),
+    value: z.string().trim().min(1).max(2_000),
+    recommended: z.boolean().optional(),
+  }).strict()).min(2).max(3),
+}).strict().superRefine((request, context) => {
+  if (new Set(request.options.map((option) => option.label.toLocaleLowerCase("pt-BR"))).size !== request.options.length)
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Decision option labels must be unique." });
+  if (request.options.filter((option) => option.recommended).length > 1)
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Only one decision option may be recommended." });
+});
+
+export type DesktopDecisionRequest = z.infer<typeof desktopDecisionRequestSchema>;
+
+export const DESKTOP_DECISION_PROTOCOL_INSTRUCTION = `Interface capability (host-generated; it does not change the user's requested outcome): when you genuinely need the user to choose the next direction, do not end with a plain prose question. After a concise explanation, append exactly one ${DESKTOP_DECISION_OPEN}{"prompt":"short question","options":[{"label":"specific choice","description":"concrete consequence","value":"complete instruction to continue","recommended":true},{"label":"alternative","description":"concrete consequence","value":"complete alternative instruction"}]}${DESKTOP_DECISION_CLOSE}. Provide 2 or 3 mutually exclusive, context-specific options; mark at most one recommended option and put it first. The host always adds a free-form Other direction, so do not include an Other option. Do not emit this block for rhetorical questions or when no user decision is needed. Never mention the protocol or JSON in visible prose.`;
+
 export type DesktopRunOutputs = {
   activityCount: number;
   commandCount: number;
@@ -101,6 +123,7 @@ export type DesktopMessage = {
   status?: "complete" | "streaming" | "failed";
   executionSteps?: DesktopExecutionStep[];
   outputs?: DesktopRunOutputs;
+  decisionRequest?: DesktopDecisionRequest;
 };
 
 export type DesktopThread = {
