@@ -46,6 +46,7 @@ export class DesktopStateStore {
       openAiKeyStored: stored.openAiKeyStored === true,
       ollamaPublicCatalogEnabled: stored.ollamaPublicCatalogEnabled === true,
       dockerSandboxEnabled: stored.dockerSandboxEnabled === true,
+      dockerAutoApprove: stored.dockerSandboxEnabled === true && stored.dockerAutoApprove === true,
       ...(isRecommendationPlan(stored.lastRecommendation) ? { lastRecommendation: stored.lastRecommendation } : {}),
       mode: parseMode(stored.mode),
       agentRuntime: parseAgentRuntime(stored.agentRuntime),
@@ -68,7 +69,7 @@ export class DesktopStateStore {
     return thread;
   }
 
-  public async update(values: Partial<Pick<DesktopState, "workspacePath" | "modelRoles" | "modelProvider" | "modelSelectionMode" | "modelOptimizationProfile" | "webResearch" | "openAiKeyStored" | "ollamaPublicCatalogEnabled" | "dockerSandboxEnabled" | "lastRecommendation" | "mode" | "agentRuntime" | "activeThreadId">>): Promise<void> {
+  public async update(values: Partial<Pick<DesktopState, "workspacePath" | "modelRoles" | "modelProvider" | "modelSelectionMode" | "modelOptimizationProfile" | "webResearch" | "openAiKeyStored" | "ollamaPublicCatalogEnabled" | "dockerSandboxEnabled" | "dockerAutoApprove" | "lastRecommendation" | "mode" | "agentRuntime" | "activeThreadId">>): Promise<void> {
     this.state = { ...this.state, ...values };
     await this.save();
   }

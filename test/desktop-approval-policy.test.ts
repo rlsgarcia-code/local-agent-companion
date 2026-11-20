@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { canAutoApproveDocker, isDockerSandboxApproval } from "../desktop/approval-policy";
+
+const dockerRequest = {
+  id: "docker-1",
+  kind: "command" as const,
+  scope: "docker-sandbox" as const,
+  title: "Executar no Docker",
+  detail: "Rede bloqueada",
+  confirmLabel: "Executar"
+};
+
+test("Docker auto approval requires both explicit workspace opt-in and enabled sandbox", () => {
+  assert.equal(canAutoApproveDocker(dockerRequest, { dockerSandboxEnabled: true, dockerAutoApprove: true }), true);
+  assert.equal(canAutoApproveDocker(dockerRequest, { dockerSandboxEnabled: true, dockerAutoApprove: false }), false);
+  assert.equal(canAutoApproveDocker(dockerRequest, { dockerSandboxEnabled: false, dockerAutoApprove: true }), false);
+});
+
+test("Docker auto approval rejects file effects and supports protocol 1.0 Docker commands", () => {
+  assert.equal(isDockerSandboxApproval({ ...dockerRequest, kind: "file", scope: "workspace-file" }), false);
+  assert.equal(isDockerSandboxApproval({ ...dockerRequest, kind: "file", scope: "sensitive-file-read" }), false);
+  assert.equal(isDockerSandboxApproval({ ...dockerRequest, scope: undefined }), true, "protocol 1.0 Docker command compatibility");
+});

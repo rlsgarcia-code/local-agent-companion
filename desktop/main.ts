@@ -31,6 +31,7 @@ import { DesktopCredentialStore } from "./credential-store";
 import { startInterfaceBroker, type InterfaceModelConfiguration } from "./interface-broker";
 import { configureManagedSearxng } from "./searxng-service";
 import { listDesktopWorkspaceDirectory, resolveDesktopWorkspaceFile } from "./workspace-browser";
+import { canAutoApproveDocker, isDockerSandboxApproval } from "./approval-policy";
 import { fetchPublicOllamaCatalog, type PublicOllamaCatalog } from "../src/ollama-public-catalog";
 import { DEFAULT_WEB_RESEARCH_CONFIGURATION, webResearchConfiguration } from "@companion/client-sdk/contracts";
 import {
@@ -237,8 +238,9 @@ function registerIpc(): void {
       properties: ["openDirectory", "createDirectory"]
     });
     if (result.canceled || !result.filePaths[0]) return snapshot();
-    if (result.filePaths[0] !== store.snapshot().workspacePath) contextBrowser.close();
-    await store.update({ workspacePath: result.filePaths[0] });
+    const workspaceChanged = result.filePaths[0] !== store.snapshot().workspacePath;
+    if (workspaceChanged) contextBrowser.close();
+    await store.update({ workspacePath: result.filePaths[0], ...(workspaceChanged ? { dockerAutoApprove: false } : {}) });
     return publishSnapshot();
   });
   ipcMain.handle("companion:workspace-list", async (event, relativePath: unknown) => {
@@ -379,8 +381,14 @@ function registerIpc(): void {
     if (typeof enabled !== "boolean") throw new Error("Invalid Docker sandbox preference.");
     if (runtime.running) throw new Error("Wait for or cancel the current run before changing the Docker sandbox.");
     await runtime.configureDockerSandbox(enabled);
-    await store.update({ dockerSandboxEnabled: enabled, lastRecommendation: undefined });
+    await store.update({ dockerSandboxEnabled: enabled, ...(!enabled ? { dockerAutoApprove: false } : {}), lastRecommendation: undefined });
     activeRecommendation = undefined;
+    return publishSnapshot();
+  });
+  ipcMain.handle("companion:set-docker-auto-approve", async (_event, enabled: unknown) => {
+    if (typeof enabled !== "boolean") throw new Error("Preferência de aprovação Docker inválida.");
+    if (enabled && !store.snapshot().dockerSandboxEnabled) throw new Error("Ative o ambiente Docker antes da aprovação automática.");
+    await store.update({ dockerAutoApprove: enabled });
     return publishSnapshot();
   });
   ipcMain.handle("companion:refresh-public-ollama-catalog", async () => {
@@ -458,10 +466,18 @@ function registerIpc(): void {
     if (!bounds || typeof bounds !== "object") throw new Error("Área de contexto inválida.");
     return contextBrowser.setBounds(bounds);
   });
-  ipcMain.handle("companion:approval", async (_event, id: unknown, approved: unknown) => {
-    if (typeof id !== "string" || typeof approved !== "boolean") return;
-    approvals.get(id)?.resolve(approved);
+  ipcMain.handle("companion:approval", async (_event, id: unknown, approved: unknown, approveFutureDocker: unknown) => {
+    if (typeof id !== "string" || typeof approved !== "boolean" || (approveFutureDocker !== undefined && typeof approveFutureDocker !== "boolean")) return;
+    const pending = approvals.get(id);
+    if (!pending) return;
+    if (approveFutureDocker === true) {
+      if (!approved || !store.snapshot().dockerSandboxEnabled || !isDockerSandboxApproval(pending.request))
+        throw new Error("Esta autorização automática só pode ser ativada para o sandbox Docker.");
+      await store.update({ dockerAutoApprove: true });
+    }
+    pending.resolve(approved);
     approvals.delete(id);
+    if (approveFutureDocker === true) await publishSnapshot();
   });
 }
 
@@ -789,6 +805,20 @@ async function recommendModels(): Promise<DesktopSnapshot> {
 }
 
 async function requestApproval(request: ApprovalRequest): Promise<boolean> {
+  if (canAutoApproveDocker(request, store.snapshot())) {
+    publish({
+      type: "activity",
+      activity: {
+        id: randomUUID(),
+        kind: "command",
+        title: "Docker aprovado automaticamente",
+        detail: request.title,
+        status: "complete",
+        createdAt: Date.now()
+      }
+    });
+    return true;
+  }
   return new Promise<boolean>((resolve) => {
     approvals.set(request.id, { request, resolve });
     if (window && !window.isDestroyed()) window.webContents.send("companion:approval-request", request);

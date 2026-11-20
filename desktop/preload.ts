@@ -38,6 +38,7 @@ const api = {
   cancelRecommendation: (): Promise<void> => ipcRenderer.invoke("companion:cancel-recommendation"),
   setPublicOllamaCatalog: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-public-ollama-catalog", enabled),
   setDockerSandbox: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-docker-sandbox", enabled),
+  setDockerAutoApprove: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-docker-auto-approve", enabled),
   refreshPublicOllamaCatalog: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:refresh-public-ollama-catalog"),
   applyRecommendation: (roles: Record<string, string>): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:apply-recommendation", roles),
   pullRecommended: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:pull-recommended"),
@@ -51,7 +52,7 @@ const api = {
   navigateContext: (action: "back" | "forward" | "reload"): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-navigate", action),
   setContextExternalAccess: (enabled: boolean): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-external", enabled),
   setContextBounds: (bounds: DesktopContextBounds): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-bounds", bounds),
-  answerApproval: (id: string, approved: boolean): Promise<void> => ipcRenderer.invoke("companion:approval", id, approved),
+  answerApproval: (id: string, approved: boolean, approveFutureDocker = false): Promise<void> => ipcRenderer.invoke("companion:approval", id, approved, approveFutureDocker),
   onEvent: (listener: (event: DesktopEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, value: DesktopEvent) => listener(value);
     ipcRenderer.on("companion:event", wrapped);

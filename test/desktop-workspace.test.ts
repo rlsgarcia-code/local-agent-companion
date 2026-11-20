@@ -57,6 +57,7 @@ test("desktop state migrates a single model and persists role configuration", as
     const store = await DesktopStateStore.open(statePath);
     assert.equal(store.snapshot().agentRuntime, "standard");
     assert.equal(store.snapshot().dockerSandboxEnabled, false);
+    assert.equal(store.snapshot().dockerAutoApprove, false);
     assert.equal(store.snapshot().modelRoles.executor, "legacy-executor:7b");
     assert.equal(store.snapshot().lastRecommendation, undefined);
     const thread = store.activeThread();
@@ -65,7 +66,8 @@ test("desktop state migrates a single model and persists role configuration", as
       modelRoles: { executor: "qwen3-coder:30b", planner: "deepseek-r1:14b", evaluator: "gpt-oss:20b" },
       mode: "execute",
       agentRuntime: "deep",
-      dockerSandboxEnabled: true
+      dockerSandboxEnabled: true,
+      dockerAutoApprove: true
     });
     await store.appendMessage(thread.id, { id: "u1", role: "user", text: "Ajuste a validação", createdAt: 1 });
     await store.appendMessage(thread.id, {
@@ -94,6 +96,7 @@ test("desktop state migrates a single model and persists role configuration", as
     assert.equal(snapshot.mode, "execute");
     assert.equal(snapshot.agentRuntime, "deep");
     assert.equal(snapshot.dockerSandboxEnabled, true);
+    assert.equal(snapshot.dockerAutoApprove, true);
     assert.equal(snapshot.threads[0]?.messages[0]?.text, "Ajuste a validação");
     assert.equal(snapshot.threads[0]?.messages[1]?.executionSteps?.[0]?.text, "Vou primeiro inspecionar o arquivo.");
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.changeCount, 2);
@@ -406,6 +409,7 @@ test("desktop wires opt-in Docker-only execution to a visible Context preview", 
   ]);
   assert.match(runtime, /name: "list_sandbox_images"/);
   assert.match(runtime, /name: "run_sandbox_command"/);
+  assert.match(runtime, /scope: "docker-sandbox"/);
   assert.match(runtime, /name: "start_sandbox_application"/);
   assert.match(runtime, /name: "wait_for_sandbox_application"/);
   assert.match(runtime, /name: "open_sandbox_preview"/);
@@ -435,9 +439,15 @@ test("desktop wires opt-in Docker-only execution to a visible Context preview", 
   assert.match(contracts, /type: "context-focus"/);
   assert.match(renderer, /event\.type === "context-focus"/);
   assert.match(renderer, /setDockerSandbox/);
+  assert.match(renderer, /setDockerAutoApprove/);
+  assert.match(renderer, /answerApproval\(true, true\)/);
   assert.match(html, /Disponibilizar ambiente Docker/);
+  assert.match(html, /Aprovar Docker por mim neste workspace/);
+  assert.match(html, /id="approve-for-me"/);
   assert.match(preload, /companion:set-docker-sandbox/);
+  assert.match(preload, /companion:set-docker-auto-approve/);
   assert.match(stateStore, /dockerSandboxEnabled: stored\.dockerSandboxEnabled === true/);
+  assert.match(stateStore, /dockerAutoApprove: stored\.dockerSandboxEnabled === true && stored\.dockerAutoApprove === true/);
   assert.match(main, /--enable-docker-sandbox/);
   assert.match(main, /LOCAL_COMPANION_DOCKER_SANDBOX/);
 });

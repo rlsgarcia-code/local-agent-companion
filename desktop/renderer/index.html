@@ -247,6 +247,8 @@
         <div class="advisor-heading"><span><small>CONFIGURAÇÃO ADAPTATIVA</small><strong>Recomendação para esta máquina</strong></span><button id="recommend-models">Analisar</button></div>
         <label class="catalog-opt-in"><input id="docker-sandbox-toggle" type="checkbox"><span>Disponibilizar ambiente Docker para comandos e aplicações</span></label>
         <small class="catalog-status" id="docker-sandbox-status"></small>
+        <label class="catalog-opt-in docker-approval-opt-in"><input id="docker-auto-approve-toggle" type="checkbox"><span>Aprovar Docker por mim neste workspace</span></label>
+        <small class="catalog-status" id="docker-auto-approve-status"></small>
         <label class="catalog-opt-in"><input id="public-catalog-toggle" type="checkbox"><span>Incluir catálogo público do projeto</span></label>
         <button class="text-action hidden" id="refresh-public-catalog">Atualizar catálogo agora</button>
         <small class="catalog-status" id="public-catalog-status"></small>
@@ -317,7 +319,8 @@
         <p class="eyebrow">APROVAÇÃO LOCAL</p>
         <h2 id="approval-title"></h2>
         <pre id="approval-detail"></pre>
-        <div class="dialog-actions"><button id="deny-approval">Cancelar</button><button class="primary-action" id="allow-approval"></button></div>
+        <p class="approval-auto-note hidden" id="approval-auto-note">Autoriza automaticamente os próximos comandos no sandbox Docker deste workspace, inclusive os que criam, alteram ou removem arquivos nele. Rede externa, arquivos externos e shells continuam bloqueados.</p>
+        <div class="dialog-actions"><button id="deny-approval">Cancelar</button><button class="approval-for-me hidden" id="approve-for-me">Aprovar por mim</button><button class="primary-action" id="allow-approval"></button></div>
       </div>
     </div>
 

@@ -673,6 +673,7 @@ function createWorkspaceTools(options: {
         );
         const approved = await options.approve({
           kind: "command",
+          scope: "docker-sandbox",
           title: `Executar no Docker · ${executable}`,
           detail: `Imagem: ${image}\nComando: ${executable} ${args.join(" ")}\nDiretório no contêiner: /workspace${relativeCwd ? `/${relativeCwd}` : ""}\nRede: bloqueada${policy.warning ? `\n\n${policy.warning}` : ""}`,
           confirmLabel: "Executar no sandbox",
@@ -742,6 +743,7 @@ function createWorkspaceTools(options: {
         );
         const approved = await options.approve({
           kind: "command",
+          scope: "docker-sandbox",
           title: `Iniciar aplicação no Docker · ${executable}`,
           detail: `Imagem: ${image}\nComando: ${executable} ${args.join(" ")}\nDiretório no contêiner: /workspace${relativeCwd ? `/${relativeCwd}` : ""}\nPorta interna: ${containerPort}\nRede externa: bloqueada; apenas uma porta aleatória em 127.0.0.1 será publicada.`,
           confirmLabel: "Iniciar sandbox",
@@ -858,6 +860,7 @@ function createWorkspaceTools(options: {
           );
         const approved = await options.approve({
           kind: "command",
+          scope: "docker-sandbox",
           title: `Encerrar sandbox Docker · ${id}`,
           detail: `${current.image}\n${current.url}`,
           confirmLabel: "Encerrar sandbox",

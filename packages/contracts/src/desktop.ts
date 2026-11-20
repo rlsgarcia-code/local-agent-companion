@@ -122,6 +122,8 @@ export type DesktopState = {
   openAiKeyStored: boolean;
   ollamaPublicCatalogEnabled: boolean;
   dockerSandboxEnabled: boolean;
+  /** User opt-in for bounded Docker approvals in the currently selected workspace. */
+  dockerAutoApprove: boolean;
   lastRecommendation?: OllamaRecommendationPlan;
   mode: DesktopRunMode;
   agentRuntime: DesktopAgentRuntime;
@@ -280,6 +282,8 @@ export type DesktopEvent =
 export type ApprovalRequest = {
   id: string;
   kind: "file" | "command";
+  /** Structured effect scope. Optional while protocol 1.0 engines remain supported. */
+  scope?: "docker-sandbox" | "workspace-file" | "sensitive-file-read";
   title: string;
   detail: string;
   confirmLabel: string;

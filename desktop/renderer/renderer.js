@@ -47,12 +47,12 @@ const el = Object.fromEntries([
   "web-research-enabled", "web-research-context", "web-research-domains", "web-research-connector",
   "refresh-model-catalog", "provider-catalog-status", "provider-model-picker", "provider-role-editor", "provider-model-options", "role-executor", "role-planner", "role-evaluator", "role-vision", "role-embedding", "save-model-settings", "model-settings-status", "model-advisor",
   "active-model-roles", "active-model-status", "model-context-form", "model-context-alias", "model-context-tokens", "model-context-save", "model-context-status",
-  "recommend-models", "cancel-recommendation", "docker-sandbox-toggle", "docker-sandbox-status", "public-catalog-toggle", "refresh-public-catalog", "public-catalog-status", "advisor-progress",
+  "recommend-models", "cancel-recommendation", "docker-sandbox-toggle", "docker-sandbox-status", "docker-auto-approve-toggle", "docker-auto-approve-status", "public-catalog-toggle", "refresh-public-catalog", "public-catalog-status", "advisor-progress",
   "advisor-progress-title", "advisor-progress-detail", "recommendation", "recommendation-machine",
   "recommendation-roles", "recommendation-downloads", "recommendation-installed", "recommendation-installed-roles", "recommendation-installed-downloads", "recommendation-warnings", "recommendation-candidates",
   "recommendation-docker", "recommendation-docker-image", "recommendation-docker-reason", "recommendation-docker-command",
   "recommendation-candidate-list", "recommendation-status", "apply-recommendation", "apply-installed-recommendation", "pull-recommended", "reanalyze-models",
-  "approval-modal", "approval-title", "approval-detail", "deny-approval", "allow-approval", "toast"
+  "approval-modal", "approval-title", "approval-detail", "approval-auto-note", "deny-approval", "approve-for-me", "allow-approval", "toast"
 ].map((id) => [id, document.getElementById(id)]));
 
 initialize().catch(showError);
@@ -639,6 +639,11 @@ function renderRecommendation() {
   el["docker-sandbox-status"].textContent = snapshot.dockerSandboxEnabled
     ? "Ativo: comandos usam somente Docker; não existe fallback nativo."
     : "Desativado: análise e edição continuam disponíveis, sem execução de comandos.";
+  el["docker-auto-approve-toggle"].checked = Boolean(snapshot.dockerAutoApprove);
+  el["docker-auto-approve-toggle"].disabled = !snapshot.dockerSandboxEnabled;
+  el["docker-auto-approve-status"].textContent = snapshot.dockerAutoApprove
+    ? "Ativo neste workspace: comandos Docker podem alterar seus arquivos sem nova pergunta; cada decisão é registrada."
+    : "Perguntar antes de cada comando Docker, inclusive alterações e remoções.";
   el["public-catalog-toggle"].checked = Boolean(snapshot.ollamaPublicCatalogEnabled);
   el["refresh-public-catalog"].classList.toggle("hidden", !snapshot.ollamaPublicCatalogEnabled);
   el["public-catalog-status"].textContent = !snapshot.ollamaPublicCatalogEnabled
@@ -1115,17 +1120,26 @@ function showApproval(request) {
   el["approval-title"].textContent = request.title;
   el["approval-detail"].textContent = request.detail;
   el["allow-approval"].textContent = request.confirmLabel;
+  const dockerApproval = request.scope === "docker-sandbox" || (request.scope === undefined && request.kind === "command");
+  el["approve-for-me"].classList.toggle("hidden", !dockerApproval || !appState.snapshot.dockerSandboxEnabled);
+  el["approval-auto-note"].classList.toggle("hidden", !dockerApproval || !appState.snapshot.dockerSandboxEnabled);
   el["approval-modal"].classList.remove("hidden");
   void syncContextBounds();
 }
 
-async function answerApproval(approved) {
+async function answerApproval(approved, approveFutureDocker = false) {
   if (!appState.approval) return;
-  const { id } = appState.approval;
+  const request = appState.approval;
+  const { id } = request;
   appState.approval = null;
   el["approval-modal"].classList.add("hidden");
   void syncContextBounds();
-  await window.companion.answerApproval(id, approved);
+  try {
+    await window.companion.answerApproval(id, approved, approveFutureDocker);
+  } catch (error) {
+    showApproval(request);
+    showError(error);
+  }
 }
 
 function showError(error) {
@@ -1382,6 +1396,10 @@ el["docker-sandbox-toggle"].addEventListener("change", async () => {
   try { appState.snapshot = await window.companion.setDockerSandbox(el["docker-sandbox-toggle"].checked); render(); }
   catch (error) { el["docker-sandbox-toggle"].checked = !el["docker-sandbox-toggle"].checked; showError(error); }
 });
+el["docker-auto-approve-toggle"].addEventListener("change", async () => {
+  try { appState.snapshot = await window.companion.setDockerAutoApprove(el["docker-auto-approve-toggle"].checked); render(); }
+  catch (error) { el["docker-auto-approve-toggle"].checked = !el["docker-auto-approve-toggle"].checked; showError(error); }
+});
 el["refresh-public-catalog"].addEventListener("click", async () => {
   await runRecommendation("Atualizando catálogo e analisando…", () => window.companion.refreshPublicOllamaCatalog());
 });
@@ -1449,6 +1467,7 @@ el["cancel-workspace-run"].addEventListener("click", async () => {
   finally { el["cancel-workspace-run"].disabled = false; }
 });
 el["deny-approval"].addEventListener("click", () => answerApproval(false));
+el["approve-for-me"].addEventListener("click", () => answerApproval(true, true));
 el["allow-approval"].addEventListener("click", () => answerApproval(true));
 document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => { el.prompt.value = button.dataset.prompt; resizePrompt(); el.prompt.focus(); }));
 el["jump-latest"].addEventListener("click", scrollConversationToBottom);
