@@ -10,7 +10,15 @@ const appState = {
   threadQuery: "",
   recommendationBusy: false,
   recommendationNotice: null,
-  selectedOutputs: null
+  selectedOutputs: null,
+  contextLauncherOpen: false,
+  workspaceTree: {
+    workspacePath: null,
+    directories: new Map(),
+    expanded: new Set([""]),
+    loading: new Set(),
+    errors: new Map()
+  }
 };
 
 const SCROLL_STICK_THRESHOLD = 48;
@@ -22,12 +30,13 @@ const countedUnseenMessages = new Set();
 const el = Object.fromEntries([
   "thread-list", "thread-search", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
   "thread-title", "refresh-button", "model-button", "model-label", "settings-button", "conversation", "welcome", "prompt",
-  "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button",
+  "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
   "mode-control", "cancel-button", "send-button", "composer-hint", "run-state", "run-pulse", "setup-panel", "setup-copy",
   "workspace-run-recovery", "workspace-run-title", "workspace-run-message", "open-workspace-run", "resume-workspace-run", "cancel-workspace-run",
   "setup-action", "activity-count", "activity-list",
   "activity-view", "context-view", "context-count", "context-close", "inspector-resizer", "context-open-form", "context-input",
+  "workspace-files-view", "files-workspace-name", "files-workspace-path", "files-change-workspace", "workspace-tree", "workspace-tree-refresh", "workspace-tree-collapse",
   "preview-mode-button", "preview-count", "changes-mode-button", "surface-changes-count", "commands-mode-button", "commands-count", "surface-changes-view", "surface-change-list", "commands-view", "command-list",
   "context-external-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
   "context-address", "context-include", "context-browser-host", "context-empty",
@@ -159,8 +168,11 @@ function render(conversationEffect = null) {
   const shell = document.querySelector(".app-shell");
   shell.classList.toggle("inspector-open", appState.inspectorOpen);
   shell.classList.toggle("sidebar-collapsed", appState.sidebarCollapsed);
+  syncWorkspaceTreeIdentity(snapshot.workspacePath);
   el["workspace-label"].textContent = snapshot.workspacePath ? basename(snapshot.workspacePath) : "Escolher projeto";
   el["workspace-label"].title = snapshot.workspacePath || "";
+  el["workspace-button"].disabled = snapshot.running;
+  el["files-change-workspace"].disabled = snapshot.running;
   el["ollama-dot"].classList.toggle("online", snapshot.ollama.connected);
   el["ollama-label"].textContent = snapshot.ollama.connected
     ? `Ollama ${snapshot.ollama.version || "conectado"}`
@@ -188,6 +200,7 @@ function render(conversationEffect = null) {
     })[snapshot.runState] || (snapshot.running ? "Agente trabalhando" : snapshot.workspaceRun?.busy ? "Execução preservada em outra conversa" : "Execução"),
     context: activeContext?.title || "Páginas e pesquisa",
     preview: activeContext?.title || "Preview local",
+    files: snapshot.workspacePath ? basename(snapshot.workspacePath) : "Arquivos do workspace",
     changes: `${appState.selectedOutputs?.changeCount ?? appState.changes.length} arquivo${(appState.selectedOutputs?.changeCount ?? appState.changes.length) === 1 ? "" : "s"}`,
     commands: "Auditoria de comandos"
   };
@@ -802,20 +815,24 @@ function renderContext() {
   const context = appState.snapshot.context || { externalAccess: false, tabs: [] };
   const active = context.tabs.find((tab) => tab.id === context.activeTabId);
   const browserVisible = appState.inspectorOpen && ["context", "preview"].includes(appState.inspectorMode);
+  const filesVisible = appState.inspectorOpen && appState.inspectorMode === "files";
   const shell = document.querySelector(".app-shell");
-  shell.classList.toggle("context-mode", browserVisible);
-  shell.classList.toggle("surface-wide", browserVisible);
+  shell.classList.toggle("context-mode", browserVisible || filesVisible);
+  shell.classList.toggle("surface-wide", browserVisible || filesVisible);
   document.querySelector(".inspector").classList.toggle("preview-mode", appState.inspectorMode === "preview");
   document.querySelectorAll("[data-inspector-mode]").forEach((button) => {
     button.classList.toggle("active", button.dataset.inspectorMode === appState.inspectorMode);
   });
   el["activity-view"].classList.toggle("hidden", appState.inspectorMode !== "activity");
   el["context-view"].classList.toggle("hidden", !browserVisible);
+  el["workspace-files-view"].classList.toggle("hidden", !filesVisible);
   el["surface-changes-view"].classList.toggle("hidden", appState.inspectorMode !== "changes");
   el["commands-view"].classList.toggle("hidden", appState.inspectorMode !== "commands");
-  el["context-button"].classList.toggle("active", appState.inspectorOpen);
-  el["privacy-title"].textContent = browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : "Local por padrão";
-  el["privacy-copy"].textContent = browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : "Projeto e conversas permanecem neste Mac.";
+  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files"].includes(appState.inspectorMode)));
+  el["context-button"].setAttribute("aria-expanded", String(appState.contextLauncherOpen));
+  el["context-launcher"].classList.toggle("hidden", !appState.contextLauncherOpen);
+  el["privacy-title"].textContent = filesVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : "Local por padrão";
+  el["privacy-copy"].textContent = filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : "Projeto e conversas permanecem neste Mac.";
   el["context-count"].textContent = String(context.tabs.length);
   el["context-external-toggle"].classList.toggle("active", context.externalAccess);
   el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Internet bloqueada";
@@ -832,6 +849,7 @@ function renderContext() {
   el["context-include"].title = active?.included
     ? "Esta página será anexada ao próximo pedido"
     : "Anexar o texto visível desta página ao próximo pedido";
+  renderWorkspaceFiles(filesVisible);
   requestAnimationFrame(syncContextBounds);
 }
 
@@ -879,6 +897,7 @@ async function performContextAction(action) {
 function setInspectorMode(mode, outputs = null) {
   appState.inspectorMode = mode;
   appState.inspectorOpen = true;
+  appState.contextLauncherOpen = false;
   appState.selectedOutputs = outputs;
   localStorage.setItem("companion.inspectorMode", mode);
   render();
@@ -901,6 +920,158 @@ function contextAddress(value) {
   } catch {
     return value;
   }
+}
+
+function syncWorkspaceTreeIdentity(workspacePath) {
+  if (appState.workspaceTree.workspacePath === workspacePath) return;
+  appState.workspaceTree = {
+    workspacePath,
+    directories: new Map(),
+    expanded: new Set([""]),
+    loading: new Set(),
+    errors: new Map()
+  };
+}
+
+function renderWorkspaceFiles(visible) {
+  const workspacePath = appState.snapshot.workspacePath || "";
+  el["files-workspace-name"].textContent = workspacePath ? basename(workspacePath) : "Nenhum workspace";
+  el["files-workspace-path"].textContent = workspacePath || "Escolha uma pasta para visualizar sua estrutura.";
+  el["files-workspace-path"].title = workspacePath;
+  el["workspace-tree-refresh"].disabled = !workspacePath;
+  el["workspace-tree-collapse"].disabled = !workspacePath;
+
+  if (!workspacePath) {
+    el["workspace-tree"].replaceChildren(paragraph("Escolha um workspace para ver suas pastas e arquivos.", "workspace-tree-message"));
+    return;
+  }
+  if (visible && !appState.workspaceTree.directories.has("") && !appState.workspaceTree.loading.has("") && !appState.workspaceTree.errors.has("")) {
+    void loadWorkspaceDirectory("");
+  }
+  const nodes = workspaceTreeNodes("", 0);
+  el["workspace-tree"].replaceChildren(...(nodes.length ? nodes : [paragraph("Carregando estrutura…", "workspace-tree-message")]));
+}
+
+function workspaceTreeNodes(directoryPath, depth) {
+  if (appState.workspaceTree.loading.has(directoryPath)) return [workspaceTreeMessage("Carregando…", depth)];
+  const error = appState.workspaceTree.errors.get(directoryPath);
+  if (error) return [workspaceTreeMessage(error, depth, true)];
+  const directory = appState.workspaceTree.directories.get(directoryPath);
+  if (!directory) return [];
+  const nodes = [];
+  for (const entry of directory.entries) {
+    const row = document.createElement("div");
+    const expanded = entry.kind === "directory" && appState.workspaceTree.expanded.has(entry.relativePath);
+    row.className = `workspace-tree-row ${entry.kind}${expanded ? " expanded" : ""}`;
+    row.style.paddingLeft = `${8 + depth * 16}px`;
+    row.tabIndex = 0;
+    row.setAttribute("role", "treeitem");
+    row.title = entry.relativePath;
+    if (entry.kind === "directory") row.setAttribute("aria-expanded", String(expanded));
+    const chevron = document.createElement("span");
+    chevron.className = "workspace-tree-chevron";
+    chevron.textContent = entry.kind === "directory" ? "›" : "";
+    const kind = document.createElement("span");
+    kind.className = "workspace-tree-kind";
+    kind.setAttribute("aria-hidden", "true");
+    const name = document.createElement("span");
+    name.className = "workspace-tree-name";
+    name.textContent = entry.name;
+    row.append(chevron, kind, name);
+    if (entry.kind === "directory") {
+      const toggle = () => toggleWorkspaceDirectory(entry.relativePath);
+      row.addEventListener("click", toggle);
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+      });
+    } else if (entry.kind === "file") {
+      const open = () => openWorkspaceFile(entry.relativePath);
+      row.addEventListener("dblclick", open);
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); open(); }
+      });
+    }
+    nodes.push(row);
+    if (expanded) nodes.push(...workspaceTreeNodes(entry.relativePath, depth + 1));
+  }
+  if (directory.truncated) nodes.push(workspaceTreeMessage("Esta pasta possui mais de 500 itens. A lista foi limitada.", depth + 1));
+  return nodes;
+}
+
+function workspaceTreeMessage(text, depth, error = false) {
+  const message = paragraph(text, `workspace-tree-message${error ? " error" : ""}`);
+  message.style.marginLeft = `${8 + depth * 16}px`;
+  return message;
+}
+
+async function loadWorkspaceDirectory(relativePath) {
+  if (appState.workspaceTree.loading.has(relativePath)) return;
+  const requestedWorkspace = appState.snapshot.workspacePath;
+  appState.workspaceTree.loading.add(relativePath);
+  appState.workspaceTree.errors.delete(relativePath);
+  renderWorkspaceFiles(true);
+  try {
+    const directory = await window.companion.listWorkspaceDirectory(relativePath);
+    if (appState.snapshot.workspacePath !== requestedWorkspace) return;
+    appState.workspaceTree.directories.set(relativePath, directory);
+  } catch (error) {
+    if (appState.snapshot.workspacePath === requestedWorkspace) appState.workspaceTree.errors.set(relativePath, error?.message || String(error));
+  } finally {
+    if (appState.snapshot.workspacePath === requestedWorkspace) {
+      appState.workspaceTree.loading.delete(relativePath);
+      renderWorkspaceFiles(true);
+    }
+  }
+}
+
+function toggleWorkspaceDirectory(relativePath) {
+  if (appState.workspaceTree.expanded.has(relativePath)) {
+    appState.workspaceTree.expanded.delete(relativePath);
+    renderWorkspaceFiles(true);
+    return;
+  }
+  appState.workspaceTree.expanded.add(relativePath);
+  renderWorkspaceFiles(true);
+  if (!appState.workspaceTree.directories.has(relativePath)) void loadWorkspaceDirectory(relativePath);
+}
+
+async function openWorkspaceFile(relativePath) {
+  try {
+    await window.companion.openWorkspaceFile(relativePath);
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function refreshWorkspaceTree() {
+  const workspacePath = appState.snapshot.workspacePath;
+  appState.workspaceTree = {
+    workspacePath,
+    directories: new Map(),
+    expanded: new Set([""]),
+    loading: new Set(),
+    errors: new Map()
+  };
+  renderWorkspaceFiles(true);
+}
+
+async function chooseWorkspace() {
+  try {
+    appState.snapshot = await window.companion.chooseWorkspace();
+    syncWorkspaceTreeIdentity(appState.snapshot.workspacePath);
+    render();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function setContextLauncherOpen(open) {
+  appState.contextLauncherOpen = open;
+  if (open) {
+    setSettingsSheetOpen(false);
+    setModelPickerOpen(false);
+  }
+  renderContext();
 }
 
 function syncContextBounds() {
@@ -978,7 +1149,7 @@ function applyUiPreferences() {
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(savedWidth)}px`);
   }
   const savedMode = localStorage.getItem("companion.inspectorMode");
-  if (["activity", "context", "preview", "changes", "commands"].includes(savedMode)) appState.inspectorMode = savedMode;
+  if (["activity", "context", "preview", "files", "changes", "commands"].includes(savedMode)) appState.inspectorMode = savedMode;
   document.querySelectorAll("[data-theme]").forEach((button) => button.classList.toggle("active", button.dataset.theme === theme));
 }
 
@@ -1015,7 +1186,13 @@ el["new-thread"].addEventListener("click", async () => { appState.snapshot = awa
 el["thread-search"].addEventListener("input", () => { appState.threadQuery = el["thread-search"].value; renderThreadList(appState.snapshot.threads, appState.snapshot.activeThreadId); });
 el["sidebar-collapse"].addEventListener("click", () => setSidebarCollapsed(true));
 el["sidebar-reveal"].addEventListener("click", () => setSidebarCollapsed(false));
-el["workspace-button"].addEventListener("click", async () => { appState.snapshot = await window.companion.chooseWorkspace(); render(); });
+el["workspace-button"].addEventListener("click", chooseWorkspace);
+el["files-change-workspace"].addEventListener("click", chooseWorkspace);
+el["workspace-tree-refresh"].addEventListener("click", refreshWorkspaceTree);
+el["workspace-tree-collapse"].addEventListener("click", () => {
+  appState.workspaceTree.expanded = new Set([""]);
+  renderWorkspaceFiles(true);
+});
 el["model-context-tokens"].addEventListener("input",()=>{contextWindowEditing=true;el["model-context-status"].textContent="";});
 el["model-context-alias"].addEventListener("change",()=>{contextWindowEditing=true;el["model-context-tokens"].value=appState.snapshot.modelContextWindows?.[el["model-context-alias"].value]??"";el["model-context-status"].textContent="";});
 el["model-context-form"].addEventListener("submit",async event=>{
@@ -1109,14 +1286,17 @@ el["clear-openai-key"].addEventListener("click", async () => {
   } catch (error) { showError(error); }
 });
 el["context-button"].addEventListener("click", () => {
-  if (appState.inspectorOpen) {
-    appState.inspectorOpen = false;
-    render();
-  } else {
-    setInspectorMode("context");
-  }
+  setContextLauncherOpen(!appState.contextLauncherOpen);
 });
-el["context-close"].addEventListener("click", () => { appState.inspectorOpen = false; render(); });
+document.querySelectorAll("[data-context-destination]").forEach((button) => button.addEventListener("click", () => setInspectorMode(button.dataset.contextDestination)));
+document.addEventListener("pointerdown", (event) => {
+  if (!appState.contextLauncherOpen || el["context-launcher"].contains(event.target) || el["context-button"].contains(event.target)) return;
+  setContextLauncherOpen(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && appState.contextLauncherOpen) setContextLauncherOpen(false);
+});
+el["context-close"].addEventListener("click", () => { appState.inspectorOpen = false; appState.contextLauncherOpen = false; render(); });
 document.querySelectorAll("[data-inspector-mode]").forEach((button) => button.addEventListener("click", () => setInspectorMode(button.dataset.inspectorMode, appState.selectedOutputs)));
 el["context-open-form"].addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1143,7 +1323,7 @@ el["inspector-resizer"].addEventListener("pointerdown", (event) => {
   document.body.classList.add("resizing-inspector");
   const move = (moveEvent) => {
     const maximum = Math.min(900, window.innerWidth - 640);
-    const minimum = ["context", "preview"].includes(appState.inspectorMode) ? 450 : 310;
+    const minimum = ["context", "preview", "files"].includes(appState.inspectorMode) ? 450 : 310;
     const width = Math.max(minimum, Math.min(maximum, startWidth + startX - moveEvent.clientX));
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(width)}px`);
   };

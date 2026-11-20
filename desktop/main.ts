@@ -30,6 +30,7 @@ import { DesktopStateStore } from "./state-store";
 import { DesktopCredentialStore } from "./credential-store";
 import { startInterfaceBroker, type InterfaceModelConfiguration } from "./interface-broker";
 import { configureManagedSearxng } from "./searxng-service";
+import { listDesktopWorkspaceDirectory, resolveDesktopWorkspaceFile } from "./workspace-browser";
 import { fetchPublicOllamaCatalog, type PublicOllamaCatalog } from "../src/ollama-public-catalog";
 import { DEFAULT_WEB_RESEARCH_CONFIGURATION, webResearchConfiguration } from "@companion/client-sdk/contracts";
 import {
@@ -230,13 +231,25 @@ function registerIpc(): void {
     return snapshot(true);
   });
   ipcMain.handle("companion:choose-workspace", async () => {
+    if (runtime.running) throw new Error("Interrompa ou conclua a execução atual antes de trocar de workspace.");
     const result = await dialog.showOpenDialog(window!, {
       title: "Escolha o projeto para o Local Companion",
       properties: ["openDirectory", "createDirectory"]
     });
     if (result.canceled || !result.filePaths[0]) return snapshot();
+    if (result.filePaths[0] !== store.snapshot().workspacePath) contextBrowser.close();
     await store.update({ workspacePath: result.filePaths[0] });
     return publishSnapshot();
+  });
+  ipcMain.handle("companion:workspace-list", async (event, relativePath: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("Janela não autorizada.");
+    return listDesktopWorkspaceDirectory(store.snapshot().workspacePath, relativePath);
+  });
+  ipcMain.handle("companion:workspace-open-file", async (event, relativePath: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("Janela não autorizada.");
+    const filePath = await resolveDesktopWorkspaceFile(store.snapshot().workspacePath, relativePath);
+    const error = await shell.openPath(filePath);
+    if (error) throw new Error(`O macOS não conseguiu abrir este arquivo: ${error}`);
   });
   ipcMain.handle("companion:set-model", async (_event, model: unknown) => {
     if (typeof model !== "string" || !model.trim()) throw new Error("Choose an Ollama model.");

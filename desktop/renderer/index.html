@@ -17,13 +17,14 @@
           <button class="sidebar-collapse" id="sidebar-collapse" aria-label="Recolher navegação" title="Recolher navegação">‹</button>
         </header>
         <button class="new-thread" id="new-thread"><span>＋</span><b>Nova conversa</b></button>
-        <button class="workspace-button" id="open-game-studio" title="Abrir projetos de jogos"><span class="workspace-icon">▷</span><span><strong>Game Studio</strong></span></button>
+        <button class="workspace-button" id="open-game-studio" title="Abrir projetos de jogos"><span class="studio-icon">▷</span><span><strong>Game Studio</strong></span></button>
         <label class="thread-search"><span>⌕</span><input id="thread-search" type="search" autocomplete="off" placeholder="Buscar conversas" aria-label="Buscar conversas"></label>
         <nav class="thread-list" id="thread-list" aria-label="Conversas"></nav>
         <footer class="sidebar-footer">
-          <button class="workspace-button" id="workspace-button">
-            <span class="workspace-icon">⌁</span>
-            <span><small>WORKSPACE</small><strong id="workspace-label">Escolher projeto</strong></span>
+          <button class="workspace-button" id="workspace-button" title="Trocar workspace">
+            <span class="workspace-icon" aria-hidden="true"></span>
+            <span><small>WORKSPACE ATUAL</small><strong id="workspace-label">Escolher projeto</strong></span>
+            <span class="workspace-switch" aria-hidden="true">↕</span>
           </button>
           <div class="ollama-status"><i id="ollama-dot"></i><span id="ollama-label">Verificando Ollama…</span></div>
         </footer>
@@ -42,7 +43,7 @@
             <button class="runtime-button" id="runtime-button"><span class="runtime-glyph">◇</span><span id="runtime-label">Agente padrão</span><b>⌄</b></button>
             <button class="model-button" id="model-button"><i></i><span id="model-label">Modelo local</span><b>⌄</b></button>
             <button class="icon-button settings-button" id="settings-button" title="Configurar ambiente" aria-label="Configurar ambiente">⚙</button>
-            <button class="icon-button context-button" id="context-button" title="Abrir bancada de contexto" aria-label="Abrir bancada de contexto">▣</button>
+            <button class="icon-button context-button" id="context-button" title="Abrir Web ou Arquivos" aria-label="Abrir Web ou Arquivos" aria-haspopup="menu" aria-expanded="false">▣</button>
           </div>
         </header>
 
@@ -99,7 +100,8 @@
           <div>
             <nav class="inspector-modes" aria-label="Painel lateral">
               <button class="active" data-inspector-mode="activity">EXECUÇÃO</button>
-              <button data-inspector-mode="context">CONTEXTO <span id="context-count">0</span></button>
+              <button data-inspector-mode="context">WEB <span id="context-count">0</span></button>
+              <button data-inspector-mode="files">ARQUIVOS</button>
               <button class="hidden" data-inspector-mode="preview" id="preview-mode-button">PREVIEW <span id="preview-count">0</span></button>
               <button class="hidden" data-inspector-mode="changes" id="changes-mode-button">ALTERAÇÕES <span id="surface-changes-count">0</span></button>
               <button class="hidden" data-inspector-mode="commands" id="commands-mode-button">COMANDOS <span id="commands-count">0</span></button>
@@ -151,6 +153,24 @@
             </div>
           </div>
         </section>
+        <section class="workspace-files-view hidden" id="workspace-files-view" aria-label="Arquivos do workspace">
+          <header class="workspace-files-head">
+            <div class="workspace-files-identity">
+              <span class="workspace-folder-mark" aria-hidden="true"></span>
+              <span><small>WORKSPACE ATUAL</small><strong id="files-workspace-name">Nenhum workspace</strong><em id="files-workspace-path"></em></span>
+            </div>
+            <button class="workspace-change" id="files-change-workspace" title="Trocar workspace"><span aria-hidden="true">↕</span> Trocar</button>
+          </header>
+          <div class="workspace-tree-toolbar">
+            <span>ESTRUTURA DO PROJETO</span>
+            <div>
+              <button id="workspace-tree-collapse" title="Recolher pastas" aria-label="Recolher todas as pastas">⌃</button>
+              <button id="workspace-tree-refresh" title="Atualizar arquivos" aria-label="Atualizar arquivos">↻</button>
+            </div>
+          </div>
+          <div class="workspace-tree" id="workspace-tree" role="tree" aria-label="Estrutura de pastas e arquivos"></div>
+          <p class="workspace-tree-note">Clique para expandir pastas · clique duas vezes para abrir arquivos</p>
+        </section>
         <section class="surface-list hidden" id="surface-changes-view" aria-label="Arquivos alterados">
           <header><span class="section-label">RESULTADO LOCAL</span><h3>Arquivos alterados</h3><p>Arquivos observados na execução selecionada.</p></header>
           <div class="surface-list-body" id="surface-change-list"></div>
@@ -161,6 +181,17 @@
         </section>
         <footer class="privacy-note"><span>◉</span><p><strong id="privacy-title">Local por padrão</strong><br><span id="privacy-copy">Projeto e conversas permanecem neste Mac.</span></p></footer>
       </aside>
+    </div>
+
+    <div class="context-launcher hidden" id="context-launcher" role="menu" aria-label="Abrir painel lateral">
+      <button type="button" data-context-destination="context" role="menuitem">
+        <span class="launcher-icon launcher-web" aria-hidden="true"></span>
+        <span><strong>Web</strong><small>Preview, localhost e pesquisa</small></span>
+      </button>
+      <button type="button" data-context-destination="files" role="menuitem">
+        <span class="launcher-icon launcher-files" aria-hidden="true"></span>
+        <span><strong>Arquivos</strong><small>Pastas do workspace atual</small></span>
+      </button>
     </div>
 
     <button class="model-scrim hidden" id="model-scrim" aria-label="Fechar configuração do ambiente"></button>
