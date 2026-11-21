@@ -70,6 +70,7 @@ export class OllamaDesktopRuntime {
     private readonly installation: {
       bundleDirectory: string;
       development: boolean;
+      stateDirectory?: string;
       onRunState?: (state: RunState | undefined) => void;
       ensureClient?: typeof ensureEngine;
     },

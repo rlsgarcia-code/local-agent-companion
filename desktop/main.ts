@@ -47,6 +47,9 @@ const OPENAI_CREDENTIAL_REFERENCE = "openai-platform";
 const runtime = new OllamaDesktopRuntime({
   bundleDirectory: app.isPackaged ? path.join(process.resourcesPath, "companion-engine") : path.join(__dirname, "..", "engine-dist"),
   development: !app.isPackaged,
+  ...(!app.isPackaged && process.env.COMPANION_DEV_ENGINE_STATE_DIRECTORY
+    ? { stateDirectory: path.resolve(process.env.COMPANION_DEV_ENGINE_STATE_DIRECTORY) }
+    : {}),
   onRunState: (state) => publish({ type: "run-state", state })
 });
 let contextBrowser: DesktopContextBrowser;
