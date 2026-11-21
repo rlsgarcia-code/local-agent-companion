@@ -94,7 +94,8 @@ export function createProductGraph(runtime: "standard" | "deep", options: Produc
   // purpose profile, so the same response boundary also covers delegated turns.
   // Tools/backend/permissions still come from the official product configuration.
   const subagents = [...(options.subagents ?? [])];
-  if (runtime === "deep" && !subagents.some(agent => agent.name === GENERAL_PURPOSE_SUBAGENT.name)) subagents.unshift({ ...GENERAL_PURPOSE_SUBAGENT });
+  if (runtime === "deep" && !subagents.some(agent => agent.name === GENERAL_PURPOSE_SUBAGENT.name))
+    subagents.unshift({ ...GENERAL_PURPOSE_SUBAGENT, tools: common.tools.filter((entry) => entry.name !== "ask_user") as StructuredTool[] });
   common.subagents = subagents.map(agent => ({ ...agent,
     ...(runtime === "deep" && agent.tools ? { tools: deepHostTools(agent.tools) } : {}),
     middleware: [modelMessageIdentity(), ...(agent.middleware ?? [])] }));

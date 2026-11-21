@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "engine": "1.1.7",
+  "engine": "1.1.8",
   "protocol": "1.0",
   "applicationProduct": "companion-app",
-  "sdkArtifact": "companion-sdks-1.1.7.tar.gz",
+  "sdkArtifact": "companion-sdks-1.1.8.tar.gz",
   "publicSdkExports": [
     ".",
     "./bootstrap",
@@ -25,7 +25,8 @@
     "bound-tool-receipts",
     "ollama-model-jobs",
     "model-assistance",
-    "public-session-snapshots"
+    "public-session-snapshots",
+    "human-input-v1"
   ],
   "requiredTypeScriptMethods": [
     "engineInfo",
@@ -36,6 +37,8 @@
     "exportSession",
     "snapshotSession",
     "readEvents",
+    "listHumanInputs",
+    "respondHumanInput",
     "waitForRun",
     "modelConfiguration",
     "configureModels",
@@ -58,6 +61,8 @@
     "export_session",
     "snapshot_session",
     "read_events",
+    "list_human_inputs",
+    "respond_human_input",
     "wait",
     "assist_model",
     "close"

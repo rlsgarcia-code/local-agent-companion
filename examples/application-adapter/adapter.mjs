@@ -5,7 +5,7 @@ import path from "node:path";
 const required = [
   "sessions", "runs", "events", "approvals", "goals", "sqlite-checkpoints",
   "chunked-transfers", "durable-approvals", "bound-tool-receipts",
-  "ollama-model-jobs", "model-assistance", "public-session-snapshots",
+  "ollama-model-jobs", "model-assistance", "public-session-snapshots", "human-input-v1",
 ];
 
 for (const name of ["COMPANION_ENGINE_BUNDLE", "COMPANION_SDK_DIR", "COMPANION_RELEASE_PUBLIC_KEY", "COMPANION_APP_PROFILE"])

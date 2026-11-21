@@ -516,6 +516,7 @@ export class Store {
           .all(namespace(reg)) as { value: string }[];
         for (const row of rows) {
           const run = JSON.parse(row.value) as Run;
+          if (run.state === "awaiting_input") continue;
           const unknown = this.db
             .prepare("SELECT id FROM receipts WHERE run=? AND status='started'")
             .get(run.id);

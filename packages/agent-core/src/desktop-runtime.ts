@@ -10,6 +10,7 @@ import {
 } from "@langchain/core/messages";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { executePreparedGraph } from "./graph-executor";
+import { askUserTool } from "./human-input";
 import { gameProductionProfile, type GameAgentPort } from "./game-production-profile";
 import { InferenceBudgetCallback, type InferenceBudgetPort } from "./inference-budget";
 import { ModelFailureCallback } from "./model-failure";
@@ -433,7 +434,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const graph = {
         model,
         contextWorkingBudget:options.contextWorkingBudget,
-        tools: [...(options.agentRuntime === "deep" && workspaceBackend
+        tools: [askUserTool, ...(options.agentRuntime === "deep" && workspaceBackend
           ? tools.filter((candidate) => ["list_sandbox_images", "run_sandbox_command", "start_sandbox_application",
               "inspect_sandbox_application", "wait_for_sandbox_application", "open_sandbox_preview", "stop_sandbox_application"].includes(candidate.name))
           : tools), ...webResearchTools, ...(gameProfile?.tools ?? [])],
@@ -465,6 +466,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         callbacks,
         recursionLimit: options.agentRuntime === "deep" ? 1_000 : 240,
         initial: { messages }, reconciliations: options.execution?.reconciliations,
+        resumes: options.execution?.resumes,
         resume: Boolean(options.execution),
         requireCheckpoint: options.execution?.requireCheckpoint,
         delta: publishDelta, turn: finishTurn,

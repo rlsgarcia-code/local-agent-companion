@@ -62,6 +62,7 @@ export type ExecutionContext = {
   memo?: { get: (key: string) => unknown; put: (key: string, value: unknown) => void };
   requireCheckpoint?: boolean;
   reconciliations?: Record<string, unknown>;
+  resumes?: Record<string, unknown>;
   gameProduction?: GameAgentPort;
   inferenceBudget?: InferenceBudgetPort;
   /** Service-bound game selection captured for this run, never a RunSpec field. */
@@ -260,6 +261,7 @@ export async function executeGraph(
     threadId: context.threadId, signal: context.signal, recursionLimit: spec.recursionLimit, callbacks,
     initial: { messages, ...(initialFiles ? { files: initialFiles } : {}) },
     reconciliations: context.reconciliations,
+    resumes: context.resumes,
     requireCheckpoint: context.requireCheckpoint,
     delta: async (text) => context.emit("text.delta", { text }),
     turn: async (toolTurn) => { if (toolTurn) context.emit("text.reset", {}); },

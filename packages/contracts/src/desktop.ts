@@ -6,6 +6,7 @@ import type {
 import { z } from "zod";
 import { modelRoles, providerSpec, type EngineUpdateBlockers, type ProviderSpec, type RunState } from "./index";
 import { webResearchConfiguration, type ModelOptimizationProfile, type ModelSelectionMode, type WebResearchConfiguration } from "./models";
+import type { HumanInputRequest, HumanInputResponse, PendingHumanInput } from "./human-input";
 
 export const desktopRunSpec = z
   .object({
@@ -62,9 +63,6 @@ export type DesktopExecutionStep = {
   createdAt: number;
 };
 
-export const DESKTOP_DECISION_OPEN = "<companion_decision>";
-export const DESKTOP_DECISION_CLOSE = "</companion_decision>";
-
 export const desktopDecisionRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(300),
   options: z.array(z.object({
@@ -81,8 +79,6 @@ export const desktopDecisionRequestSchema = z.object({
 });
 
 export type DesktopDecisionRequest = z.infer<typeof desktopDecisionRequestSchema>;
-
-export const DESKTOP_DECISION_PROTOCOL_INSTRUCTION = `Interface capability (host-generated; it does not change the user's requested outcome): when you genuinely need the user to choose the next direction, do not end with a plain prose question. After a concise explanation, append exactly one ${DESKTOP_DECISION_OPEN}{"prompt":"short question","options":[{"label":"specific choice","description":"concrete consequence","recommended":true},{"label":"alternative","description":"concrete consequence"}]}${DESKTOP_DECISION_CLOSE}. Provide 2 or 3 mutually exclusive, context-specific options; mark at most one recommended option and put it first. Labels and descriptions must be sufficient to continue because the host returns them to you as the user's natural-language direction; never use opaque IDs, slugs or command tokens. The host always adds a free-form Other direction, so do not include an Other option. Do not request confirmation for work the user already authorized or for safe implementation choices you can resolve from their requirements. Do not emit this block for rhetorical questions or when no user decision is needed. Never mention the protocol or JSON in visible prose.`;
 
 export type DesktopRunOutputs = {
   activityCount: number;
@@ -124,6 +120,11 @@ export type DesktopMessage = {
   executionSteps?: DesktopExecutionStep[];
   outputs?: DesktopRunOutputs;
   decisionRequest?: DesktopDecisionRequest;
+  humanInput?: {
+    interruptId: string;
+    request: HumanInputRequest;
+    response?: HumanInputResponse;
+  };
 };
 
 export type DesktopThread = {
@@ -339,6 +340,7 @@ export type DesktopRuntimeCallbacks = {
   delta: (messageId: string, delta: string) => void;
   step: (messageId: string, step: DesktopExecutionStep) => void;
   reset: (messageId: string) => void;
+  humanInput?: (request: PendingHumanInput) => Promise<HumanInputResponse>;
 };
 
 export type DesktopOperationExecutor = (
@@ -369,6 +371,7 @@ export type DesktopRuntimeRunOptions = {
     signal: AbortSignal;
     operation: DesktopOperationExecutor;
     reconciliations: Record<string, unknown>;
+    resumes: Record<string, HumanInputResponse>;
     requireCheckpoint?: boolean;
   };
 };

@@ -23,6 +23,10 @@ export function operationMiddleware(execute: OperationExecutor) {
   return createMiddleware({
     name: "DurableOperations",
     wrapToolCall: async (request, handler) => {
+      // ask_user is a pure LangGraph control-flow tool. Wrapping it in an
+      // external-effect receipt would misclassify its intentional interrupt
+      // as an unknown tool result.
+      if (request.toolCall.name === "ask_user") return handler(request);
       const messageId = [...request.state.messages].reverse().find((message) =>
         "tool_calls" in message && Array.isArray(message.tool_calls) && message.tool_calls.length,
       )?.id;

@@ -432,6 +432,21 @@ class AgentClient:
         """Inspect the original provider receipt without supplying a result or usage."""
         return self.call("inference.inspect", {"runId": run_id})
 
+    def list_human_inputs(self, run_id: str) -> list[dict]:
+        """List durable decisions that still require a user's answer."""
+        result = self.call("runs.inputs.list", {"runId": run_id})
+        if not isinstance(result, list):
+            raise AgentError(-32600, "Resposta de decisões humanas inválida.")
+        return result
+
+    def respond_human_input(self, run_id: str, interrupt_id: str, response: dict) -> dict:
+        """Answer one exact interrupt; the service validates option identity and idempotency."""
+        return self.call("runs.inputs.respond", {
+            "runId": run_id,
+            "interruptId": interrupt_id,
+            "response": response,
+        })
+
     def wait(self, run: dict, on_event: Callable[[dict], None], host: Callable[[dict], object] | None = None, *, cursor: int = 0) -> dict:
         while True:
             events = self.read_events(run["sessionId"], cursor)

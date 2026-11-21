@@ -12,6 +12,7 @@ import {
   validateProvider,
   type ExecutionContext,
 } from "../../agent-core/src/index";
+import { HumanInputRequiredError } from "../../agent-core/src/graph-executor";
 import {
   AgentError,
   ENGINE_VERSION,
@@ -32,6 +33,11 @@ import {
   type RunSpec,
   type SessionSnapshot,
   type ToolSpec,
+  humanInputResponse,
+  pendingHumanInput,
+  validateHumanInputResponse,
+  type HumanInputResponse,
+  type PendingHumanInput,
 } from "../../contracts/src/index";
 import { namespace } from "./security";
 import { Store } from "./store";
@@ -782,6 +788,11 @@ export class AgentService {
             JOIN runs ON runs.id=receipts.run JOIN operation_identities ON operation_identities.id=receipts.id
             WHERE receipts.namespace=? AND runs.session=? AND receipts.status='started' ORDER BY receipts.rowid`)
             .all(namespace(reg), id) as { id: string; run: string; tool: string }[];
+          const humanInputs = this.store.db.prepare(`SELECT receipts.value FROM receipts
+            JOIN runs ON runs.id=receipts.run WHERE receipts.namespace=? AND runs.session=?
+            AND receipts.id LIKE 'input:%' AND receipts.status='waiting'
+            AND runs.state='awaiting_input' ORDER BY receipts.rowid`)
+            .all(namespace(reg), id) as { value: string }[];
           const snapshot: SessionSnapshot = {
             schema: 1, ...recent, runs,
             domain: this.store.exportDomain(reg, id, (transfer) => this.transfers.json(reg, transfer)),
@@ -790,6 +801,7 @@ export class AgentService {
               return { id: requestId, runId: row.run, payload: JSON.parse(row.value),
                 actionable: pending?.reg.id === reg.id && pending.kind === "approval" };
             }),
+            pendingHumanInputs: humanInputs.map((row) => pendingHumanInput.parse(JSON.parse(row.value))),
             reconciliation: unknown.map((row) => ({ runId: row.run, operationId: row.id,
               callId: row.id.slice(row.run.length + 1), tool: row.tool })),
           };
@@ -982,6 +994,8 @@ export class AgentService {
             errors.reconciliation,
             "Reconcile the unknown tool effect before continuing.",
           );
+        if (run.state === "awaiting_input")
+          throw new AgentError(errors.conflict, "Answer the pending user input before continuing.");
         const spec = this.store.receipt(reg, `spec:${id}`)?.value as DurableSpec | undefined;
         if (!spec)
           throw new AgentError(
@@ -1001,6 +1015,37 @@ export class AgentService {
         }
         this.launch(reg, run, spec);
         return this.store.run(reg, id);
+      }
+      case "runs.inputs.list": {
+        const { runId } = z.object({ runId: identifier }).strict().parse(p);
+        this.store.run(reg, runId);
+        return this.humanInputs(reg, runId, "waiting");
+      }
+      case "runs.inputs.respond": {
+        const v = z.object({ runId: identifier, interruptId: identifier, response: humanInputResponse }).strict().parse(p);
+        const run = this.store.run(reg, v.runId);
+        const receiptId = this.humanInputReceiptId(v.runId, v.interruptId);
+        const prior = this.store.receipt(reg, receiptId);
+        if (!prior) throw new AgentError(errors.missing, "Pending user input not found.");
+        const savedInput = this.parseHumanInputReceipt(prior.value);
+        const request = savedInput.request;
+        const response = validateHumanInputResponse(request, v.response);
+        if (prior.status === "answered") {
+          const saved = savedInput.response;
+          if (canonical(saved) !== canonical(response))
+            throw new AgentError(errors.conflict, "This user input already has a different response.");
+          return run;
+        }
+        if (prior.status !== "waiting" || run.state !== "awaiting_input")
+          throw new AgentError(errors.conflict, "The run is no longer waiting for this input.");
+        this.store.saveReceipt(reg, run.id, receiptId, "answered", { runId: savedInput.runId, interruptId: savedInput.interruptId, request, response }, prior.binding);
+        this.emit(reg, run.sessionId, run.id, "human_input.answered", { interruptId: v.interruptId, response });
+        if (this.humanInputs(reg, run.id, "waiting").length) return this.store.run(reg, run.id);
+        const spec = this.store.receipt(reg, `spec:${run.id}`)?.value as DurableSpec | undefined;
+        if (!spec) throw new AgentError(errors.unavailable, "Run configuration is unavailable.");
+        this.validateRun(reg, spec);
+        if (!this.running.has(run.id)) this.launch(reg, run, spec);
+        return this.store.run(reg, run.id);
       }
       case "host.approval.create": {
         const v = z.object({ parentId: identifier, request: z.object({ prompt:z.string().max(2000),action:z.string().max(200),target:z.string().max(2000),explanation:z.string().max(10000),risk:z.enum(["standard","sensitive","destructive"]) }).strict() }).strict().parse(p);
@@ -1207,7 +1252,9 @@ export class AgentService {
         .all(namespace(reg), run.id) as { id: string; value: string }[])
         .map((row) => [row.id.slice(run.id.length + 1), JSON.parse(row.value)]),
     );
-    const requireCheckpoint = Boolean(this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND status IN ('started','completed','reconciled') LIMIT 1").get(run.id));
+    const resumes = Object.fromEntries(this.humanInputs(reg, run.id, "answered").flatMap((input) =>
+      input.response ? [[input.interruptId, input.response]] : []));
+    const requireCheckpoint = Boolean(this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND (status IN ('started','completed','reconciled') OR id LIKE 'input:%') LIMIT 1").get(run.id));
     let execute: Promise<unknown>;
     try { execute = "profile" in spec
       ? this.desktop(reg).run({
@@ -1219,6 +1266,7 @@ export class AgentService {
             threadId: run.id,
             signal: controller.signal,
             reconciliations,
+            resumes,
             requireCheckpoint,
             operation: (id, tool, args, perform) => gameAgentDefinition(tool) ? perform() : this.operation(reg, run, id, tool, args, perform),
           },
@@ -1244,6 +1292,7 @@ export class AgentService {
           signal: controller.signal,
           credential,
           reconciliations,
+          resumes,
           requireCheckpoint,
           memo: {
             get: (key) => this.store.receipt(reg, `private:${run.id}:${key}`)?.value,
@@ -1295,6 +1344,23 @@ export class AgentService {
       })
       .catch(async (error) => {
         if (this.closed || controller.signal.aborted) return;
+        if (error instanceof HumanInputRequiredError) {
+          this.store.db.transaction(() => {
+            for (const input of error.inputs) {
+              const parsed = pendingHumanInput.parse(input);
+              const id = this.humanInputReceiptId(run.id, parsed.interruptId);
+              const binding = contentHash(parsed.request);
+              const prior = this.store.receipt(reg, id);
+              if (prior?.binding !== undefined && prior.binding !== binding)
+                throw new AgentError(errors.conflict, "Human input identity changed its request.");
+              if (prior?.status !== "answered")
+                this.store.saveReceipt(reg, run.id, id, "waiting", parsed, binding);
+              this.emit(reg, run.sessionId, run.id, "human_input.requested", parsed);
+            }
+            this.store.updateRun(reg, run.id, "awaiting_input");
+          })();
+          return;
+        }
         let message = error instanceof Error ? error.message : "Run failed.";
         for (const secret of this.secrets(reg))
           message = message.split(secret).join("[credential redacted]");
@@ -1610,6 +1676,19 @@ export class AgentService {
         reject,
       });
     });
+  }
+  private humanInputReceiptId(runId: string, interruptId: string): string {
+    return `input:${runId}:${interruptId}`;
+  }
+  private humanInputs(reg: Registration, runId: string, status?: "waiting" | "answered"): Array<PendingHumanInput & { response?: HumanInputResponse }> {
+    const rows = this.store.db.prepare(`SELECT value FROM receipts WHERE namespace=? AND run=? AND id LIKE ?${status ? " AND status=?" : ""} ORDER BY rowid`)
+      .all(namespace(reg), runId, `input:${runId}:%`, ...(status ? [status] : [])) as { value: string }[];
+    return rows.map((row) => this.parseHumanInputReceipt(JSON.parse(row.value)));
+  }
+  private parseHumanInputReceipt(value: unknown): PendingHumanInput & { response?: HumanInputResponse } {
+    const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const input = pendingHumanInput.parse({ runId: record.runId, interruptId: record.interruptId, request: record.request });
+    return { ...input, ...(record.response ? { response: humanInputResponse.parse(record.response) } : {}) };
   }
   disconnect(connection: string): void {
     if (this.closed) return;

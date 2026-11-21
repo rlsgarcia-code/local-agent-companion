@@ -9,6 +9,7 @@ export async function checkpointInput<T>(
   initial: T,
   reconciliations: Record<string, unknown> = {},
   requireExisting = false,
+  directResumes: Record<string, unknown> = {},
 ): Promise<T | null | Command> {
   const config = { configurable: { thread_id: threadId } };
   let previous;
@@ -24,6 +25,10 @@ export async function checkpointInput<T>(
   const snapshot = await graph.getState(config) as { tasks?: { interrupts?: { id?: string; value: unknown }[] }[] };
   const resumes: Record<string, unknown> = {};
   for (const task of snapshot.tasks ?? []) for (const pause of task.interrupts ?? []) {
+    if (pause.id && Object.hasOwn(directResumes, pause.id)) {
+      resumes[pause.id] = directResumes[pause.id];
+      continue;
+    }
     const value = pause.value as { callId?: string } | undefined;
     if (pause.id && value?.callId && Object.hasOwn(reconciliations, value.callId))
       resumes[pause.id] = reconciliations[value.callId];

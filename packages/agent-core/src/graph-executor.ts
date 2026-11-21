@@ -4,6 +4,7 @@ import { createProductGraph, type GraphToolStream, type ProductGraphOptions } fr
 import { checkpointInput } from "./recovery";
 import { isInterrupted } from "@langchain/langgraph";
 import { AgentError, errors } from "../../contracts/src/index";
+import { humanInputRequest, type PendingHumanInput } from "../../contracts/src/human-input";
 import { MiddlewareError } from "langchain";
 import { settleSubagentStreams, settleToolCallStreams } from "./subagent-streams";
 
@@ -16,6 +17,7 @@ export type PreparedExecution = {
   callbacks?: BaseCallbackHandler[];
   initial: unknown;
   reconciliations?: Record<string, unknown>;
+  resumes?: Record<string, unknown>;
   resume?: boolean;
   requireCheckpoint?: boolean;
   delta: (text: string) => Promise<void>;
@@ -23,6 +25,13 @@ export type PreparedExecution = {
   tools?: (stream: AsyncIterable<GraphToolStream>) => Promise<void>;
   expose?: (stream: StreamedAssistantMessage) => boolean;
 };
+
+export class HumanInputRequiredError extends Error {
+  constructor(readonly inputs: PendingHumanInput[]) {
+    super("The graph is awaiting user input.");
+    this.name = "HumanInputRequiredError";
+  }
+}
 
 /** v3 stream error events serialize only name/message. Keep the original root
  * invocation failure in memory so status, authority errors and model identity
@@ -51,6 +60,7 @@ export async function executePreparedGraph(execution: PreparedExecution): Promis
   const graph = createProductGraph(execution.runtime, execution.graph);
   const input = execution.resume === false ? execution.initial : await checkpointInput(
     graph, execution.graph.checkpointer, execution.threadId, execution.initial, execution.reconciliations, execution.requireCheckpoint,
+    execution.resumes,
   );
   const failures = new GraphFailureCallback();
   const run = await graph.streamEvents(input, {
@@ -68,7 +78,16 @@ export async function executePreparedGraph(execution: PreparedExecution): Promis
     throw settled[0].status === "rejected" && failures.failure ? failures.failure.error : failure.reason;
   const state = settled[0].status === "fulfilled" ? settled[0].value : undefined;
   execution.signal.throwIfAborted();
-  if (isInterrupted(state) && state.__interrupt__.length > 0)
+  if (isInterrupted(state) && state.__interrupt__.length > 0) {
+    const inputs: PendingHumanInput[] = [];
+    let unknown = false;
+    for (const pause of state.__interrupt__) {
+      const request = humanInputRequest.safeParse(pause.value);
+      if (!pause.id || !request.success) { unknown = true; continue; }
+      inputs.push({ runId: execution.threadId, interruptId: pause.id, request: request.data });
+    }
+    if (!unknown && inputs.length === state.__interrupt__.length) throw new HumanInputRequiredError(inputs);
     throw new AgentError(errors.reconciliation, "The graph is interrupted. Resolve its pending request before continuing.");
+  }
   return state;
 }

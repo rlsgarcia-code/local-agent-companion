@@ -22,6 +22,8 @@ import {
   type Session,
   type SessionSnapshot,
   type RunState,
+  type HumanInputResponse,
+  type PendingHumanInput,
 } from "../../contracts/src/index";
 import { MAX_TRANSFER_BYTES, TRANSFER_CHUNK_BYTES, type Transfer } from "../../contracts/src/transfers";
 import { contentHash } from "../../contracts/src/identity";
@@ -41,6 +43,7 @@ import type { InferenceBudgetSnapshot } from "../../contracts/src/inference-budg
 export { CompanionInterfaceBroker, interfaceBrokerDescriptorPath, type InterfaceModelConfiguration } from "./interface-broker";
 
 export type HostResponses = Map<string, { signature: string; response: Promise<unknown> }>;
+export type HumanInputResponses = Map<string, { signature: string; response: Promise<HumanInputResponse> }>;
 
 export type ConnectionOptions = {
   address: string;
@@ -451,6 +454,12 @@ export class AgentClient {
     return this.call("tools.inspect", installedToolInspection.parse({ runId, callId }));
   }
   async inspectInference(runId:string):Promise<Run>{return this.call("inference.inspect",{runId});}
+  async listHumanInputs(runId: string): Promise<PendingHumanInput[]> {
+    return this.call("runs.inputs.list", { runId });
+  }
+  async respondHumanInput(runId: string, interruptId: string, response: HumanInputResponse): Promise<Run> {
+    return this.call("runs.inputs.respond", { runId, interruptId, response });
+  }
   async readEvents(sessionId: string, cursor = 0): Promise<EngineEvent[]> {
     const events = await this.call<EngineEvent[]>("events.read", { sessionId, cursor });
     await this.hydrateEvents(events);
@@ -473,7 +482,8 @@ export class AgentClient {
       payload: unknown;
     }) => Promise<unknown>,
     signal?: AbortSignal,
-    replay: { cursor?: number; onCursor?: (cursor: number) => void; hostResponses?: HostResponses; onState?: (state: RunState) => void } = {},
+    replay: { cursor?: number; onCursor?: (cursor: number) => void; hostResponses?: HostResponses; onState?: (state: RunState) => void;
+      humanInput?: (request: PendingHumanInput) => Promise<HumanInputResponse>; humanInputResponses?: HumanInputResponses } = {},
   ): Promise<Run> {
     let cursor = replay.cursor ?? 0;
     const handled = new Set<string>();
@@ -524,6 +534,20 @@ export class AgentClient {
       if (run.state !== previousState) {
         previousState = run.state;
         replay.onState?.(run.state);
+      }
+      if (run.state === "awaiting_input") {
+        if (!replay.humanInput)
+          throw new AgentError(errors.unavailable, "This client cannot answer the run's pending user input.");
+        const inputResponses = replay.humanInputResponses ?? new Map();
+        for (const request of await this.listHumanInputs(id)) {
+          const signature = contentHash(request.request);
+          const previous = inputResponses.get(request.interruptId);
+          if (previous && previous.signature !== signature)
+            throw new AgentError(errors.conflict, "Human input identity changed its request.");
+          const response = previous?.response ?? Promise.resolve().then(() => replay.humanInput!(request));
+          inputResponses.set(request.interruptId, { signature, response });
+          await this.respondHumanInput(id, request.interruptId, await response);
+        }
       }
       if (terminalStates.has(run.state) && events.length === 0) {
         const result = run.result as { kind?: string; id?: string } | undefined;

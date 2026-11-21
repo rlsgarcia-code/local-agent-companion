@@ -53,6 +53,8 @@ const api = {
   setContextExternalAccess: (enabled: boolean): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-external", enabled),
   setContextBounds: (bounds: DesktopContextBounds): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-bounds", bounds),
   answerApproval: (id: string, approved: boolean, approveFutureDocker = false): Promise<void> => ipcRenderer.invoke("companion:approval", id, approved, approveFutureDocker),
+  answerHumanInput: (interruptId: string, response: { kind: "option"; optionId: string } | { kind: "freeform"; text: string }): Promise<DesktopSnapshot> =>
+    ipcRenderer.invoke("companion:human-input", interruptId, response),
   onEvent: (listener: (event: DesktopEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, value: DesktopEvent) => listener(value);
     ipcRenderer.on("companion:event", wrapped);

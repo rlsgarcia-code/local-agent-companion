@@ -12,6 +12,7 @@ export * from "./goals";
 export * from "./memory";
 export * from "./models";
 export * from "./execution";
+export * from "./human-input";
 export * from "./ollama";
 export * from "./games";
 export * from "./game-production";
@@ -53,6 +54,7 @@ export const engineCapabilities = [
   "ollama-model-jobs",
   "model-assistance",
   "public-session-snapshots",
+  "human-input-v1",
 ] as const;
 export type EngineCapability = (typeof engineCapabilities)[number];
 export type EngineInfo = {
@@ -72,6 +74,7 @@ export const runStates = [
   "awaiting_host",
   "awaiting_credentials",
   "awaiting_reconciliation",
+  "awaiting_input",
   "cancelled",
   "failed",
   "completed",
@@ -241,6 +244,7 @@ export type SessionSnapshot = {
   /** Recent events are bounded; older activity can be replayed from zero. */
   eventsComplete: boolean;
   pendingApprovals: { id: string; runId: string; payload: unknown; actionable: boolean }[];
+  pendingHumanInputs: import("./human-input").PendingHumanInput[];
   reconciliation: { runId: string; operationId: string; callId: string; tool: string }[];
 };
 export type RpcRequest = {

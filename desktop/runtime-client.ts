@@ -1,7 +1,7 @@
 import {modelContextWindows,modelContextWindow,type ModelContextWindows} from "@companion/client-sdk/contracts";
 import {modelConfiguration} from "@companion/client-sdk/contracts";
 import * as path from "node:path";
-import type { AgentClient, HostResponses } from "@companion/client-sdk";
+import type { AgentClient, HostResponses, HumanInputResponses } from "@companion/client-sdk";
 import { COMPANION_RELEASE_PUBLIC_KEY, ensureEngine } from "@companion/client-sdk/bootstrap";
 import {
   AgentError,
@@ -418,6 +418,7 @@ export class OllamaDesktopRuntime {
   ): Promise<Run> {
     let cursor = 0;
     const hostResponses: HostResponses = new Map();
+    const humanInputResponses: HumanInputResponses = new Map();
     for (let attempt = 0; ; attempt++) {
       try { return await client.waitForRun(
       run.id,
@@ -451,7 +452,8 @@ export class OllamaDesktopRuntime {
           throw new Error("Unknown desktop host request.");
         },
         undefined,
-        { cursor, onCursor: (value) => { cursor = value; }, hostResponses, onState: (state) => this.setState(state) },
+        { cursor, onCursor: (value) => { cursor = value; }, hostResponses, humanInputResponses,
+          ...(callbacks.humanInput ? { humanInput: callbacks.humanInput } : {}), onState: (state) => this.setState(state) },
       );
       } catch (error) {
         if (this.detached || attempt >= 2 || !(error instanceof AgentError) || error.code !== errors.unavailable) throw error;

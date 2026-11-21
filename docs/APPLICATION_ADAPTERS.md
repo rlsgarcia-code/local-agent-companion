@@ -78,7 +78,8 @@ O baseline 1.0.9, incorporado no candidato 1.1.0, inclui:
 - `bound-tool-receipts`: identidade e recibo de efeitos;
 - `ollama-model-jobs`: operações locais de modelos;
 - `model-assistance`: tarefas pontuais e somente leitura;
-- `public-session-snapshots`: snapshot público sem estado privado do grafo.
+- `public-session-snapshots`: snapshot público sem estado privado do grafo;
+- `human-input-v1`: interrupções estruturadas, duráveis e retomáveis para decisões do usuário, separadas de aprovação de ferramentas.
 
 Não presuma que uma versão futura manterá toda capacidade opcional. Faça feature gating pela lista retornada, registre diagnóstico sem conteúdo e mostre ao usuário como atualizar.
 
@@ -88,9 +89,9 @@ Não presuma que uma versão futura manterá toda capacidade opcional. Faça fea
 2. O adaptador monta `RunSpec` com contexto mínimo, provider autorizado e catálogo exato.
 3. `startRun()` usa chave de idempotência exclusiva para aquela intenção.
 4. `waitForRun()` entrega eventos progressivos e pedidos ao host.
-5. Pedidos `approval` são apresentados ao usuário; pedidos `tool` são validados e executados pelo adaptador do domínio.
-6. `host.respond`, `host.failed` e `approvals.respond` retornam somente o resultado necessário.
-7. Estados `awaiting_host`, `awaiting_approval`, `awaiting_credentials` e `awaiting_reconciliation` aparecem como estados recuperáveis, não como nova execução.
+5. Pedidos `approval` são apresentados ao usuário; pedidos `tool` são validados e executados pelo adaptador do domínio; `awaiting_input` usa `runs.inputs.list/respond` para uma decisão estruturada solicitada pelo próprio grafo.
+6. `host.respond`, `host.failed`, `approvals.respond` e `runs.inputs.respond` retornam somente o resultado necessário.
+7. Estados `awaiting_host`, `awaiting_approval`, `awaiting_input`, `awaiting_credentials` e `awaiting_reconciliation` aparecem como estados recuperáveis, não como nova execução.
 8. `sessions.snapshot` reidrata a interface após reconexão sem duplicar mensagens ou efeitos.
 
 Nunca reinicie automaticamente um run porque o polling expirou. Consulte `runs.get`, eventos e recibos; efeitos desconhecidos exigem reconciliação explícita.

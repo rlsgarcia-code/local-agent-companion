@@ -196,7 +196,7 @@ function render(conversationEffect = null) {
     activity: ({
       running: "Agente trabalhando", cancelling: "Encerrando a execução…",
       awaiting_approval: "Aguardando sua aprovação", awaiting_host: "Aguardando o aplicativo",
-      awaiting_credentials: "Aguardando credenciais", awaiting_reconciliation: "Aguardando verificação do resultado",
+      awaiting_credentials: "Aguardando credenciais", awaiting_input: "Aguardando sua direção", awaiting_reconciliation: "Aguardando verificação do resultado",
     })[snapshot.runState] || (snapshot.running ? "Agente trabalhando" : snapshot.workspaceRun?.busy ? "Execução preservada em outra conversa" : "Execução"),
     context: activeContext?.title || "Páginas e pesquisa",
     preview: activeContext?.title || "Preview local",
@@ -311,7 +311,12 @@ function renderConversation(thread, effect) {
     if (article !== position) el.conversation.insertBefore(article, position);
     position = article.nextSibling;
     let decision = existingDecisionGroups.get(message.id);
-    if (message.role === "assistant" && message.decisionRequest) {
+    if (message.role === "assistant" && message.humanInput) {
+      if (!decision) decision = createDecisionRequestElement(message.id);
+      updateHumanInputElement(decision, message.humanInput);
+      if (decision !== position) el.conversation.insertBefore(decision, position);
+      position = decision.nextSibling;
+    } else if (message.role === "assistant" && message.decisionRequest) {
       if (!decision) decision = createDecisionRequestElement(message.id);
       const answered = messages.slice(messageIndex + 1).some((candidate) => candidate.role === "user");
       updateDecisionRequestElement(decision, message.decisionRequest, answered);
@@ -339,6 +344,83 @@ function createDecisionRequestElement(messageId) {
   section.dataset.messageId = messageId;
   section.setAttribute("aria-label", "Escolha a próxima direção");
   return section;
+}
+
+function updateHumanInputElement(section, interaction) {
+  const request = interaction.request;
+  const answered = Boolean(interaction.response);
+  const signature = `human:${JSON.stringify(interaction)}:${section.classList.contains("submitting")}`;
+  if (section.dataset.signature === signature) return;
+  section.dataset.signature = signature;
+  section.classList.toggle("answered", answered);
+  const eyebrow = paragraph(answered ? "DIREÇÃO RESPONDIDA" : "ESCOLHA A DIREÇÃO", "decision-eyebrow");
+  const options = document.createElement("div");
+  options.className = "decision-options";
+  for (const [index, option] of request.options.entries()) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "decision-option";
+    button.disabled = answered;
+    if (interaction.response?.kind === "option" && interaction.response.optionId === option.id) button.classList.add("selected");
+    const mark = document.createElement("span");
+    mark.className = "decision-option-mark";
+    mark.textContent = String(index + 1);
+    const copy = document.createElement("span");
+    const title = document.createElement("strong");
+    title.textContent = option.label;
+    if (option.recommended) {
+      const recommended = document.createElement("em");
+      recommended.textContent = "Recomendado";
+      title.append(recommended);
+    }
+    const description = document.createElement("small");
+    description.textContent = option.description;
+    copy.append(title, description);
+    button.append(mark, copy);
+    button.addEventListener("click", () => void submitHumanInput(interaction.interruptId, { kind: "option", optionId: option.id }, section));
+    options.append(button);
+  }
+  const custom = document.createElement("div");
+  custom.className = "decision-custom";
+  if (interaction.response?.kind === "freeform") {
+    custom.append(paragraph(interaction.response.text, "decision-custom-answer"));
+  } else if (!answered) {
+    const customToggle = document.createElement("button");
+    customToggle.type = "button";
+    customToggle.className = "decision-custom-toggle";
+    customToggle.textContent = "＋ Outra direção";
+    const customForm = document.createElement("form");
+    customForm.className = "decision-custom-form hidden";
+    const input = document.createElement("textarea");
+    input.rows = 2;
+    input.maxLength = 2_000;
+    input.placeholder = "Diga o que deve ser priorizado ou como o alvo deve mudar…";
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.textContent = "Enviar direção";
+    customForm.append(input, submit);
+    customToggle.addEventListener("click", () => { customToggle.classList.add("hidden"); customForm.classList.remove("hidden"); input.focus(); });
+    customForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (input.value.trim()) void submitHumanInput(interaction.interruptId, { kind: "freeform", text: input.value.trim() }, section);
+    });
+    custom.append(customToggle, customForm);
+  }
+  section.replaceChildren(eyebrow, options, custom);
+}
+
+async function submitHumanInput(interruptId, response, section) {
+  if (!interruptId || section.classList.contains("submitting")) return;
+  section.classList.add("submitting");
+  section.querySelectorAll("button, textarea").forEach((control) => { control.disabled = true; });
+  try {
+    appState.snapshot = await window.companion.answerHumanInput(interruptId, response);
+    render();
+  } catch (error) {
+    showError(error);
+  } finally {
+    section.classList.remove("submitting");
+  }
 }
 
 function updateDecisionRequestElement(section, request, answered) {
@@ -1593,12 +1675,5 @@ function relativeTime(value) { const minutes = Math.floor((Date.now() - value) /
 function paragraph(text, className) { const node = document.createElement("p"); node.textContent = text; if (className) node.className = className; return node; }
 function activityIcon(kind) { return ({ context: "⌁", read: "▤", search: "⌕", edit: "✎", command: ">_", thinking: "◇", verification: "✓" })[kind] || "·"; }
 function stripProtocolMarkers(value) {
-  let text = String(value || "").replace(/<\/?tool_call>/gi, "");
-  const marker = "<companion_decision>";
-  const start = text.indexOf(marker);
-  if (start >= 0) return text.slice(0, start).trimEnd();
-  for (let length = marker.length - 1; length > 0; length--) {
-    if (text.endsWith(marker.slice(0, length))) return text.slice(0, -length).trimEnd();
-  }
-  return text;
+  return String(value || "").replace(/<\/?tool_call>/gi, "");
 }

@@ -32,9 +32,10 @@ import { startInterfaceBroker, type InterfaceModelConfiguration } from "./interf
 import { configureManagedSearxng } from "./searxng-service";
 import { listDesktopWorkspaceDirectory, resolveDesktopWorkspaceFile } from "./workspace-browser";
 import { canAutoApproveDocker, isDockerSandboxApproval } from "./approval-policy";
-import { extractDesktopDecisionRequest, stripDesktopDecisionProtocol, withDesktopHostCapabilities } from "./decision-request";
+import { withDesktopHostCapabilities } from "./decision-request";
 import { fetchPublicOllamaCatalog, type PublicOllamaCatalog } from "../src/ollama-public-catalog";
 import { DEFAULT_WEB_RESEARCH_CONFIGURATION, webResearchConfiguration } from "@companion/client-sdk/contracts";
+import { type HumanInputResponse, type PendingHumanInput } from "@companion/client-sdk/contracts";
 import {
   type OllamaRecommendationPlan
 } from "../src/ollama-recommendation";
@@ -50,6 +51,8 @@ const runtime = new OllamaDesktopRuntime({
 });
 let contextBrowser: DesktopContextBrowser;
 const approvals = new Map<string, { request: ApprovalRequest; resolve: (approved: boolean) => void }>();
+const humanInputs = new Map<string, { request: PendingHumanInput; threadId: string; messageId: string;
+  resolve: (response: HumanInputResponse) => void; reject: (error: Error) => void }>();
 let cachedOllama: { connected: boolean; version?: string; models: OllamaModel[]; error?: string } = {
   connected: false,
   models: []
@@ -147,6 +150,7 @@ async function recoverDesktopRuns(): Promise<void> {
     return {
       callbacks: {
         approval: requestApproval,
+        humanInput: (request) => requestHumanInput(request, thread.id),
         activity: (activity) => publish({ type: "activity", activity }),
         delta: (messageId, delta) => {
           text += delta;
@@ -437,7 +441,32 @@ function registerIpc(): void {
   });
   ipcMain.handle("companion:cancel", async () => {
     cancellationRequested = true;
+    for (const pending of humanInputs.values()) pending.reject(new Error("A execução foi interrompida."));
+    humanInputs.clear();
     runtime.cancel();
+  });
+  ipcMain.handle("companion:human-input", async (_event, interruptId: unknown, response: unknown) => {
+    if (typeof interruptId !== "string" || !response || typeof response !== "object") throw new Error("Resposta inválida.");
+    const pending = humanInputs.get(interruptId);
+    if (!pending) throw new Error("Esta escolha não está mais pendente.");
+    const parsed = response as HumanInputResponse;
+    const selected = parsed.kind === "option"
+      ? pending.request.request.options.find((option) => option.id === parsed.optionId)
+      : undefined;
+    const visible = parsed.kind === "freeform" ? parsed.text : selected ? `${selected.label} — ${selected.description}` : "";
+    if (!visible) throw new Error("A opção selecionada não pertence a este pedido.");
+    await store.replaceMessage(pending.threadId, {
+      id: pending.messageId, role: "assistant", text: pending.request.request.prompt,
+      createdAt: Date.now(), status: "complete", humanInput: {
+        interruptId, request: pending.request.request, response: parsed,
+      },
+    });
+    await store.appendMessage(pending.threadId, {
+      id: `human-response-${interruptId}`, role: "user", text: visible, createdAt: Date.now(), status: "complete",
+    });
+    humanInputs.delete(interruptId);
+    pending.resolve(parsed);
+    return publishSnapshot();
   });
   ipcMain.handle("companion:context-open", async (_event, value: unknown) => {
     if (typeof value !== "string") throw new Error("Informe uma URL, localhost ou pesquisa.");
@@ -687,6 +716,7 @@ async function send(request: SendRequest): Promise<void> {
       },
       callbacks: {
         approval: requestApproval,
+        humanInput: (input) => requestHumanInput(input, request.threadId),
         activity: (activity) => {
           runActivities.set(activity.id, { ...runActivities.get(activity.id), ...activity });
           publish({ type: "activity", activity });
@@ -707,11 +737,8 @@ async function send(request: SendRequest): Promise<void> {
       contextPages: visualContext
     });
     const contextSnapshot = contextBrowser.snapshot();
-    const decision = extractDesktopDecisionRequest(result.message.text);
     const completedMessage: DesktopMessage = {
       ...result.message,
-      text: decision.text,
-      ...(decision.decisionRequest ? { decisionRequest: decision.decisionRequest } : {}),
       outputs: {
         activityCount: result.message.outputs?.activityCount ?? 0,
         commandCount: result.message.outputs?.commandCount ?? 0,
@@ -735,7 +762,7 @@ async function send(request: SendRequest): Promise<void> {
     const failedMessage: DesktopMessage = {
       id: assistantMessageId,
       role: "assistant",
-      text: formatDesktopRunFailure(stripDesktopDecisionProtocol(partialAssistantText), message, cancellationRequested),
+      text: formatDesktopRunFailure(partialAssistantText, message, cancellationRequested),
       createdAt: Date.now(),
       status: "failed",
       executionSteps,
@@ -826,6 +853,22 @@ async function requestApproval(request: ApprovalRequest): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     approvals.set(request.id, { request, resolve });
     if (window && !window.isDestroyed()) window.webContents.send("companion:approval-request", request);
+  });
+}
+
+async function requestHumanInput(request: PendingHumanInput, threadId: string): Promise<HumanInputResponse> {
+  const messageId = `human-input-${request.interruptId}`;
+  await store.replaceMessage(threadId, {
+    id: messageId,
+    role: "assistant",
+    text: request.request.prompt,
+    createdAt: Date.now(),
+    status: "streaming",
+    humanInput: { interruptId: request.interruptId, request: request.request },
+  });
+  publish({ type: "assistant-complete", threadId, message: store.thread(threadId).messages.find((message) => message.id === messageId)!, changes: [] });
+  return new Promise<HumanInputResponse>((resolve, reject) => {
+    humanInputs.set(request.interruptId, { request, threadId, messageId, resolve, reject });
   });
 }
 

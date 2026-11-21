@@ -9,7 +9,7 @@ import {
   type OllamaRecommendationPlan,
   type OllamaRoleConfiguration
 } from "../src/ollama-recommendation";
-import { DEFAULT_WEB_RESEARCH_CONFIGURATION, webResearchConfiguration } from "@companion/client-sdk/contracts";
+import { DEFAULT_WEB_RESEARCH_CONFIGURATION, humanInputRequest, humanInputResponse, webResearchConfiguration } from "@companion/client-sdk/contracts";
 
 const DEFAULT_MODEL = "qwen3-coder:30b";
 const MAX_EXECUTION_STEPS = 60;
@@ -203,6 +203,12 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
     : undefined;
   const outputs = normalizeRunOutputs(message.outputs);
   const decision = desktopDecisionRequestSchema.safeParse(message.decisionRequest);
+  const input = message.humanInput && typeof message.humanInput === "object"
+    ? humanInputRequest.safeParse(message.humanInput.request)
+    : undefined;
+  const inputResponse = input?.success && message.humanInput?.response
+    ? humanInputResponse.safeParse(message.humanInput.response)
+    : undefined;
   return [{
     id: typeof message.id === "string" ? message.id : randomUUID(),
     role: message.role,
@@ -211,7 +217,12 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
     ...(message.status === "complete" || message.status === "streaming" || message.status === "failed" ? { status: message.status } : {}),
     ...(executionSteps?.length ? { executionSteps } : {}),
     ...(outputs ? { outputs } : {}),
-    ...(decision.success ? { decisionRequest: decision.data } : {})
+    ...(decision.success ? { decisionRequest: decision.data } : {}),
+    ...(input?.success && typeof message.humanInput?.interruptId === "string" ? { humanInput: {
+      interruptId: message.humanInput.interruptId.slice(0, 256),
+      request: input.data,
+      ...(inputResponse?.success ? { response: inputResponse.data } : {}),
+    } } : {}),
   }];
 }
 
