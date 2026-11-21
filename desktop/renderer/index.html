@@ -243,10 +243,14 @@
         <p id="active-model-status"></p>
         <form id="model-context-form"><label for="model-context-alias">Janela de contexto nas próximas execuções</label><select id="model-context-alias" aria-label="Modelo da janela de contexto"></select><label for="model-context-tokens">Entrada efetiva em tokens</label><input id="model-context-tokens" type="number" min="2048" max="2000000" step="1" placeholder="Padrão do motor"><button id="model-context-save" type="submit">Salvar janela</button><small>Informe a janela configurada no servidor de IA. Isso orienta a compactação; não muda o servidor. Vazio restaura o padrão do motor.</small><p id="model-context-status" role="status"></p></form>
       </section>
+      <section class="model-advisor docker-environment" aria-label="Ambiente Docker">
+        <div class="advisor-heading"><span><small>EXECUÇÃO ISOLADA</small><strong>Ambiente Docker</strong></span></div>
+        <label class="catalog-opt-in"><input id="docker-sandbox-toggle" type="checkbox"><span>Preferir ambiente Docker para comandos e aplicações</span></label>
+        <button class="text-action" id="prepare-docker">Preparar imagens Docker</button>
+        <small class="catalog-status" id="docker-sandbox-status"></small>
+      </section>
       <section class="model-advisor" id="model-advisor">
         <div class="advisor-heading"><span><small>CONFIGURAÇÃO ADAPTATIVA</small><strong>Recomendação para esta máquina</strong></span><button id="recommend-models">Analisar</button></div>
-        <label class="catalog-opt-in"><input id="docker-sandbox-toggle" type="checkbox"><span>Disponibilizar ambiente Docker para comandos e aplicações</span></label>
-        <small class="catalog-status" id="docker-sandbox-status"></small>
         <label class="catalog-opt-in"><input id="public-catalog-toggle" type="checkbox"><span>Incluir catálogo público do projeto</span></label>
         <button class="text-action hidden" id="refresh-public-catalog">Atualizar catálogo agora</button>
         <small class="catalog-status" id="public-catalog-status"></small>

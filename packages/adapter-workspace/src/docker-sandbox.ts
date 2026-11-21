@@ -6,7 +6,7 @@ import {
   LocalProcessManager,
   type LocalProcessSnapshot,
 } from "./process-manager";
-import { DOCKER_SANDBOX_PROXY_IMAGE } from "../../agent-core/src/docker-recommendation";
+import { DOCKER_SANDBOX_PROXY_IMAGE, managedDockerImageAliases } from "../../agent-core/src/docker-recommendation";
 import { dockerResourceLimits } from "../../agent-core/src/docker-recommendation";
 import { resolveDockerExecutable } from "./local-executable";
 
@@ -110,12 +110,41 @@ export class DockerSandboxManager {
     });
   }
 
+  public async prepareImage(image: string): Promise<DockerImageInfo> {
+    if (!managedDockerImageAliases(process.arch).includes(image)) {
+      throw new Error("Only a reviewed Companion Docker image can be prepared.");
+    }
+    const installed = await this.listImages();
+    if (!installed.some((candidate) => candidate.alias === image)) {
+      await runDocker(["pull", image], undefined, 15 * 60_000);
+    }
+    const inspected = await runDocker(
+      ["image", "inspect", "--format", "{{.Architecture}}|{{.Id}}", image],
+      undefined,
+      15_000,
+    );
+    const [architecture] = inspected.output.trim().split("|");
+    const expectedArchitecture = process.arch === "x64" ? "amd64" : process.arch;
+    if (architecture !== expectedArchitecture) {
+      throw new Error(
+        `Docker image ${image} has architecture ${architecture || "unknown"}; expected ${expectedArchitecture}.`,
+      );
+    }
+    const prepared = (await this.listImages()).find(
+      (candidate) => candidate.alias === image,
+    );
+    if (!prepared) throw new Error(`Docker image ${image} was not available after preparation.`);
+    return prepared;
+  }
+
   public async runCommand(options: {
     workspacePath: string;
     image: string;
     executable: string;
     args: string[];
     cwd?: string;
+    network?: "none" | "external";
+    timeoutMs?: number;
     signal: AbortSignal;
   }): Promise<string> {
     await this.requireInstalledImage(options.image);
@@ -124,7 +153,7 @@ export class DockerSandboxManager {
       "--rm",
       "--init",
       "--network",
-      "none",
+      options.network === "external" ? "bridge" : "none",
       ...resourceArguments(),
       ...mountArguments(options.workspacePath, options.cwd),
       options.image,
@@ -134,7 +163,7 @@ export class DockerSandboxManager {
     const result = await runDocker(
       args,
       options.signal,
-      120_000,
+      options.timeoutMs ?? 120_000,
       options.workspacePath,
     );
     return `${result.output.trim()}\n\n[exit ${result.exitCode}]`.trim();

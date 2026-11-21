@@ -39,6 +39,7 @@ import { type HumanInputResponse, type PendingHumanInput } from "@companion/clie
 import {
   type OllamaRecommendationPlan
 } from "../src/ollama-recommendation";
+import { managedDockerImageAliases } from "../src/docker-recommendation";
 
 let window: BrowserWindow | undefined;
 let store: DesktopStateStore;
@@ -393,6 +394,43 @@ function registerIpc(): void {
     await runtime.configureDockerSandbox(enabled);
     await store.update({ dockerSandboxEnabled: enabled, ...(!enabled ? { dockerAutoApprove: false } : {}), lastRecommendation: undefined });
     activeRecommendation = undefined;
+    return publishSnapshot();
+  });
+  ipcMain.handle("companion:prepare-docker", async () => {
+    if (runtime.running) throw new Error("Conclua ou interrompa a execução atual antes de preparar o Docker.");
+    if (!store.snapshot().dockerSandboxEnabled) throw new Error("Ative primeiro o ambiente Docker.");
+    const images = managedDockerImageAliases(process.arch);
+    if (!images.length) throw new Error(`Esta arquitetura (${process.arch}) ainda não possui imagens Docker revisadas.`);
+    const result = await dialog.showMessageBox(window!, {
+      type: "info",
+      title: "Preparar ambiente Docker",
+      message: "Baixar as imagens revisadas do Companion?",
+      detail: `O Docker usará a rede somente durante estes downloads e armazenará as imagens localmente. Execuções do agente continuam sem rede externa.\n\n${images.join("\n")}`,
+      buttons: ["Cancelar", "Baixar e verificar"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (result.response !== 1) return undefined;
+    for (const image of images) {
+      const progress = (line: string, done = false, error?: string): PullProgress => ({
+        model: `Docker · ${image}`,
+        line,
+        done,
+        ...(error ? { error } : {}),
+      });
+      window?.webContents.send("companion:pull-progress", progress("Baixando e verificando imagem…"));
+      try {
+        await runtime.prepareDockerImage(image);
+        window?.webContents.send("companion:pull-progress", progress("Imagem pronta.", true));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        window?.webContents.send("companion:pull-progress", progress("Falha ao preparar imagem.", true, message));
+        throw error;
+      }
+    }
+    activeRecommendation = undefined;
+    await store.update({ lastRecommendation: undefined });
     return publishSnapshot();
   });
   ipcMain.handle("companion:set-docker-auto-approve", async (_event, enabled: unknown) => {

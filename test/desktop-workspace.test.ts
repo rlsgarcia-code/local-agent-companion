@@ -15,6 +15,7 @@ import {
   pullOllamaModel
 } from "../desktop/runtime";
 import { resolveDockerExecutable } from "../desktop/local-executable";
+import { DockerSandboxManager } from "../desktop/docker-sandbox";
 import { resolveInstalledModelRoles } from "../desktop/model-roles";
 import { directOpenAiDesktopCatalog, reconcileHostedRoles } from "../desktop/provider-models";
 import { formatDesktopIncompleteResult, formatDesktopRunFailure } from "../desktop/run-failure";
@@ -56,7 +57,7 @@ test("desktop state migrates a single model and persists role configuration", as
     }), "utf8");
     const store = await DesktopStateStore.open(statePath);
     assert.equal(store.snapshot().agentRuntime, "standard");
-    assert.equal(store.snapshot().dockerSandboxEnabled, false);
+    assert.equal(store.snapshot().dockerSandboxEnabled, true);
     assert.equal(store.snapshot().dockerAutoApprove, false);
     assert.equal(store.snapshot().modelRoles.executor, "legacy-executor:7b");
     assert.equal(store.snapshot().lastRecommendation, undefined);
@@ -117,6 +118,24 @@ test("desktop state migrates a single model and persists role configuration", as
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("desktop preserves an explicit Docker opt-out", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-companion-docker-opt-out-"));
+  const statePath = path.join(root, "desktop-state.json");
+  try {
+    await writeFile(statePath, JSON.stringify({ dockerSandboxEnabled: false, threads: [] }), "utf8");
+    const store = await DesktopStateStore.open(statePath);
+    assert.equal(store.snapshot().dockerSandboxEnabled, false);
+    assert.equal(store.snapshot().dockerAutoApprove, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Docker preparation rejects images outside the reviewed catalog before invoking Docker", async () => {
+  const manager = new DockerSandboxManager();
+  await assert.rejects(manager.prepareImage("attacker.example/unreviewed:latest"), /reviewed Companion Docker image/);
 });
 
 test("desktop keeps uninstalled ideal roles pending and resolves an installed active configuration", () => {
@@ -440,7 +459,6 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(runtime, /await this\.dockerSandbox\.shutdown\(\)/);
   assert.match(sandbox, /"--cap-drop",\s*"ALL"/);
   assert.match(sandbox, /"--security-opt",\s*"no-new-privileges:true"/);
-  assert.match(sandbox, /"--network",\s*"none"/);
   assert.match(sandbox, /"--internal",\s*SANDBOX_NETWORK/);
   assert.match(sandbox, /127\.0\.0\.1:\$\{hostPort\}/);
   assert.doesNotMatch(sandbox, /docker\.sock/);
@@ -449,8 +467,11 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(contracts, /type: "context-focus"/);
   assert.match(renderer, /event\.type === "context-focus"/);
   assert.match(renderer, /setDockerSandbox/);
+  assert.match(renderer, /prepareDocker/);
   assert.match(renderer, /answerApproval\(true, true\)/);
-  assert.match(html, /Disponibilizar ambiente Docker/);
+  assert.match(html, /Preferir ambiente Docker/);
+  assert.match(html, /Preparar imagens Docker/);
+  assert.match(html, /EXECUÇÃO ISOLADA/);
   assert.doesNotMatch(html, /Aprovar Docker por mim neste workspace/);
   assert.match(html, /Aprovar nesta execução/);
   assert.match(html, /id="approve-for-me"/);
@@ -461,7 +482,16 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(runtime, /scope: "sensitive-file-read"/);
   assert.match(runtime, /risk: "sensitive"/);
   assert.match(preload, /companion:set-docker-sandbox/);
-  assert.match(stateStore, /dockerSandboxEnabled: stored\.dockerSandboxEnabled === true/);
+  assert.match(preload, /companion:prepare-docker/);
+  assert.match(stateStore, /dockerSandboxEnabled: stored\.dockerSandboxEnabled !== false/);
+  assert.match(main, /managedDockerImageAliases\(process\.arch\)/);
+  assert.match(runtime, /Docker is the preferred execution path/);
+  assert.match(runtime, /nativeFallbackReason/);
+  assert.match(runtime, /network: z\.enum\(\["none", "external"\]\)/);
+  assert.match(runtime, /timeoutMs: z\.number\(\)\.int\(\)\.min\(1_000\)\.max\(600_000\)/);
+  assert.match(runtime, /risk = network === "external"/);
+  assert.match(sandbox, /Only a reviewed Companion Docker image can be prepared/);
+  assert.match(sandbox, /options\.network === "external" \? "bridge" : "none"/);
   assert.match(main, /runApprovedScopes/);
   assert.match(main, /request\.risk === "standard"/);
   assert.match(main, /--enable-docker-sandbox/);

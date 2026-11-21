@@ -47,7 +47,7 @@ const el = Object.fromEntries([
   "web-research-enabled", "web-research-context", "web-research-domains", "web-research-connector",
   "refresh-model-catalog", "provider-catalog-status", "provider-model-picker", "provider-role-editor", "provider-model-options", "role-executor", "role-planner", "role-evaluator", "role-vision", "role-embedding", "save-model-settings", "model-settings-status", "model-advisor",
   "active-model-roles", "active-model-status", "model-context-form", "model-context-alias", "model-context-tokens", "model-context-save", "model-context-status",
-  "recommend-models", "cancel-recommendation", "docker-sandbox-toggle", "docker-sandbox-status", "public-catalog-toggle", "refresh-public-catalog", "public-catalog-status", "advisor-progress",
+  "recommend-models", "cancel-recommendation", "docker-sandbox-toggle", "prepare-docker", "docker-sandbox-status", "public-catalog-toggle", "refresh-public-catalog", "public-catalog-status", "advisor-progress",
   "advisor-progress-title", "advisor-progress-detail", "recommendation", "recommendation-machine",
   "recommendation-roles", "recommendation-downloads", "recommendation-installed", "recommendation-installed-roles", "recommendation-installed-downloads", "recommendation-warnings", "recommendation-candidates",
   "recommendation-docker", "recommendation-docker-image", "recommendation-docker-reason", "recommendation-docker-command",
@@ -70,6 +70,7 @@ async function initialize() {
   window.companion.onPullProgress((progress) => {
     const message = progress.error || `${progress.model} · ${progress.line}`;
     el["pull-progress"].textContent = message;
+    if (progress.model.startsWith("Docker · ")) el["docker-sandbox-status"].textContent = message;
     if (!el.recommendation.classList.contains("hidden")) {
       setRecommendationNotice(message, progress.error ? "error" : progress.done ? "success" : "active");
     }
@@ -820,8 +821,9 @@ function renderRecommendation() {
         ? "Modelos validados contra o catálogo da OpenAI."
         : "Somente modelos instalados entram na configuração ativa.";
   el["docker-sandbox-toggle"].checked = Boolean(snapshot.dockerSandboxEnabled);
+  el["prepare-docker"].disabled = !snapshot.dockerSandboxEnabled;
   el["docker-sandbox-status"].textContent = snapshot.dockerSandboxEnabled
-    ? "Ativo como opção isolada; comandos nativos continuam disponíveis com aprovação."
+    ? "Ativo e preferencial; o Mac nativo é usado somente quando necessário e com aprovação."
     : "Desativado; comandos nativos continuam disponíveis com aprovação.";
   el["public-catalog-toggle"].checked = Boolean(snapshot.ollamaPublicCatalogEnabled);
   el["refresh-public-catalog"].classList.toggle("hidden", !snapshot.ollamaPublicCatalogEnabled);
@@ -954,13 +956,14 @@ function setRecommendationBusy(busy, title = "Analisando máquina e modelos…")
   el["advisor-progress-title"].textContent = title;
   el["cancel-recommendation"].classList.toggle("hidden", !busy);
   el["recommend-models"].textContent = busy ? "Analisando…" : "Analisar";
-  for (const control of ["recommend-models", "reanalyze-models", "refresh-public-catalog", "public-catalog-toggle", "docker-sandbox-toggle", "apply-recommendation", "apply-installed-recommendation", "pull-recommended", "close-models"]) {
+  for (const control of ["recommend-models", "reanalyze-models", "refresh-public-catalog", "public-catalog-toggle", "docker-sandbox-toggle", "prepare-docker", "apply-recommendation", "apply-installed-recommendation", "pull-recommended", "close-models"]) {
     el[control].disabled = busy;
   }
   if (!busy && appState.snapshot?.lastRecommendation) {
     el["pull-recommended"].disabled = !appState.snapshot.lastRecommendation.requiredPulls.length;
     el["apply-recommendation"].disabled = Boolean(appState.snapshot.lastRecommendation.requiredPulls.length);
   }
+  if (!busy) el["prepare-docker"].disabled = !appState.snapshot?.dockerSandboxEnabled;
 }
 
 async function runRecommendation(title = "Analisando máquina e modelos…", action = () => window.companion.recommendModels()) {
@@ -1576,6 +1579,27 @@ el["public-catalog-toggle"].addEventListener("change", async () => {
 el["docker-sandbox-toggle"].addEventListener("change", async () => {
   try { appState.snapshot = await window.companion.setDockerSandbox(el["docker-sandbox-toggle"].checked); render(); }
   catch (error) { el["docker-sandbox-toggle"].checked = !el["docker-sandbox-toggle"].checked; showError(error); }
+});
+el["prepare-docker"].addEventListener("click", async () => {
+  const button = el["prepare-docker"];
+  button.disabled = true;
+  button.textContent = "Preparando…";
+  el["docker-sandbox-status"].textContent = "Aguardando confirmação para baixar as imagens…";
+  try {
+    const prepared = await window.companion.prepareDocker();
+    if (prepared) {
+      appState.snapshot = prepared;
+      render();
+      el["docker-sandbox-status"].textContent = "Imagens verificadas e prontas para execução isolada.";
+    } else {
+      render();
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    button.textContent = "Preparar imagens Docker";
+    button.disabled = !appState.snapshot?.dockerSandboxEnabled;
+  }
 });
 el["refresh-public-catalog"].addEventListener("click", async () => {
   await runRecommendation("Atualizando catálogo e analisando…", () => window.companion.refreshPublicOllamaCatalog());

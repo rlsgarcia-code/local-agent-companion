@@ -12,6 +12,7 @@ import {
   type MachineProfile
 } from "../src/ollama-recommendation";
 import { fetchPublicOllamaCatalog, OLLAMA_PUBLIC_CATALOG_URL } from "../src/ollama-public-catalog";
+import { managedDockerImageAliases } from "../src/docker-recommendation";
 
 const machine: MachineProfile = {
   platform: "darwin",
@@ -27,6 +28,16 @@ test("machine acceleration classification is cross-platform and anonymous", () =
   assert.equal(detectAcceleration("darwin", "arm64"), "apple-metal");
   assert.equal(detectAcceleration("win32", "x64", "0"), "cuda");
   assert.equal(detectAcceleration("linux", "x64", "-1"), "cpu");
+});
+
+test("managed Docker preparation is a fixed architecture-aware allowlist", () => {
+  assert.deepEqual(managedDockerImageAliases("arm64"), [
+    "node:22-bookworm-slim",
+    "python:3.13-slim",
+    "alpine/socat:1.8.0.3",
+  ]);
+  assert.deepEqual(managedDockerImageAliases("x64"), managedDockerImageAliases("arm64"));
+  assert.deepEqual(managedDockerImageAliases("riscv64"), []);
 });
 
 test("bundled, public and installed Ollama facts merge with local facts taking precedence", async () => {

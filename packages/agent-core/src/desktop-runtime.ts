@@ -115,6 +115,12 @@ export class OllamaDesktopRuntime extends OllamaModels {
     return this.dockerSandbox.status();
   }
 
+  public async prepareDockerImage(image: string): Promise<void> {
+    if (this.running) throw new Error("Wait for the current run or configuration before preparing Docker images.");
+    this.configuration = (async () => { await this.dockerSandbox.prepareImage(image); })();
+    try { await this.configuration; } finally { this.configuration = undefined; }
+  }
+
   public async configureDockerSandbox(enabled: boolean): Promise<void> {
     if (this.running) throw new Error("Wait for the current run or configuration before changing Docker resources.");
     this.configuration = (async () => {
@@ -701,7 +707,7 @@ function createWorkspaceTools(options: {
       schema: z.object({}),
     }),
     tool(
-      async ({ image, executable, args, cwd }) => {
+      async ({ image, executable, args, cwd, network, timeoutMs }) => {
         options.signal.throwIfAborted();
         validateDirectExecutable(executable);
         const policy = evaluateCommandPolicy(executable, args);
@@ -712,13 +718,16 @@ function createWorkspaceTools(options: {
           options.workspacePath,
           workingDirectory,
         );
+        const risk = network === "external" && policy.level !== "destructive"
+          ? "network" as const
+          : policy.level;
         const approved = await options.approve({
           kind: "command",
           scope: "docker-sandbox",
-          risk: policy.level,
+          risk,
           title: `Executar no Docker · ${executable}`,
-          detail: `Imagem: ${image}\nComando: ${executable} ${args.join(" ")}\nDiretório no contêiner: /workspace${relativeCwd ? `/${relativeCwd}` : ""}\nRede: bloqueada${policy.warning ? `\n\n${policy.warning}` : ""}`,
-          confirmLabel: "Executar no sandbox",
+          detail: `Imagem: ${image}\nComando: ${executable} ${args.join(" ")}\nDiretório no contêiner: /workspace${relativeCwd ? `/${relativeCwd}` : ""}\nRede: ${network === "external" ? "liberada somente durante este comando" : "bloqueada"}\nLimite: ${Math.round(timeoutMs / 1_000)} s${policy.warning ? `\n\n${policy.warning}` : ""}`,
+          confirmLabel: network === "external" ? "Permitir rede neste comando" : "Executar no sandbox",
         });
         if (!approved) return options.denied("The user declined this command.");
         const result = await options.dockerSandbox.runCommand({
@@ -727,6 +736,8 @@ function createWorkspaceTools(options: {
           executable,
           args,
           ...(relativeCwd ? { cwd: relativeCwd } : {}),
+          network,
+          timeoutMs,
           signal: options.signal,
         });
         options.recordExecutionEvidence({
@@ -738,7 +749,7 @@ function createWorkspaceTools(options: {
       {
         name: "run_sandbox_command",
         description:
-          'Run one approved direct executable inside a hardened Docker container. Pass the program and each argument separately. Never use sh, bash, zsh, cmd, PowerShell, or a complete command line as executable. Examples: executable=python3 with args=["-m","pytest"] or executable=npm with args=["run","build"]. The workspace is mounted at /workspace and all network access is disabled. There is no native-host fallback.',
+          'Run one approved direct executable inside a hardened Docker container. Pass the program and each argument separately. Never use sh, bash, zsh, cmd, PowerShell, or a complete command line as executable. Examples: executable=python3 with args=["-m","pytest"] or executable=npm with args=["run","build"]. The workspace is mounted at /workspace. Keep network=none for builds, tests and execution; use network=external only for an explicitly approved dependency download such as npm install. There is no native-host fallback.',
         schema: z.object({
           image: z
             .string()
@@ -764,6 +775,8 @@ function createWorkspaceTools(options: {
             .max(100)
             .default([]),
           cwd: z.string().max(1_000).optional(),
+          network: z.enum(["none", "external"]).default("none"),
+          timeoutMs: z.number().int().min(1_000).max(600_000).default(120_000),
         }),
       },
     ),
@@ -930,6 +943,7 @@ function createNativeProcessTools(options: {
   recordExecutionEvidence: (evidence: TaskExecutionEvidence) => void;
   workspaceProcesses?: DesktopRuntimeRunOptions["workspaceProcesses"];
   denied: (message: string) => string;
+  dockerSandboxEnabled: boolean;
 }) {
   const port = options.workspaceProcesses;
   if (!port) return [];
@@ -943,20 +957,28 @@ function createNativeProcessTools(options: {
     args: z.array(z.string().max(2_000)).max(40).default([]),
     cwd: z.string().max(4_096).optional(),
     timeout_ms: z.number().int().min(1_000).max(120_000).optional(),
+    nativeFallbackReason: z.string().trim().min(1).max(500).optional(),
   });
+  const requireFallbackReason = (reason?: string): void => {
+    if (options.dockerSandboxEnabled && !reason) {
+      throw new Error("Explain why this command requires the Mac instead of the prepared Docker environment.");
+    }
+  };
   const processId = z.object({ id: z.string().min(1).max(64) });
   return [
     tool(async (input) => {
+      requireFallbackReason(input.nativeFallbackReason);
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
       const approved = await options.approve({
         kind: "command", scope: "native-process", risk: policy.level,
         title: `Executar no Mac · ${input.command}`,
-        detail: `Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}${policy.warning ? `\n\n${policy.warning}` : ""}`,
+        detail: `${input.nativeFallbackReason ? `Motivo do fallback nativo: ${input.nativeFallbackReason}\n` : ""}Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}${policy.warning ? `\n\n${policy.warning}` : ""}`,
         confirmLabel: policy.level === "destructive" ? "Executar comando sensível" : "Executar comando",
       });
       if (!approved) return options.denied("The user declined this command.");
-      const result = await invoke("run_command", input);
+      const { nativeFallbackReason: _reason, ...command } = input;
+      const result = await invoke("run_command", command);
       try {
         const parsed = JSON.parse(result) as { exitCode?: number };
         if (parsed.exitCode === 0) options.recordExecutionEvidence({ kind: "command_success", detail: `${input.command} exited with code 0 on the Mac host.` });
@@ -964,24 +986,26 @@ function createNativeProcessTools(options: {
       return result;
     }, {
       name: "run_command",
-      description: "Run one approved executable directly on the Mac, without a shell, inside the selected workspace.",
+      description: "Fallback: run one approved executable directly on the Mac, without a shell, inside the selected workspace. When Docker is enabled, nativeFallbackReason must explain why the prepared Docker environment cannot be used.",
       schema: commandInput,
     }),
     tool(async (input) => {
+      requireFallbackReason(input.nativeFallbackReason);
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
       if (policy.level === "destructive") throw new Error("Destructive commands cannot run as managed applications.");
       const approved = await options.approve({
         kind: "command", scope: "native-process", risk: policy.level,
         title: `Iniciar no Mac · ${input.command}`,
-        detail: `Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}`,
+        detail: `${input.nativeFallbackReason ? `Motivo do fallback nativo: ${input.nativeFallbackReason}\n` : ""}Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}`,
         confirmLabel: "Iniciar processo",
       });
       if (!approved) return options.denied("The user declined starting this process.");
-      return invoke("start_local_process", input);
+      const { nativeFallbackReason: _reason, ...command } = input;
+      return invoke("start_local_process", command);
     }, {
       name: "start_local_process",
-      description: "Start one approved workspace development server or watcher directly on the Mac without a shell.",
+      description: "Fallback: start one approved workspace development server or watcher directly on the Mac without a shell. When Docker is enabled, nativeFallbackReason must explain why Docker cannot be used.",
       schema: commandInput.omit({ timeout_ms: true }),
     }),
     tool((input) => invoke("inspect_local_process", input), {
@@ -1324,7 +1348,7 @@ ${nativeExecutionEnabled
   : "Native workspace execution is unavailable in this client version. Do not claim that local commands or applications were run."}
 
 ${dockerSandboxEnabled
-  ? "Docker is an optional isolated execution path. Call list_sandbox_images and choose an exact installed image; never pull or build an image silently. Docker tools accept one direct executable plus a separate argument array. External networking is blocked and previews publish only a generated 127.0.0.1 URL."
+  ? "Docker is the preferred execution path for project commands, verification and previews. Call list_sandbox_images and choose an exact installed image. Use native workspace execution only when the task specifically requires macOS or no compatible prepared image exists; native tools require your concrete nativeFallbackReason, which is shown in the approval. Never pull or build an image silently. Docker tools accept one direct executable plus a separate argument array. Use external Docker networking only for an explicit dependency-download command; it receives a separate network approval and cannot be auto-approved. Builds, tests, applications and previews otherwise run with external networking blocked, and previews publish only a generated 127.0.0.1 URL."
   : "Docker is disabled; use the native workspace tools when execution is required."}
 
 When the requested result must run or be visible, create or use a browser-compatible local HTTP surface and open it only after the readiness tool verifies it. The preview must be self-contained inside the workspace: do not reference CDN scripts, remote stylesheets, remote fonts, remote images, analytics, or other unapproved external subresources. Creating files, printing launch instructions, or starting a native GUI does not satisfy a request for a usable Context preview.

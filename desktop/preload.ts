@@ -38,6 +38,7 @@ const api = {
   cancelRecommendation: (): Promise<void> => ipcRenderer.invoke("companion:cancel-recommendation"),
   setPublicOllamaCatalog: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-public-ollama-catalog", enabled),
   setDockerSandbox: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-docker-sandbox", enabled),
+  prepareDocker: (): Promise<DesktopSnapshot | undefined> => ipcRenderer.invoke("companion:prepare-docker"),
   setDockerAutoApprove: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-docker-auto-approve", enabled),
   refreshPublicOllamaCatalog: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:refresh-public-ollama-catalog"),
   applyRecommendation: (roles: Record<string, string>): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:apply-recommendation", roles),

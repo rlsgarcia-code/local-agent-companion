@@ -335,6 +335,9 @@ export class OllamaDesktopRuntime {
   async dockerStatus(): Promise<DesktopDockerStatus> {
     return (await this.connect()).call("desktop.dockerStatus");
   }
+  async prepareDockerImage(image: string): Promise<void> {
+    await (await this.connect()).call("desktop.prepareDockerImage", { image }, 910_000);
+  }
   async configureDockerSandbox(enabled: boolean): Promise<void> {
     await (await this.connect()).call("desktop.configureDocker", { enabled });
   }

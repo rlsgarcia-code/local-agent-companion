@@ -45,7 +45,7 @@ export class DesktopStateStore {
       webResearch: webResearchConfiguration.catch(DEFAULT_WEB_RESEARCH_CONFIGURATION).parse(stored.webResearch),
       openAiKeyStored: stored.openAiKeyStored === true,
       ollamaPublicCatalogEnabled: stored.ollamaPublicCatalogEnabled === true,
-      dockerSandboxEnabled: stored.dockerSandboxEnabled === true,
+      dockerSandboxEnabled: stored.dockerSandboxEnabled !== false,
       dockerAutoApprove: stored.dockerSandboxEnabled === true && stored.dockerAutoApprove === true,
       ...(isRecommendationPlan(stored.lastRecommendation) ? { lastRecommendation: stored.lastRecommendation } : {}),
       mode: parseMode(stored.mode),

@@ -8,6 +8,13 @@ export type DockerImageCandidate = {
 
 export const DOCKER_SANDBOX_PROXY_IMAGE = "alpine/socat:1.8.0.3";
 
+export function managedDockerImageAliases(architecture: string): string[] {
+  const candidates = dockerImageRecommendationCandidates(architecture);
+  return candidates.length
+    ? [...candidates.map((candidate) => candidate.alias), DOCKER_SANDBOX_PROXY_IMAGE]
+    : [];
+}
+
 export function dockerResourceLimits(totalMemoryGb: number, cpuCount: number): { memoryLimitGb: number; cpuLimit: number } {
   return {
     memoryLimitGb: Math.max(2, Math.min(8, Math.floor(totalMemoryGb / 2))),

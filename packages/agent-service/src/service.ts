@@ -585,6 +585,10 @@ export class AgentService {
         return this.desktop(reg).ollamaStatus();
       case "desktop.dockerStatus":
         return this.desktop(reg).dockerStatus();
+      case "desktop.prepareDockerImage": {
+        const v = z.object({ image: z.string().min(1).max(256) }).strict().parse(p);
+        return this.desktop(reg).prepareDockerImage(v.image);
+      }
       case "desktop.configureDocker": {
         const v = z.object({ enabled: z.boolean() }).strict().parse(p);
         await this.desktop(reg).configureDockerSandbox(v.enabled);
