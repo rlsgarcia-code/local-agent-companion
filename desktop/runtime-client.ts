@@ -454,7 +454,8 @@ export class OllamaDesktopRuntime {
         },
         undefined,
         { cursor, onCursor: (value) => { cursor = value; }, hostResponses, humanInputResponses,
-          ...(callbacks.humanInput ? { humanInput: callbacks.humanInput } : {}), onState: (state) => this.setState(state) },
+          ...(callbacks.humanInput ? { humanInput: callbacks.humanInput } : {}), onState: (state) => this.setState(state),
+          returnOnReconciliation: true },
       );
       } catch (error) {
         if (this.detached || attempt >= 2 || !(error instanceof AgentError) || error.code !== errors.unavailable) throw error;

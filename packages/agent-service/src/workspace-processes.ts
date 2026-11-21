@@ -34,7 +34,19 @@ export class WorkspaceProcesses {
   let evidence=this.evidence.get(run);if(!evidence){evidence=new RunEvidenceRecorder();this.evidence.set(run,evidence);}
   let result:unknown;
   if(tool.name === "run_command"||tool.name === "start_local_process"){
-   const started=await manager.start(args);
+   let started;
+   try { started=await manager.start(args); }
+   catch(error) {
+    const code=(error as NodeJS.ErrnoException)?.code;
+    if(!["ENOENT","EACCES","ENOTDIR"].includes(code??""))throw error;
+    const detail=code === "EACCES"
+     ? `The approved executable '${args.command}' is not executable on this host.`
+     : `The approved executable '${args.command}' was not found in the Companion host PATH.`;
+    result={exitCode:-1,stdout:"",stderr:detail,state:"not_started"};
+    if(tool.name === "run_command")evidence.command({command:[args.command,...args.args].join(" "),exitCode:-1,verification:looksLikeVerificationCommand(args.command,args.args),detail});
+    else evidence.process({action:"start",state:"not_started"});
+    return {kind:"workspace-tool-result",result:JSON.stringify(result),state:{epoch:"service-process",changes:[],omitted:0,evidence:evidence.snapshot()}};
+   }
    if(tool.name === "run_command"){
     let finished;
     try{finished=await manager.waitForExit(started.id,args.timeout_ms??60000,signal);}catch{finished=await manager.stop(started.id);}

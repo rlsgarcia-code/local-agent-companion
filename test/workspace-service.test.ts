@@ -8,6 +8,7 @@ import {Store} from "../packages/agent-service/src/store";
 import {runSpec,type Registration,type Run,type ToolSpec} from "../packages/contracts/src/index";
 import {workspaceToolResult} from "../packages/contracts/src/workspace-receipts";
 import {WorkspaceProcesses} from "../packages/agent-service/src/workspace-processes";
+import {safeExecutableSearchPath} from "../packages/adapter-workspace/src/process-manager";
 
 const tool:ToolSpec={name:"edit_fixture",description:"Approved editor effect",schema:{type:"object"},effect:"write",host:"vscode-host"};
 const reg:Registration={id:"vscode-fixture",product:"companion-vscode",profile:"default",workspace:"fixture",providers:["ollama"],hostTools:[tool.name],toolCatalog:[tool]};
@@ -118,6 +119,28 @@ test("the shared service process adapter executes bounded commands for the Mac p
   assert.equal(envelope.kind,"workspace-tool-result");
   const result=JSON.parse(String(envelope.result)) as {exitCode:number;stdout:string};
   assert.equal(result.exitCode,0);assert.match(result.stdout,/mac-process-ok/);
+ }finally{await processes.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test("the Mac service process environment includes conventional GUI-host tool locations",()=>{
+ const search=safeExecutableSearchPath({PATH:"/usr/bin:/bin",HOME:"/Users/fixture"},"darwin").split(path.delimiter);
+ assert.ok(search.includes("/opt/homebrew/bin"));
+ assert.ok(search.includes("/usr/local/bin"));
+ assert.ok(search.includes("/Applications/Docker.app/Contents/Resources/bin"));
+ assert.ok(search.includes("/Users/fixture/.local/bin"));
+ assert.equal(search.filter(value=>value==="/usr/bin").length,1);
+});
+
+test("a command that cannot start is a known failed result rather than an uncertain effect",async()=>{
+ const directory=await mkdtemp(path.join(tmpdir(),"mac-service-missing-process-"));
+ const processes=new WorkspaceProcesses();
+ const definition:ToolSpec={name:"run_command",description:"Run approved command",schema:{type:"object"},effect:"external",host:"service-process"};
+ const registration:Registration={id:"mac-fixture",product:"companion-mac",profile:"default",workspace:directory,providers:["ollama"],hostTools:[],toolCatalog:[]};
+ try{
+  const envelope=await processes.invoke(registration,"missing-run",definition,{command:"companion-command-that-does-not-exist",args:[]},new AbortController().signal,()=>undefined);
+  const result=JSON.parse(String(envelope.result)) as {exitCode:number;state:string;stderr:string};
+  assert.equal(result.exitCode,-1);assert.equal(result.state,"not_started");assert.match(result.stderr,/not found/);
+  assert.equal(envelope.state.evidence.commands[0]?.exitCode,-1);
  }finally{await processes.close();await rm(directory,{recursive:true,force:true});}
 });
 

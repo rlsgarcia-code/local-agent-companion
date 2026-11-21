@@ -21,3 +21,19 @@ test("run observation reports state transitions once while preserving every publ
   assert.deepEqual(deltas, ["0", "1", "2", "3", "4", "5", "6", "7"]);
   assert.equal(poll, 9);
 });
+
+test("a desktop observer can return when a run requires explicit reconciliation", async () => {
+  const client = new AgentClient({ address: "unused", certificate: "unused", credential: {
+    registration: { id: "test", product: "companion-mac", profile: "test", workspace: "", providers: ["ollama"], hostTools: [] }, token: "test",
+  } });
+  let polls = 0;
+  client.call = async <T>(method: string): Promise<T> => {
+    assert.equal(method, "runs.get");
+    polls++;
+    return { id: "run", sessionId: "session", state: "awaiting_reconciliation", error: "Inspect the result.", createdAt: 1, updatedAt: 2 } as T;
+  };
+  client.readEvents = async () => [];
+  const result = await client.waitForRun("run", "session", () => undefined, undefined, undefined, { returnOnReconciliation: true });
+  assert.equal(result.state, "awaiting_reconciliation");
+  assert.equal(polls, 1);
+});

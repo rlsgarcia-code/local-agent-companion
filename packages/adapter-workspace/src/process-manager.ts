@@ -347,7 +347,33 @@ function safeProcessEnvironment(): NodeJS.ProcessEnv {
     "HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL",
     "TERM", "COLORTERM", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "COMSPEC", "PATHEXT"
   ];
-  return Object.fromEntries(allowed.flatMap((key) => process.env[key] ? [[key, process.env[key]]] : []));
+  const environment = Object.fromEntries(allowed.flatMap((key) => process.env[key] ? [[key, process.env[key]]] : []));
+  environment.PATH = safeExecutableSearchPath(process.env);
+  return environment;
+}
+
+/**
+ * Finder and launchd intentionally start GUI applications with a minimal PATH.
+ * Add only conventional executable locations; never evaluate a login shell or
+ * inherit its startup files, credentials, aliases or functions.
+ */
+export function safeExecutableSearchPath(environment: NodeJS.ProcessEnv, platform = process.platform): string {
+  const inherited = (environment.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const conventional = platform === "darwin"
+    ? [
+        "/opt/homebrew/bin", "/opt/homebrew/sbin",
+        "/usr/local/bin", "/usr/local/sbin",
+        "/Applications/Docker.app/Contents/Resources/bin",
+        "/usr/bin", "/bin", "/usr/sbin", "/sbin"
+      ]
+    : platform === "linux"
+      ? ["/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+      : [];
+  const home = environment.HOME || environment.USERPROFILE;
+  const user = home && platform !== "win32"
+    ? [path.join(home, ".local", "bin"), path.join(home, ".volta", "bin"), path.join(home, ".bun", "bin")]
+    : [];
+  return [...new Set([...inherited, ...conventional, ...user])].join(path.delimiter);
 }
 
 function commandForPlatform(command: string): string {
