@@ -98,6 +98,37 @@ test("ordinary workspace surfaces treat game implementation as workspace work wi
   assert.equal(executor.index, 0);
 });
 
+test("intent classification keeps the current follow-up separate from a long previous task", async () => {
+  let captured: BaseMessage[] = [];
+  const classifier = { invoke: async (messages: BaseMessage[]) => {
+    captured = messages;
+    return { text: JSON.stringify({
+      outcome: "execution", objective: "Run the existing game in a visible preview",
+      reason: "The current request asks to execute the result described in the prior conversation.",
+      requiredEvidence: "live_preview", acceptanceCriteria: ["The game is visibly running"]
+    }) };
+  } } as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model: classifier, mode: "plan", workspaceAvailable: true,
+    conversation: [
+      { role: "user", content: "A".repeat(20_000) },
+      { role: "assistant", content: "The project files were created." },
+      { role: "user", content: "execute para mim" }
+    ],
+    tracker: tracker(0), signal: new AbortController().signal, onRetry: async () => assert.fail()
+  });
+  await createAgent({ model: new FakeToolCallingModel(), tools: [], middleware: [middleware] })
+    .invoke({ messages: [{ role: "user", content: "execute para mim" }] });
+  const inputs = captured.filter(message => message.getType() === "human");
+  assert.equal(inputs.length, 2);
+  const previous = JSON.parse(inputs[0]!.text) as {previousConversation:{role:string;content:string}[]};
+  const current = JSON.parse(inputs[1]!.text) as {currentRequest:{role:string;content:string}};
+  assert.equal(previous.previousConversation.length, 2);
+  assert.equal(previous.previousConversation[0]?.content.length, 20_000);
+  assert.deepEqual(current.currentRequest, { role: "user", content: "execute para mim" });
+  assert.doesNotMatch(inputs[1]!.text, /The project files were created/);
+});
+
 test("parses a semantic task contract, rejecting malformed model output", () => {
   assert.equal(parseTaskContract('```json\n{"outcome":"workspace_change","objective":"Apply review","reason":"Follow-up","acceptanceCriteria":[]}\n```').outcome, "workspace_change");
   const criteria = Array.from({ length: 6 }, (_, index) => `Criterion ${index + 1}`);
