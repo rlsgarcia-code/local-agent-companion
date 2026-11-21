@@ -6,6 +6,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { DesktopContextBrowser } from "./context-browser";
 import type {
   ApprovalRequest,
+  ApprovalResponse,
   DesktopAgentRuntime,
   DesktopActivity,
   DesktopContextBounds,
@@ -31,7 +32,6 @@ import { DesktopCredentialStore } from "./credential-store";
 import { startInterfaceBroker, type InterfaceModelConfiguration } from "./interface-broker";
 import { configureManagedSearxng } from "./searxng-service";
 import { listDesktopWorkspaceDirectory, resolveDesktopWorkspaceFile } from "./workspace-browser";
-import { canAutoApproveDocker, isDockerSandboxApproval } from "./approval-policy";
 import { withDesktopHostCapabilities } from "./decision-request";
 import { fetchPublicOllamaCatalog, type PublicOllamaCatalog } from "../src/ollama-public-catalog";
 import { DEFAULT_WEB_RESEARCH_CONFIGURATION, webResearchConfiguration } from "@companion/client-sdk/contracts";
@@ -53,7 +53,8 @@ const runtime = new OllamaDesktopRuntime({
   onRunState: (state) => publish({ type: "run-state", state })
 });
 let contextBrowser: DesktopContextBrowser;
-const approvals = new Map<string, { request: ApprovalRequest; resolve: (approved: boolean) => void }>();
+const approvals = new Map<string, { request: ApprovalRequest; resolve: (response: ApprovalResponse) => void }>();
+const runApprovedScopes = new Set<NonNullable<ApprovalRequest["scope"]>>();
 const humanInputs = new Map<string, { request: PendingHumanInput; threadId: string; messageId: string;
   resolve: (response: HumanInputResponse) => void; reject: (error: Error) => void }>();
 let cachedOllama: { connected: boolean; version?: string; models: OllamaModel[]; error?: string } = {
@@ -140,6 +141,7 @@ function publishRecoveryError(error: unknown): void {
 }
 
 async function recoverDesktopRuns(): Promise<void> {
+  runApprovedScopes.clear();
   await runtime.recover(store.snapshot().workspacePath, (description) => {
     const thread = store.snapshot().threads.find((item) => item.id === description.threadId);
     const localMessage = thread?.messages.find((message) => message.id === description.assistantMessageId);
@@ -499,18 +501,18 @@ function registerIpc(): void {
     if (!bounds || typeof bounds !== "object") throw new Error("Área de contexto inválida.");
     return contextBrowser.setBounds(bounds);
   });
-  ipcMain.handle("companion:approval", async (_event, id: unknown, approved: unknown, approveFutureDocker: unknown) => {
-    if (typeof id !== "string" || typeof approved !== "boolean" || (approveFutureDocker !== undefined && typeof approveFutureDocker !== "boolean")) return;
+  ipcMain.handle("companion:approval", async (_event, id: unknown, approved: unknown, approveForRun: unknown, guidance: unknown) => {
+    if (typeof id !== "string" || typeof approved !== "boolean" || (approveForRun !== undefined && typeof approveForRun !== "boolean") || (guidance !== undefined && typeof guidance !== "string")) return;
     const pending = approvals.get(id);
     if (!pending) return;
-    if (approveFutureDocker === true) {
-      if (!approved || !store.snapshot().dockerSandboxEnabled || !isDockerSandboxApproval(pending.request))
-        throw new Error("Esta autorização automática só pode ser ativada para o sandbox Docker.");
-      await store.update({ dockerAutoApprove: true });
+    if (approveForRun === true) {
+      if (!approved || !pending.request.scope || (pending.request.risk !== undefined && pending.request.risk !== "standard"))
+        throw new Error("A aprovação automática desta execução só cobre ações de risco normal e com escopo explícito.");
+      runApprovedScopes.add(pending.request.scope);
     }
-    pending.resolve(approved);
+    const direction = typeof guidance === "string" ? guidance.trim().slice(0, 2_000) : "";
+    pending.resolve(!approved && direction ? { approved: false, guidance: direction } : approved);
     approvals.delete(id);
-    if (approveFutureDocker === true) await publishSnapshot();
   });
 }
 
@@ -680,6 +682,7 @@ async function send(request: SendRequest): Promise<void> {
     }))
     .slice(-200);
   const visualContext = await contextBrowser.selectedPages();
+  runApprovedScopes.clear();
   cancellationRequested = false;
   await store.appendMessage(request.threadId, userMessage);
   publish({ type: "run-start", threadId: request.threadId, message: userMessage, assistantMessageId });
@@ -697,6 +700,7 @@ async function send(request: SendRequest): Promise<void> {
   }
   try {
     const result = await runtime.run({
+      capabilityProfile: "workspace",
       thread: priorThread,
       request: withDesktopHostCapabilities(text),
       workspacePath: state.workspacePath,
@@ -784,6 +788,7 @@ async function send(request: SendRequest): Promise<void> {
     publish({ type: "assistant-complete", threadId: request.threadId, message: failedMessage, changes: [] });
     publish({ type: "run-error", threadId: request.threadId, message });
   } finally {
+    runApprovedScopes.clear();
     publish({ type: "run-done", threadId: request.threadId });
     cancellationRequested = false;
     await publishSnapshot();
@@ -838,14 +843,14 @@ async function recommendModels(): Promise<DesktopSnapshot> {
   }
 }
 
-async function requestApproval(request: ApprovalRequest): Promise<boolean> {
-  if (canAutoApproveDocker(request, store.snapshot())) {
+async function requestApproval(request: ApprovalRequest): Promise<ApprovalResponse> {
+  if (request.scope && request.risk === "standard" && runApprovedScopes.has(request.scope)) {
     publish({
       type: "activity",
       activity: {
         id: randomUUID(),
         kind: "command",
-        title: "Docker aprovado automaticamente",
+        title: "Ação aprovada para esta execução",
         detail: request.title,
         status: "complete",
         createdAt: Date.now()
@@ -853,7 +858,7 @@ async function requestApproval(request: ApprovalRequest): Promise<boolean> {
     });
     return true;
   }
-  return new Promise<boolean>((resolve) => {
+  return new Promise<ApprovalResponse>((resolve) => {
     approvals.set(request.id, { request, resolve });
     if (window && !window.isDestroyed()) window.webContents.send("companion:approval-request", request);
   });

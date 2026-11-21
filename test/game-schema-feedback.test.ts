@@ -38,6 +38,21 @@ test("official tool feedback explains nested objects, array item text and nonemp
   assert.match(empty.find(issue => issue.path.join(".") === "design.content")?.hint ?? "", /Nonempty array/);
 });
 
+test("repeating the same invalid game arguments stops before an endless model loop", async () => {
+  const definition = GAME_AGENT_TOOLS.find(tool => tool.name === "game_create")!;
+  const invalid = { document: marker };
+  const model = new FakeToolCallingModel({ toolCalls: [
+    [{ name: "game_create", args: invalid, id: "invalid-1" }],
+    [{ name: "game_create", args: invalid, id: "invalid-2" }],
+    [{ name: "game_create", args: invalid, id: "invalid-3" }],
+  ] });
+  let dispatched = 0;
+  const profile = gameProductionProfile({ catalog: [definition], invoke: async () => { dispatched++; }, evidence: () => ({ changes: [], projects: [] }) },
+    { mode: "execute", signal: new AbortController().signal, modelForRole: () => model, readTools: [] })!;
+  await assert.rejects(createAgent({ model, tools: profile.tools, middleware: profile.middleware }).invoke({ messages: [{ role: "user", content: "Create it" }] }), /repeated the same invalid game_create arguments three times/);
+  assert.equal(dispatched, 0);
+});
+
 test("vector RGBA/curve and asset-provenance errors explain the exact canonical format without coercing or echoing input",async()=>{
   const input={projectId:"game",revision:1,spec:{processorId:"local-media-v1",target:{id:"art",role:"Fixture",placeholder:true},operation:{type:"image.vector",output:"assets/art.svg",width:64,height:64,shapes:[
     {kind:"path",id:"shape",fill:"#ff0000",stroke:{paint:marker,width:1},commands:[{op:"M",x:0,y:0},{op:"Q",x:64,y:64}]}]}}};

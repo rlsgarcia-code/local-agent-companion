@@ -5,7 +5,7 @@ export type LocalApprovalRequest = {
   action: string;
   target: string;
   explanation: string;
-  risk: "standard" | "destructive" | "sensitive";
+  risk: "standard" | "network" | "destructive" | "sensitive";
   sensitiveValues?: readonly string[];
 };
 
@@ -27,6 +27,8 @@ export function localApprovalPresentation(request: LocalApprovalRequest): LocalA
   const explanation = boundedDetail(redactSensitiveText(request.explanation, sensitiveValues), 3_000);
   const riskLabel = request.risk === "destructive"
     ? "Destructive"
+    : request.risk === "network"
+      ? "Network"
     : request.risk === "sensitive"
       ? "Sensitive"
       : "Approval";

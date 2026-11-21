@@ -10,6 +10,7 @@ import type { HumanInputRequest, HumanInputResponse, PendingHumanInput } from ".
 
 export const desktopRunSpec = z
   .object({
+    capabilityProfile: z.enum(["workspace", "game-production"]).default("workspace"),
     thread: z
       .object({
         id: z.string().max(128),
@@ -56,6 +57,7 @@ export const desktopRunSpec = z
 
 export type DesktopRunMode = "review" | "execute" | "plan";
 export type DesktopAgentRuntime = "standard" | "deep";
+export type DesktopCapabilityProfile = "workspace" | "game-production";
 
 export type DesktopExecutionStep = {
   id: string;
@@ -307,10 +309,16 @@ export type ApprovalRequest = {
   id: string;
   kind: "file" | "command";
   /** Structured effect scope. Optional while protocol 1.0 engines remain supported. */
-  scope?: "docker-sandbox" | "workspace-file" | "sensitive-file-read";
+  scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read";
+  risk?: "standard" | "network" | "destructive" | "sensitive";
   title: string;
   detail: string;
   confirmLabel: string;
+};
+
+export type ApprovalResponse = boolean | {
+  approved: false;
+  guidance: string;
 };
 
 export type SendRequest = {
@@ -335,7 +343,7 @@ export type PullProgress = {
 };
 
 export type DesktopRuntimeCallbacks = {
-  approval: (request: ApprovalRequest) => Promise<boolean>;
+  approval: (request: ApprovalRequest) => Promise<ApprovalResponse>;
   activity: (activity: DesktopActivity) => void;
   delta: (messageId: string, delta: string) => void;
   step: (messageId: string, step: DesktopExecutionStep) => void;
@@ -350,7 +358,20 @@ export type DesktopOperationExecutor = (
   perform: () => Promise<unknown>,
 ) => Promise<unknown>;
 
+export type DesktopWorkspaceProcessName =
+  | "run_command"
+  | "start_local_process"
+  | "inspect_local_process"
+  | "wait_for_local_process"
+  | "stop_local_process"
+  | "restart_local_process";
+
+export type DesktopWorkspaceProcessPort = {
+  invoke: (name: DesktopWorkspaceProcessName, input: unknown) => Promise<unknown>;
+};
+
 export type DesktopRuntimeRunOptions = {
+  capabilityProfile?: DesktopCapabilityProfile;
   thread: DesktopThread;
   request: string;
   workspacePath: string;
@@ -366,6 +387,7 @@ export type DesktopRuntimeRunOptions = {
   contextPages: DesktopContextPage[];
   openPreview: (url: string) => Promise<void>;
   callbacks: DesktopRuntimeCallbacks;
+  workspaceProcesses?: DesktopWorkspaceProcessPort;
   execution?: {
     threadId: string;
     signal: AbortSignal;

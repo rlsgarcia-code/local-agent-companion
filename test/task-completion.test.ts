@@ -80,6 +80,24 @@ test("project context is optional, strictly metadata-only, and never bypasses Pl
   }
 });
 
+test("ordinary workspace surfaces treat game implementation as workspace work without game routing", async () => {
+  const model = { invoke: async () => ({ text: JSON.stringify({
+    outcome: "game_delivery", objective: "Build the requested browser game", reason: "The user requested a complete game", requiredEvidence: "none", acceptanceCriteria: ["The game is playable"],
+  }) }) } as unknown as BaseChatModel;
+  let interpreted: ReturnType<typeof parseTaskContract> | undefined;
+  const middleware = createTaskCompletionMiddleware({
+    model, mode: "plan", gameProductionAvailable: false, workspaceAvailable: true,
+    availableTools: ["read_file", "write_file", "run_command", "open_local_preview"],
+    conversation: [{ role: "user", content: "Build a complete browser game in this workspace" }],
+    signal: AbortSignal.timeout(10_000), onContract: value => { interpreted = value; }, onRetry: async () => assert.fail(),
+  });
+  const executor = new FakeToolCallingModel();
+  await createAgent({ model: executor, tools: [], middleware: [middleware] }).invoke({ messages: [{ role: "user", content: "Build the game" }] });
+  assert.equal(interpreted?.outcome, "workspace_change");
+  assert.equal(interpreted?.requiredEvidence, "live_preview");
+  assert.equal(executor.index, 0);
+});
+
 test("parses a semantic task contract, rejecting malformed model output", () => {
   assert.equal(parseTaskContract('```json\n{"outcome":"workspace_change","objective":"Apply review","reason":"Follow-up","acceptanceCriteria":[]}\n```').outcome, "workspace_change");
   const criteria = Array.from({ length: 6 }, (_, index) => `Criterion ${index + 1}`);

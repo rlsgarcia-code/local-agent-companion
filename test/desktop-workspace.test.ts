@@ -404,7 +404,7 @@ test("managed Docker client processes retain a known loopback URL for readiness"
   }
 });
 
-test("desktop wires opt-in Docker-only execution to a visible Context preview", async () => {
+test("desktop wires native execution plus optional Docker to a visible Context preview", async () => {
   const [contracts, main, renderer, runtime, sandbox, stateStore, html, preload] = await Promise.all([
     readFile(path.join(process.cwd(), "packages", "contracts", "src", "desktop.ts"), "utf8"),
     readFile(path.join(process.cwd(), "desktop", "main.ts"), "utf8"),
@@ -424,11 +424,13 @@ test("desktop wires opt-in Docker-only execution to a visible Context preview", 
   assert.match(runtime, /kind: "live_preview"/);
   assert.match(runtime, /executionEvidence: \(\) => executionEvidence/);
   assert.match(runtime, /Creating files, printing launch instructions, or starting a native GUI does not satisfy/);
-  assert.doesNotMatch(runtime, /name: "start_local_process"/);
-  assert.doesNotMatch(runtime, /name: "run_command"/);
+  assert.match(runtime, /name: "start_local_process"/);
+  assert.match(runtime, /name: "run_command"/);
+  assert.match(runtime, /name: "open_local_preview"/);
+  assert.match(runtime, /scope: "native-process"/);
   assert.match(runtime, /dockerSandboxEnabled/);
   assert.match(runtime, /tools\.filter\(\(candidate\) => !candidate\.name\.includes\("sandbox"\)\)/);
-  assert.match(runtime, /never attempt a native-host fallback/);
+  assert.match(runtime, /Native workspace execution is available/);
   assert.match(runtime, /evaluateCommandPolicy\(executable, args\)/);
   assert.match(runtime, /createRecoverableDockerToolErrors\(signal\)/);
   assert.match(runtime, /const planningActivityId = activity/);
@@ -447,17 +449,37 @@ test("desktop wires opt-in Docker-only execution to a visible Context preview", 
   assert.match(contracts, /type: "context-focus"/);
   assert.match(renderer, /event\.type === "context-focus"/);
   assert.match(renderer, /setDockerSandbox/);
-  assert.match(renderer, /setDockerAutoApprove/);
   assert.match(renderer, /answerApproval\(true, true\)/);
   assert.match(html, /Disponibilizar ambiente Docker/);
-  assert.match(html, /Aprovar Docker por mim neste workspace/);
+  assert.doesNotMatch(html, /Aprovar Docker por mim neste workspace/);
+  assert.match(html, /Aprovar nesta execução/);
   assert.match(html, /id="approve-for-me"/);
+  assert.match(html, /id="approval-guidance"/);
+  assert.match(html, /Negar e orientar/);
+  assert.match(renderer, /answerApproval\(id, approved, approveForRun, guidance\)/);
+  assert.match(runtime, /userDirection: guidance/);
+  assert.match(runtime, /scope: "sensitive-file-read"/);
+  assert.match(runtime, /risk: "sensitive"/);
   assert.match(preload, /companion:set-docker-sandbox/);
-  assert.match(preload, /companion:set-docker-auto-approve/);
   assert.match(stateStore, /dockerSandboxEnabled: stored\.dockerSandboxEnabled === true/);
-  assert.match(stateStore, /dockerAutoApprove: stored\.dockerSandboxEnabled === true && stored\.dockerAutoApprove === true/);
+  assert.match(main, /runApprovedScopes/);
+  assert.match(main, /request\.risk === "standard"/);
   assert.match(main, /--enable-docker-sandbox/);
   assert.match(main, /LOCAL_COMPANION_DOCKER_SANDBOX/);
+});
+
+test("normal Mac conversations select workspace capabilities and keep Game Studio explicit", async () => {
+  const [contracts, main, service, runtime] = await Promise.all([
+    readFile(path.join(process.cwd(), "packages", "contracts", "src", "desktop.ts"), "utf8"),
+    readFile(path.join(process.cwd(), "desktop", "main.ts"), "utf8"),
+    readFile(path.join(process.cwd(), "packages", "agent-service", "src", "service.ts"), "utf8"),
+    readFile(path.join(process.cwd(), "packages", "agent-core", "src", "desktop-runtime.ts"), "utf8"),
+  ]);
+  assert.match(contracts, /capabilityProfile: z\.enum\(\["workspace", "game-production"\]\)\.default\("workspace"\)/);
+  assert.match(main, /capabilityProfile: "workspace"/);
+  assert.match(service, /spec\.spec\.capabilityProfile === "game-production"/);
+  assert.match(runtime, /options\.capabilityProfile === "game-production" \? options\.gameProduction : undefined/);
+  assert.match(runtime, /gameProductionAvailable: options\.capabilityProfile === "game-production"/);
 });
 
 test("desktop returns correctable Docker tool failures to the LangGraph agent", async () => {

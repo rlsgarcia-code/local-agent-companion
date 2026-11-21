@@ -1,5 +1,5 @@
 export type CommandRisk = {
-  level: "standard" | "destructive";
+  level: "standard" | "network" | "destructive";
   warning?: string;
 };
 
@@ -19,10 +19,6 @@ const DESTRUCTIVE_EXECUTABLES = new Set([
 export function evaluateCommandPolicy(command: string, args: string[]): CommandRisk {
   const executable = normalizeExecutable(command);
   const subcommand = args[0]?.toLowerCase();
-
-  if (NETWORK_CLIENTS.has(executable)) {
-    throw new Error("Network client commands are disabled; model traffic is allowed only through the configured provider client.");
-  }
   if (SHELLS.has(executable)) {
     throw new Error("Shell interpreters are disabled. Run the intended executable directly instead.");
   }
@@ -30,14 +26,22 @@ export function evaluateCommandPolicy(command: string, args: string[]): CommandR
     throw new Error(`${command} is disabled because it can launch a second, unreviewed command.`);
   }
   rejectInlineCode(executable, args);
-  rejectRemoteUrls(args);
-  rejectNetworkedPackageOperation(executable, subcommand);
-  rejectNetworkedGitOperation(executable, subcommand);
+  const remoteUrl = hasRemoteUrl(args);
+  const network = NETWORK_CLIENTS.has(executable)
+    || remoteUrl
+    || isNetworkedPackageOperation(executable, subcommand)
+    || isNetworkedGitOperation(executable, subcommand);
 
   if (isDestructive(executable, args)) {
     return {
       level: "destructive",
       warning: "This command can remove, replace, or discard workspace data. Review every argument before approving it."
+    };
+  }
+  if (network) {
+    return {
+      level: "network",
+      warning: "This command can contact external services or install, download, publish, or transfer data. Review the destination and every argument before approving it.",
     };
   }
   return { level: "standard" };
@@ -63,40 +67,31 @@ function rejectInlineCode(executable: string, args: string[]): void {
   }
 }
 
-function rejectRemoteUrls(args: string[]): void {
+function hasRemoteUrl(args: string[]): boolean {
+  let remote = false;
   for (const argument of args) {
     const matches = argument.matchAll(/https?:\/\/[^\s"']+/gi);
     for (const match of matches) {
       try {
         const hostname = new URL(match[0]).hostname.toLowerCase();
-        if (!["localhost", "127.0.0.1", "::1"].includes(hostname)) {
-          throw new Error("Remote URLs are disabled for local commands. Use only the configured model provider connection.");
-        }
-      } catch (error) {
-        if (error instanceof Error && /Remote URLs are disabled/.test(error.message)) throw error;
-      }
+        if (new URL(match[0]).username || new URL(match[0]).password)
+          throw new Error("Credentials embedded in command URLs are not allowed.");
+        if (!["localhost", "127.0.0.1", "::1"].includes(hostname)) remote = true;
+      } catch (error) { if (error instanceof Error && /Credentials embedded/.test(error.message)) throw error; }
     }
   }
+  return remote;
 }
 
-function rejectNetworkedPackageOperation(executable: string, subcommand: string | undefined): void {
-  if (executable === "npx") {
-    throw new Error("npx is disabled because it may download and execute packages. Use an installed workspace script instead.");
-  }
-  const blocked = new Set(["install", "add", "update", "upgrade", "publish", "exec", "dlx", "x"]);
-  if (["npm", "pnpm", "yarn", "bun"].includes(executable) && blocked.has(subcommand ?? "")) {
-    throw new Error("Package download and publish commands are disabled for the local agent runtime.");
-  }
-  if (executable === "yarn" && !subcommand) {
-    throw new Error("Bare yarn may install packages and is disabled. Run a named local script instead.");
-  }
+function isNetworkedPackageOperation(executable: string, subcommand: string | undefined): boolean {
+  if (executable === "npx") return true;
+  const networked = new Set(["install", "add", "update", "upgrade", "publish", "exec", "dlx", "x"]);
+  return ["npm", "pnpm", "yarn", "bun"].includes(executable)
+    && (networked.has(subcommand ?? "") || (executable === "yarn" && !subcommand));
 }
 
-function rejectNetworkedGitOperation(executable: string, subcommand: string | undefined): void {
-  if (executable !== "git") return;
-  if (["clone", "fetch", "pull", "push", "ls-remote", "submodule"].includes(subcommand ?? "")) {
-    throw new Error("Networked Git commands are disabled for the local agent runtime.");
-  }
+function isNetworkedGitOperation(executable: string, subcommand: string | undefined): boolean {
+  return executable === "git" && ["clone", "fetch", "pull", "push", "ls-remote", "submodule"].includes(subcommand ?? "");
 }
 
 function isDestructive(executable: string, args: string[]): boolean {

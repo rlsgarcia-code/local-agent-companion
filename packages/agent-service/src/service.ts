@@ -58,7 +58,7 @@ import { memoryRead, memoryWrite } from "../../contracts/src/memory";
 import { goalCreate, goalEdit, goalRecord, goalEvaluation } from "../../contracts/src/goals";
 import { transferBegin, transferAppend, sessionImport, TRANSFER_CHUNK_BYTES } from "../../contracts/src/transfers";
 import { OllamaDesktopRuntime } from "../../agent-core/src/desktop-runtime";
-import { desktopRunSpec } from "../../contracts/src/desktop";
+import { desktopRunSpec, type ApprovalResponse, type DesktopWorkspaceProcessName } from "../../contracts/src/desktop";
 import { GameProjects } from "./game-projects";
 import { gameProjectCreate, gameProjectRead, gameProjectList, gameRevisionRead, gameRevisionsList,
   gameRevisionCommit, gameMutationInspect, gameEventsRead, gameFileRead, gameProjectImport } from "../../contracts/src/games";
@@ -1048,7 +1048,7 @@ export class AgentService {
         return this.store.run(reg, run.id);
       }
       case "host.approval.create": {
-        const v = z.object({ parentId: identifier, request: z.object({ prompt:z.string().max(2000),action:z.string().max(200),target:z.string().max(2000),explanation:z.string().max(10000),risk:z.enum(["standard","sensitive","destructive"]) }).strict() }).strict().parse(p);
+        const v = z.object({ parentId: identifier, request: z.object({ prompt:z.string().max(2000),action:z.string().max(200),target:z.string().max(2000),explanation:z.string().max(10000),risk:z.enum(["standard","network","sensitive","destructive"]) }).strict() }).strict().parse(p);
         const parent = this.pending.get(v.parentId);
         const payload = parent?.payload as { callId?: string; tool?: string } | undefined;
         if (reg.product !== "companion-vscode" || !parent || parent.reg.id !== reg.id || parent.kind !== "tool" || parent.delivered !== connection || !payload?.callId)
@@ -1270,11 +1270,45 @@ export class AgentService {
             requireCheckpoint,
             operation: (id, tool, args, perform) => gameAgentDefinition(tool) ? perform() : this.operation(reg, run, id, tool, args, perform),
           },
-          gameProduction: this.gamePort(reg, run, spec.spec.mode),
+          gameProduction: spec.spec.capabilityProfile === "game-production"
+            ? this.gamePort(reg, run, spec.spec.mode)
+            : undefined,
+          workspaceProcesses: spec.spec.capabilityProfile === "workspace"
+            ? {
+                invoke: async (name: DesktopWorkspaceProcessName, input: unknown) => {
+                  const read = ["inspect_local_process", "wait_for_local_process"].includes(name);
+                  const result = await this.workspaceProcesses.invoke(
+                    reg,
+                    run.id,
+                    {
+                      name,
+                      description: "Companion workspace process operation.",
+                      schema: { type: "object" },
+                      host: "service-process",
+                      effect: read ? "read" : "external",
+                    },
+                    input,
+                    controller.signal,
+                    (event) => {
+                      const value = event && typeof event === "object" ? event as { title?: unknown; detail?: unknown } : {};
+                      this.emit(reg, run.sessionId, run.id, "desktop.activity", {
+                        id: randomUUID(),
+                        kind: "command",
+                        title: typeof value.title === "string" ? value.title : "Processo local atualizado",
+                        ...(typeof value.detail === "string" ? { detail: value.detail } : {}),
+                        status: "complete",
+                        createdAt: Date.now(),
+                      });
+                    },
+                  );
+                  return result.result;
+                },
+              }
+            : undefined,
           inferenceBudget: this.inferencePort(reg, run, controller.signal),
           openPreview: async (url) => { await this.wait(reg, run, "tool", { operation: "preview", url }); },
           callbacks: {
-            approval: async (request) => (await this.wait(reg, run, "approval", request)) === true,
+            approval: async (request) => await this.wait(reg, run, "approval", request) as ApprovalResponse,
             activity: (value) => this.emit(reg, run.sessionId, run.id, "desktop.activity", value),
             delta: (messageId, delta) => this.emit(reg, run.sessionId, run.id, "desktop.delta", { messageId, delta }),
             step: (messageId, step) => this.emit(reg, run.sessionId, run.id, "desktop.step", { messageId, step }),

@@ -14,5 +14,6 @@ export function canAutoApproveDocker(
   request: ApprovalRequest,
   state: Pick<DesktopState, "dockerSandboxEnabled" | "dockerAutoApprove">
 ): boolean {
-  return state.dockerSandboxEnabled && state.dockerAutoApprove && isDockerSandboxApproval(request);
+  return state.dockerSandboxEnabled && state.dockerAutoApprove && isDockerSandboxApproval(request)
+    && (request.risk === undefined || request.risk === "standard");
 }

@@ -1,7 +1,7 @@
 import { createMiddleware } from "langchain";
 import { ToolMessage } from "@langchain/core/messages";
 import { gameAgentSchemas, type GameAgentToolName, type GameToolInputRejection } from "../../contracts/src/game-agent";
-import { errors, type ToolSpec } from "../../contracts/src/index";
+import { AgentError, errors, type ToolSpec } from "../../contracts/src/index";
 import { graphOperationId } from "./operations";
 
 /** Read only declared schema metadata, never input values or remote references.
@@ -43,11 +43,13 @@ function fieldHint(schema: unknown, path: readonly PropertyKey[]): string | unde
  * No coercion, retry, exception swallowing or handler-result substitution. */
 export function gameArgumentValidation(catalog: readonly ToolSpec[], rejected: (value: GameToolInputRejection) => void) {
   const schemas = new Map(catalog.map(tool => [tool.name, tool.schema]));
+  let previousFailure = "";
+  let consecutiveFailures = 0;
   return createMiddleware({ name: "GameArgumentValidation", wrapToolCall: async (request, handler) => {
     const name = request.toolCall.name;
     if (!schemas.has(name) || !Object.hasOwn(gameAgentSchemas, name)) return handler(request);
     const parsed = gameAgentSchemas[name as GameAgentToolName].safeParse(request.toolCall.args);
-    if (parsed.success) return handler(request);
+    if (parsed.success) { previousFailure = "";consecutiveFailures = 0;return handler(request); }
     const messageId = [...request.state.messages].reverse().find(message =>
       "tool_calls" in message && Array.isArray(message.tool_calls) && message.tool_calls.length)?.id;
     const callId = graphOperationId(request.runtime.configurable, messageId, request.toolCall.id);
@@ -64,6 +66,11 @@ export function gameArgumentValidation(catalog: readonly ToolSpec[], rejected: (
         ...(hint ? { hint } : {}),
       }; }), omittedIssues: Math.max(0, parsed.error.issues.length - 12) } };
     rejected(value);
+    const signature = JSON.stringify({ tool: value.tool, issues: value.error.issues.map(issue => ({ path: issue.path, code: issue.code })) });
+    consecutiveFailures = signature === previousFailure ? consecutiveFailures + 1 : 1;
+    previousFailure = signature;
+    if (consecutiveFailures >= 3)
+      throw new AgentError(errors.invalid, `The model repeated the same invalid ${name} arguments three times. No operation was dispatched; request user direction instead of retrying.`);
     return new ToolMessage({ tool_call_id: request.toolCall.id!, name, status: "error", content: JSON.stringify({
       ok: false, ...value,
       next: "No operation was dispatched. Correct the indicated fields using the declared schema. Preserve valid fields; do not JSON-encode objects as strings. Never repeat an effect whose outcome is unknown.",

@@ -1,7 +1,7 @@
 import type { RunMode } from "./types";
 
 export type LocalMutationKind = "file-write" | "file-delete" | "command" | "memory";
-export type LocalMutationRisk = "standard" | "destructive";
+export type LocalMutationRisk = "standard" | "network" | "destructive";
 
 export function isRunMode(value: unknown): value is RunMode {
   return value === "review" || value === "execute" || value === "plan";

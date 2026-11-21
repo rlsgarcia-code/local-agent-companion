@@ -19,12 +19,19 @@ test("blocks inline code execution", () => {
   assert.throws(() => evaluateCommandPolicy("node", ["--eval", "console.log('hello')"]), /Inline code execution is disabled/);
 });
 
-test("blocks direct and indirect network operations", () => {
-  assert.throws(() => evaluateCommandPolicy("curl.exe", ["https://example.com"]), /Network client commands are disabled/);
-  assert.throws(() => evaluateCommandPolicy("git", ["push", "origin", "main"]), /Networked Git commands are disabled/);
-  assert.throws(() => evaluateCommandPolicy("npx", ["some-package"]), /may download and execute packages/);
-  assert.throws(() => evaluateCommandPolicy("npm", ["install"]), /Package download and publish commands are disabled/);
-  assert.throws(() => evaluateCommandPolicy("test-runner", ["https://example.com/spec"]), /Remote URLs are disabled/);
+test("marks direct and indirect network operations for explicit approval", () => {
+  for (const [command, args] of [
+    ["curl.exe", ["https://example.com"]],
+    ["git", ["push", "origin", "main"]],
+    ["npx", ["some-package"]],
+    ["npm", ["install"]],
+    ["test-runner", ["https://example.com/spec"]],
+  ] as const) {
+    const policy = evaluateCommandPolicy(command, [...args]);
+    assert.equal(policy.level, "network");
+    assert.match(policy.warning ?? "", /external services|install|download|transfer/);
+  }
+  assert.throws(() => evaluateCommandPolicy("curl", ["https://user:secret@example.com"]), /Credentials embedded/);
 });
 
 test("marks commands that may discard workspace data as destructive", () => {

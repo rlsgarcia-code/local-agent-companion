@@ -7,6 +7,7 @@ import {AgentService,type GraphExecutor} from "../packages/agent-service/src/ser
 import {Store} from "../packages/agent-service/src/store";
 import {runSpec,type Registration,type Run,type ToolSpec} from "../packages/contracts/src/index";
 import {workspaceToolResult} from "../packages/contracts/src/workspace-receipts";
+import {WorkspaceProcesses} from "../packages/agent-service/src/workspace-processes";
 
 const tool:ToolSpec={name:"edit_fixture",description:"Approved editor effect",schema:{type:"object"},effect:"write",host:"vscode-host"};
 const reg:Registration={id:"vscode-fixture",product:"companion-vscode",profile:"default",workspace:"fixture",providers:["ollama"],hostTools:[tool.name],toolCatalog:[tool]};
@@ -104,6 +105,20 @@ test("service-managed processes survive editor disconnection, require approval a
   assert.equal(stopped.accepted,true,"an explicit update action stops retained local servers");
   assert.equal(stopped.blockers.managedProcesses,0);
  }finally{await service.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test("the shared service process adapter executes bounded commands for the Mac product",async()=>{
+ const directory=await mkdtemp(path.join(tmpdir(),"mac-service-process-"));
+ const {writeFile}=await import("node:fs/promises");await writeFile(path.join(directory,"check.cjs"),"console.log('mac-process-ok')");
+ const processes=new WorkspaceProcesses();
+ const definition:ToolSpec={name:"run_command",description:"Run approved command",schema:{type:"object"},effect:"external",host:"service-process"};
+ const registration:Registration={id:"mac-fixture",product:"companion-mac",profile:"default",workspace:directory,providers:["ollama"],hostTools:[],toolCatalog:[]};
+ try{
+  const envelope=await processes.invoke(registration,"mac-run",definition,{command:"node",args:["check.cjs"]},new AbortController().signal,()=>undefined);
+  assert.equal(envelope.kind,"workspace-tool-result");
+  const result=JSON.parse(String(envelope.result)) as {exitCode:number;stdout:string};
+  assert.equal(result.exitCode,0);assert.match(result.stdout,/mac-process-ok/);
+ }finally{await processes.close();await rm(directory,{recursive:true,force:true});}
 });
 
 test("credentials in host metadata are rejected before durable enrollment",async()=>{

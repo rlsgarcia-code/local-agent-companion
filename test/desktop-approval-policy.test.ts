@@ -6,6 +6,7 @@ const dockerRequest = {
   id: "docker-1",
   kind: "command" as const,
   scope: "docker-sandbox" as const,
+  risk: "standard" as const,
   title: "Executar no Docker",
   detail: "Rede bloqueada",
   confirmLabel: "Executar"
@@ -21,4 +22,9 @@ test("Docker auto approval rejects file effects and supports protocol 1.0 Docker
   assert.equal(isDockerSandboxApproval({ ...dockerRequest, kind: "file", scope: "workspace-file" }), false);
   assert.equal(isDockerSandboxApproval({ ...dockerRequest, kind: "file", scope: "sensitive-file-read" }), false);
   assert.equal(isDockerSandboxApproval({ ...dockerRequest, scope: undefined }), true, "protocol 1.0 Docker command compatibility");
+});
+
+test("legacy persistent Docker approval never covers network or destructive commands", () => {
+  assert.equal(canAutoApproveDocker({ ...dockerRequest, risk: "network" }, { dockerSandboxEnabled: true, dockerAutoApprove: true }), false);
+  assert.equal(canAutoApproveDocker({ ...dockerRequest, risk: "destructive" }, { dockerSandboxEnabled: true, dockerAutoApprove: true }), false);
 });
