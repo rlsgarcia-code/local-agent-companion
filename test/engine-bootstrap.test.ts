@@ -4,10 +4,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { engineLaunchAgentLabel } from "../packages/client-ts/src/bootstrap";
 import { withBootstrapLock } from "../packages/client-ts/src/bootstrap-lock";
 import { holdBootstrapLock } from "../packages/agent-service/src/bootstrap-lock";
 void holdBootstrapLock; // Include the real child entrypoint in the compiled test fixture.
 const command = { executable: process.execPath, script: path.resolve(__dirname, "../packages/agent-service/src/bootstrap-lock.js") };
+
+test("development engines use an isolated macOS launch agent identity", () => {
+  assert.equal(engineLaunchAgentLabel("/one", false), "dev.localagent.engine");
+  assert.equal(engineLaunchAgentLabel("/one", true), engineLaunchAgentLabel("/one", true));
+  assert.notEqual(engineLaunchAgentLabel("/one", true), engineLaunchAgentLabel("/two", true));
+  assert.match(engineLaunchAgentLabel("/one", true), /^dev\.localagent\.engine\.development\.[a-f0-9]{16}$/);
+});
 
 test("independent clients serialize bootstrap without replacing a live owner's preparation", { timeout: 20_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "engine-bootstrap-"));

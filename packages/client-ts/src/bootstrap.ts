@@ -37,6 +37,11 @@ export function engineStateDirectory(): string {
     ? path.join(process.env.LOCALAPPDATA || homedir(), "Companion", "engine")
     : path.join(homedir(), ".local", "state", "companion-engine");
 }
+export function engineLaunchAgentLabel(directory: string, development = false): string {
+  return development
+    ? `dev.localagent.engine.development.${createHash("sha256").update(path.resolve(directory)).digest("hex").slice(0, 16)}`
+    : "dev.localagent.engine";
+}
 export function engineAddress(directory: string): string {
   const hash = createHash("sha256")
     .update(path.resolve(directory))
@@ -293,8 +298,8 @@ async function ensureEngineLocked(options: BootstrapOptions, prepared: Awaited<R
     if (process.platform === "darwin") {
       const agents = path.join(homedir(), "Library", "LaunchAgents");
       await mkdir(agents, { recursive: true });
-      const plist = path.join(agents, "dev.localagent.engine.plist"),
-        label = "dev.localagent.engine";
+      const label = engineLaunchAgentLabel(directory, options.development),
+        plist = path.join(agents, `${label}.plist`);
       const definition = `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array>${[node, ...args].map((a) => `<string>${xml(a)}</string>`).join("")}</array><key>RunAtLoad</key><true/><key>LimitLoadToSessionType</key><string>Aqua</string><key>ProcessType</key><string>Interactive</string></dict></plist>`;
       await new Promise<void>((resolve) => execFile("/bin/launchctl", ["bootout", `gui/${process.getuid!()}/${label}`], () => resolve()));
       await writeFile(plist, definition, { mode: 0o600 });
