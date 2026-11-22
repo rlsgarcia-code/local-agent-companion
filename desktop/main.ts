@@ -271,6 +271,11 @@ function registerIpc(): void {
     await store.update({ modelRoles: roles });
     return publishSnapshot();
   });
+  ipcMain.handle("companion:set-web-research", async (_event, enabled: unknown) => {
+    if (typeof enabled !== "boolean") throw new Error("Escolha explicitamente se a pesquisa web deve ficar ligada ou desligada.");
+    await setWebResearchEnabled(enabled);
+    return publishSnapshot();
+  });
   ipcMain.handle("companion:save-model-settings", async (_event, input: DesktopModelSettingsInput) => {
     await saveModelSettings(input);
     return publishSnapshot();
@@ -641,6 +646,47 @@ async function saveModelSettings(input: DesktopModelSettingsInput): Promise<void
     modelOptimizationProfile: optimizationProfile, modelRoles: roles,
     webResearch,
     openAiKeyStored: await credentialStore.hasOpenAiKey() });
+}
+
+async function setWebResearchEnabled(enabled: boolean): Promise<void> {
+  if (runtime.running) throw new Error("Conclua ou interrompa a execução atual antes de mudar a pesquisa web.");
+  const state = store.snapshot();
+  const workspaceRun = await runtime.workspaceStatus(state.workspacePath);
+  if (workspaceRun.busy) throw new Error("Retome ou cancele a execução preservada antes de mudar a pesquisa web.");
+  if (state.webResearch.enabled === enabled) return;
+
+  const previous = state.webResearch;
+  const next = webResearchConfiguration.parse({ ...previous, enabled });
+  const configureRuntime = (webResearch: typeof next) => runtime.configureModels({
+    provider: state.modelProvider,
+    endpoint: state.modelProvider === "openai" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434/v1",
+    ...(state.modelProvider === "openai" ? { credentialRef: OPENAI_CREDENTIAL_REFERENCE } : {}),
+    selectionMode: state.modelSelectionMode,
+    optimizationProfile: state.modelOptimizationProfile,
+    roles: state.modelRoles,
+    webResearch,
+  });
+  const localService = {
+    composeFile: path.join(__dirname, "ops", "searxng", "compose.yaml"),
+    endpoint: next.searxngEndpoint,
+  };
+
+  if (enabled && state.modelProvider === "ollama") {
+    await configureManagedSearxng({ enabled: true, ...localService });
+  }
+  try {
+    await configureRuntime(next);
+    await store.update({ webResearch: next });
+  } catch (error) {
+    await configureRuntime(previous).catch(() => undefined);
+    if (enabled && state.modelProvider === "ollama") {
+      await configureManagedSearxng({ enabled: false, ...localService }).catch(() => undefined);
+    }
+    throw error;
+  }
+  if (!enabled && state.modelProvider === "ollama") {
+    void configureManagedSearxng({ enabled: false, ...localService }).catch(() => undefined);
+  }
 }
 
 async function interfaceModelConfiguration(): Promise<InterfaceModelConfiguration> {

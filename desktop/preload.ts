@@ -22,6 +22,7 @@ const api = {
   openWorkspaceFile: (relativePath: string): Promise<void> => ipcRenderer.invoke("companion:workspace-open-file", relativePath),
   setModelContextWindow:(alias:string,tokens:number|null):Promise<DesktopSnapshot>=>ipcRenderer.invoke("companion:set-model-context-window",alias,tokens),
   setModel: (model: string): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-model", model),
+  setWebResearch: (enabled: boolean): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-web-research", enabled),
   saveModelSettings: (settings: DesktopModelSettingsInput): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:save-model-settings", settings),
   clearOpenAiKey: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:clear-openai-key"),
   refreshModelCatalog: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:refresh-model-catalog"),

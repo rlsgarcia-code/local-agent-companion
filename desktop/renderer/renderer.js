@@ -12,6 +12,7 @@ const appState = {
   recommendationNotice: null,
   selectedOutputs: null,
   contextLauncherOpen: false,
+  webResearchBusy: false,
   workspaceTree: {
     workspacePath: null,
     directories: new Map(),
@@ -29,7 +30,7 @@ const countedUnseenMessages = new Set();
 
 const el = Object.fromEntries([
   "thread-list", "thread-search", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
-  "thread-title", "refresh-button", "model-button", "model-label", "settings-button", "conversation", "welcome", "prompt",
+  "thread-title", "refresh-button", "model-button", "model-label", "web-research-toggle", "settings-button", "conversation", "welcome", "prompt",
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
   "mode-control", "cancel-button", "send-button", "composer-hint", "run-state", "run-pulse", "setup-panel", "setup-copy",
@@ -179,6 +180,7 @@ function render(conversationEffect = null) {
     ? `Ollama ${snapshot.ollama.version || "conectado"}`
     : "Ollama desconectado";
   el["model-label"].textContent = `${snapshot.modelProvider === "openai" ? "OpenAI" : "Ollama"} · ${snapshot.modelRoles?.executor || "Escolher modelo"}`;
+  renderWebResearchToggle(snapshot);
   el["runtime-label"].textContent = snapshot.agentRuntime === "deep" ? "Deep Agent" : "Agente padrão";
   el["thread-title"].textContent = active?.title || "Nova conversa";
   renderThreadList(snapshot.threads, active?.id);
@@ -207,6 +209,22 @@ function render(conversationEffect = null) {
   };
   el["run-state"].textContent = inspectorTitles[appState.inspectorMode] || "Bancada";
   el["run-pulse"].classList.toggle("active", (snapshot.running && (!snapshot.runState || snapshot.runState === "running")) || (["context", "preview"].includes(appState.inspectorMode) && activeContext?.status === "loading"));
+}
+
+function renderWebResearchToggle(snapshot) {
+  const button = el["web-research-toggle"];
+  const enabled = snapshot.webResearch?.enabled === true;
+  const blocked = snapshot.running || Boolean(snapshot.workspaceRun?.busy);
+  button.classList.toggle("active", enabled);
+  button.setAttribute("aria-pressed", String(enabled));
+  button.setAttribute("aria-busy", String(appState.webResearchBusy));
+  button.disabled = appState.webResearchBusy || blocked;
+  button.querySelector("span").textContent = appState.webResearchBusy ? "Web…" : "Web";
+  const state = enabled ? "ativada" : "desativada";
+  const action = enabled ? "desativar" : "ativar";
+  const blockedDetail = blocked ? " Conclua ou retome a execução atual para mudar." : ` Clique para ${action}.`;
+  button.title = `Pesquisa web ${state}.${blockedDetail}`;
+  button.setAttribute("aria-label", `Pesquisa web ${state}. ${blocked ? "Indisponível durante uma execução." : `Clique para ${action}.`}`);
 }
 
 function renderWorkspaceRunRecovery(snapshot) {
@@ -1540,6 +1558,20 @@ el["model-button"].addEventListener("click", () => {
 });
 el["settings-button"].addEventListener("click", () => {
   setSettingsSheetOpen(el["model-popover"].classList.contains("hidden"));
+});
+el["web-research-toggle"].addEventListener("click", async () => {
+  if (appState.webResearchBusy) return;
+  const enabled = appState.snapshot.webResearch?.enabled !== true;
+  appState.webResearchBusy = true;
+  render();
+  try {
+    appState.snapshot = await window.companion.setWebResearch(enabled);
+  } catch (error) {
+    showError(error);
+  } finally {
+    appState.webResearchBusy = false;
+    render();
+  }
 });
 el["close-models"].addEventListener("click", () => {
   if (!appState.recommendationBusy) setSettingsSheetOpen(false);

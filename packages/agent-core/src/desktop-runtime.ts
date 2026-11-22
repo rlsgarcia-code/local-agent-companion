@@ -279,6 +279,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         workspaceAvailable: true,
         availableTools: [
           ...tools.map(tool => tool.name),
+          ...webResearchTools.map(tool => tool.name).filter((name): name is string => typeof name === "string"),
           ...(options.capabilityProfile === "game-production" ? options.gameProduction?.catalog ?? [] : [])
             .filter(tool => options.mode !== "plan" || tool.effect === "read")
             .map(tool => tool.name),

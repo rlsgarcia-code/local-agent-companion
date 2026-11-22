@@ -311,6 +311,8 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.match(html, /id="cancel-recommendation"/);
   assert.match(html, /id="recommendation-status"/);
   assert.match(html, /id="settings-button"[^>]+Configurar ambiente/);
+  assert.match(html, /id="web-research-toggle"[^>]+aria-pressed="false"/);
+  assert.match(html, /<svg[^>]+aria-hidden="true"[^>]+viewBox="0 0 24 24"/);
   assert.match(html, /id="model-picker"/);
   assert.match(html, /Configuração do ambiente/);
   assert.match(html, /Selecionar modelo/);
@@ -346,12 +348,14 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.match(preload, /companion:recommend-models/);
   assert.match(preload, /companion:cancel-recommendation/);
   assert.match(preload, /companion:save-model-settings/);
+  assert.match(preload, /setWebResearch:[\s\S]+companion:set-web-research/);
   assert.match(preload, /companion:refresh-model-catalog/);
   assert.match(main, /runtime\.recommendModels\(/);
   assert.match(main, /state\.ollamaPublicCatalogEnabled && !publicOllamaCatalog/);
   assert.doesNotMatch(main, /new OllamaRecommendationEngine/);
   assert.match(runtime, /providerModels\.model\("executor", true, \{ webSearch:/);
   assert.match(runtime, /providerModels\.model\("evaluator", false\)/);
+  assert.match(runtime, /availableTools:[\s\S]+webResearchTools\.map\(tool => tool\.name\)\.filter/);
   assert.match(runtime, /options\.agentRuntime === "deep" && options\.modelRoles\.planner/);
   assert.doesNotMatch(runtime, /AbortSignal\.timeout\(90_000\)/);
   const models = await readFile(path.join(process.cwd(), "packages", "agent-core", "src", "ollama-models.ts"), "utf8");
@@ -360,6 +364,10 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.match(main, /resolveInstalledModelRoles/);
   assert.match(main, /A configuração ativa não foi alterada\. Baixe primeiro/);
   assert.match(main, /activeRecommendation = \{ \.\.\.recommendation, requiredPulls: \[\], downloadBytes: 0 \}/);
+  assert.match(main, /companion:set-web-research/);
+  assert.match(main, /async function setWebResearchEnabled/);
+  assert.match(renderer, /web-research-toggle/);
+  assert.match(renderer, /window\.companion\.setWebResearch\(enabled\)/);
 });
 
 test("desktop evolves into an adaptive workbench with durable outputs and progressive surfaces", async () => {
