@@ -239,6 +239,13 @@ test("desktop resolves Docker outside the Finder PATH without invoking a shell",
   assert.ok(checked.includes("/usr/local/bin/docker"));
 });
 
+test("managed SearXNG uses the same Finder-safe Docker resolution as the sandbox", async () => {
+  const source = await readFile(path.join(process.cwd(), "desktop", "searxng-service.ts"), "utf8");
+  assert.match(source, /import \{ resolveDockerExecutable \} from "\.\/local-executable"/);
+  assert.match(source, /execFileAsync\(resolveDockerExecutable\(\), args/);
+  assert.doesNotMatch(source, /execFileAsync\("docker", args/);
+});
+
 test("desktop pulls Ollama models through the loopback API without requiring a CLI binary", async () => {
   const progress: Array<{ line: string; done: boolean; error?: string }> = [];
   let requestUrl = "";

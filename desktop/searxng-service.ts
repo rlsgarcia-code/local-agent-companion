@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { promisify } from "node:util";
+import { resolveDockerExecutable } from "./local-executable";
 
 const execFileAsync = promisify(execFile);
 
@@ -15,7 +16,7 @@ export async function configureManagedSearxng(input: {
   if (input.enabled) args.push("up", "--detach", "--remove-orphans");
   else args.push("down", "--remove-orphans");
   try {
-    await execFileAsync("docker", args, {
+    await execFileAsync(resolveDockerExecutable(), args, {
       env: { ...process.env, SEARXNG_SECRET: randomBytes(32).toString("hex") },
       timeout: 120_000,
       maxBuffer: 512_000,
@@ -23,7 +24,7 @@ export async function configureManagedSearxng(input: {
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    if (/ENOENT|not found/i.test(detail))
+    if (/ENOENT|not found|executável local não foi encontrado/i.test(detail))
       throw new Error("Docker não foi encontrado. Instale e inicie o Docker Desktop para usar pesquisa local.");
     throw new Error(`Não foi possível ${input.enabled ? "iniciar" : "encerrar"} o SearXNG local: ${detail.replace(/\s+/g, " ").slice(0, 600)}`);
   }
