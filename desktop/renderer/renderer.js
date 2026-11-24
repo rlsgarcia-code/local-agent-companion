@@ -39,7 +39,7 @@ const el = Object.fromEntries([
   "activity-view", "context-view", "context-count", "context-close", "inspector-resizer", "context-open-form", "context-input",
   "workspace-files-view", "files-workspace-name", "files-workspace-path", "files-change-workspace", "workspace-tree", "workspace-tree-refresh", "workspace-tree-collapse",
   "preview-mode-button", "preview-count", "changes-mode-button", "surface-changes-count", "commands-mode-button", "commands-count", "surface-changes-view", "surface-change-list", "commands-view", "command-list",
-  "context-external-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
+  "context-external-toggle", "context-agent-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
   "context-address", "context-include", "context-browser-host", "context-empty",
   "privacy-title", "privacy-copy",
   "model-popover", "model-scrim", "close-models", "model-picker", "close-model-picker", "model-list", "pull-model-input", "pull-model-button", "pull-progress", "manual-pull", "theme-control",
@@ -1017,7 +1017,7 @@ async function applyRoleConfiguration(roles, label) {
 }
 
 function renderContext() {
-  const context = appState.snapshot.context || { externalAccess: false, tabs: [] };
+  const context = appState.snapshot.context || { externalAccess: false, agentControl: false, tabs: [] };
   const active = context.tabs.find((tab) => tab.id === context.activeTabId);
   const browserVisible = appState.inspectorOpen && ["context", "preview"].includes(appState.inspectorMode);
   const filesVisible = appState.inspectorOpen && appState.inspectorMode === "files";
@@ -1041,6 +1041,9 @@ function renderContext() {
   el["context-count"].textContent = String(context.tabs.length);
   el["context-external-toggle"].classList.toggle("active", context.externalAccess);
   el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Internet bloqueada";
+  el["context-agent-toggle"].classList.toggle("active", context.agentControl);
+  el["context-agent-toggle"].querySelector("span").textContent = context.agentControl ? "Controle do agente ligado" : "Controle do agente desligado";
+  el["context-agent-toggle"].setAttribute("aria-pressed", String(context.agentControl));
   el["context-tabs"].replaceChildren(...context.tabs.map(contextTabButton));
   el["context-empty"].classList.toggle("hidden", Boolean(active));
   el["context-address"].textContent = active ? contextAddress(active.url) : "Nenhuma aba aberta";
@@ -1525,6 +1528,7 @@ el["context-open-form"].addEventListener("submit", (event) => {
   });
 });
 el["context-external-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextExternalAccess(!appState.snapshot.context.externalAccess)));
+el["context-agent-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextAgentControl(!appState.snapshot.context.agentControl)));
 el["context-back"].addEventListener("click", () => performContextAction(() => window.companion.navigateContext("back")));
 el["context-forward"].addEventListener("click", () => performContextAction(() => window.companion.navigateContext("forward")));
 el["context-reload"].addEventListener("click", () => performContextAction(() => window.companion.navigateContext("reload")));
@@ -1722,7 +1726,7 @@ function basename(value) { return value.split(/[\\/]/).filter(Boolean).at(-1) ||
 function formatBytes(value) { if (!value) return ""; const units = ["B", "KB", "MB", "GB"]; const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1); return `${(value / 1024 ** index).toFixed(index > 1 ? 1 : 0)} ${units[index]}`; }
 function relativeTime(value) { const minutes = Math.floor((Date.now() - value) / 60000); if (minutes < 1) return "agora"; if (minutes < 60) return `${minutes} min`; const hours = Math.floor(minutes / 60); if (hours < 24) return `${hours} h`; return new Date(value).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }); }
 function paragraph(text, className) { const node = document.createElement("p"); node.textContent = text; if (className) node.className = className; return node; }
-function activityIcon(kind) { return ({ context: "⌁", read: "▤", search: "⌕", edit: "✎", command: ">_", thinking: "◇", verification: "✓" })[kind] || "·"; }
+function activityIcon(kind) { return ({ browser: "◎", context: "⌁", read: "▤", search: "⌕", edit: "✎", command: ">_", thinking: "◇", verification: "✓" })[kind] || "·"; }
 function stripProtocolMarkers(value) {
   return String(value || "").replace(/<\/?tool_call>/gi, "");
 }

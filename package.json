@@ -514,6 +514,7 @@
     "smoke:litellm": "npm run compile:tests && node scripts/smoke-litellm-routing.mjs",
     "smoke:mac-sdk": "node scripts/build-sdks.mjs && node scripts/smoke-mac-sdk.mjs",
     "smoke:desktop-preview": "npm run compile:tests && node scripts/smoke-desktop-preview.mjs",
+    "smoke:desktop-browser-control": "node scripts/smoke-desktop-browser-control.mjs",
     "smoke:game-builds": "npm run compile:tests && npm run engine:build && node scripts/smoke-game-builds.mjs",
     "smoke:game-browser": "npm run compile:tests && npm run engine:build && node scripts/smoke-game-builds.mjs --observe",
     "smoke:game-browser-recovery": "npm run compile:tests && npm run engine:build && node scripts/smoke-game-browser-recovery.mjs",

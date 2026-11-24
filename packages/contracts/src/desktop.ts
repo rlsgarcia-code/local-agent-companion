@@ -8,6 +8,25 @@ import { modelRoles, providerSpec, type EngineUpdateBlockers, type ProviderSpec,
 import { webResearchConfiguration, type ModelOptimizationProfile, type ModelSelectionMode, type WebResearchConfiguration } from "./models";
 import type { HumanInputRequest, HumanInputResponse, PendingHumanInput } from "./human-input";
 
+export const desktopBrowserConfiguration = z.object({
+  enabled: z.boolean(),
+  externalAccess: z.boolean(),
+}).strict();
+
+export const desktopBrowserAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("open"), url: z.string().trim().min(1).max(2_048) }).strict(),
+  z.object({ action: z.literal("inspect") }).strict(),
+  z.object({ action: z.literal("fill"), ref: z.string().regex(/^e\d+$/), text: z.string().max(4_000) }).strict(),
+  z.object({ action: z.literal("select"), ref: z.string().regex(/^e\d+$/), value: z.string().max(1_000) }).strict(),
+  z.object({ action: z.literal("describe_click"), ref: z.string().regex(/^e\d+$/) }).strict(),
+  z.object({ action: z.literal("click"), token: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("reload") }).strict(),
+  z.object({ action: z.literal("go_back") }).strict(),
+]);
+
+export type DesktopBrowserConfiguration = z.infer<typeof desktopBrowserConfiguration>;
+export type DesktopBrowserAction = z.infer<typeof desktopBrowserAction>;
+
 export const desktopRunSpec = z
   .object({
     capabilityProfile: z.enum(["workspace", "game-production"]).default("workspace"),
@@ -52,6 +71,7 @@ export const desktopRunSpec = z
           .strict(),
       )
       .max(30),
+    browser: desktopBrowserConfiguration.optional(),
   })
   .strict();
 
@@ -101,6 +121,7 @@ export type DesktopCommandOutput = {
 
 export type DesktopActivityOutput = {
   kind:
+    | "browser"
     | "context"
     | "read"
     | "search"
@@ -197,8 +218,40 @@ export type DesktopContextTab = {
 
 export type DesktopContextSnapshot = {
   externalAccess: boolean;
+  agentControl: boolean;
   activeTabId?: string;
   tabs: DesktopContextTab[];
+};
+
+export type DesktopBrowserElement = {
+  ref: string;
+  tag: string;
+  role?: string;
+  name?: string;
+  type?: string;
+  placeholder?: string;
+  autocomplete?: string;
+  disabled: boolean;
+  hasValue: boolean;
+  valueLength: number;
+  value?: string;
+  checked?: boolean;
+  selectedText?: string;
+  options?: Array<{ value: string; label: string }>;
+};
+
+export type DesktopBrowserSnapshot = {
+  url: string;
+  title: string;
+  visibleText: string;
+  elements: DesktopBrowserElement[];
+};
+
+export type DesktopBrowserClickIntent = {
+  token: string;
+  kind: "navigation" | "selection" | "button" | "submit";
+  label: string;
+  pageUrl: string;
 };
 
 export type DesktopContextBounds = {
@@ -253,6 +306,7 @@ export type DesktopSnapshot = DesktopState & {
 export type DesktopActivity = {
   id: string;
   kind:
+    | "browser"
     | "context"
     | "read"
     | "search"
@@ -309,7 +363,7 @@ export type ApprovalRequest = {
   id: string;
   kind: "file" | "command";
   /** Structured effect scope. Optional while protocol 1.0 engines remain supported. */
-  scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read";
+  scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read" | "browser-interaction" | "browser-submit";
   risk?: "standard" | "network" | "destructive" | "sensitive";
   title: string;
   detail: string;
@@ -385,6 +439,11 @@ export type DesktopRuntimeRunOptions = {
   assistantMessageId: string;
   userMessageId?: string;
   contextPages: DesktopContextPage[];
+  browser?: DesktopBrowserConfiguration;
+  browserAction?: (action: DesktopBrowserAction) => Promise<unknown>;
+  browserHost?: {
+    invoke: (action: DesktopBrowserAction) => Promise<unknown>;
+  };
   openPreview: (url: string) => Promise<void>;
   callbacks: DesktopRuntimeCallbacks;
   workspaceProcesses?: DesktopWorkspaceProcessPort;

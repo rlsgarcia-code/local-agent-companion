@@ -337,6 +337,7 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .context-open input::placeholder { color: var(--quiet); }
 .context-open button { width: 34px; height: 34px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 18px; cursor: pointer; }
 .context-policy { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 15px 11px; border-bottom: 1px solid var(--line); }
+.context-policy-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .context-policy button { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; padding: 5px 8px; border: 1px solid var(--line); border-radius: 14px; background: transparent; color: var(--muted); font-size: 9px; cursor: pointer; }
 .context-policy button i { width: 6px; height: 6px; border-radius: 50%; background: var(--quiet); }
 .context-policy button.active { color: var(--text); border-color: var(--accent-line); background: var(--accent-soft); }

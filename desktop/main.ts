@@ -177,6 +177,7 @@ async function recoverDesktopRuns(): Promise<void> {
         await contextBrowser.open(url);
         publish({ type: "context-focus", url });
       },
+      browserAction: (action) => contextBrowser.agentAction(action),
       complete: async ({ message, changes }) => {
         await store.replaceMessage(thread.id, message);
         publish({ type: "assistant-complete", threadId: thread.id, message, changes });
@@ -540,6 +541,10 @@ function registerIpc(): void {
     if (typeof enabled !== "boolean") throw new Error("Permissão de internet inválida.");
     return contextBrowser.setExternalAccess(enabled);
   });
+  ipcMain.handle("companion:context-agent-control", async (_event, enabled: unknown) => {
+    if (typeof enabled !== "boolean") throw new Error("Permissão de controle inválida.");
+    return contextBrowser.setAgentControl(enabled);
+  });
   ipcMain.handle("companion:context-bounds", async (_event, bounds: DesktopContextBounds) => {
     if (!bounds || typeof bounds !== "object") throw new Error("Área de contexto inválida.");
     return contextBrowser.setBounds(bounds);
@@ -766,6 +771,7 @@ async function send(request: SendRequest): Promise<void> {
     }))
     .slice(-200);
   const visualContext = await contextBrowser.selectedPages();
+  const browserContext = contextBrowser.snapshot();
   runApprovedScopes.clear();
   cancellationRequested = false;
   await store.appendMessage(request.threadId, userMessage);
@@ -796,6 +802,8 @@ async function send(request: SendRequest): Promise<void> {
       agentRuntime: state.agentRuntime,
       assistantMessageId,
       userMessageId: userMessage.id,
+      browser: { enabled: browserContext.agentControl, externalAccess: browserContext.externalAccess },
+      browserAction: (action) => contextBrowser.agentAction(action),
       openPreview: async (url) => {
         const context = await contextBrowser.open(url);
         const preview = context.tabs.find((tab) => tab.id === context.activeTabId && tab.url === url)

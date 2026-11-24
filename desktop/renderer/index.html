@@ -135,8 +135,11 @@
             <button type="submit" aria-label="Abrir nova aba">＋</button>
           </form>
           <div class="context-policy">
-            <button id="context-external-toggle"><i></i><span>Internet bloqueada</span></button>
-            <small>Localhost permanece local. Internet pede aprovação por domínio.</small>
+            <div class="context-policy-actions">
+              <button id="context-external-toggle"><i></i><span>Internet bloqueada</span></button>
+              <button id="context-agent-toggle"><i></i><span>Controle do agente desligado</span></button>
+            </div>
+            <small>Domínios externos e envios continuam sujeitos a aprovação.</small>
           </div>
           <div class="context-tabs" id="context-tabs" role="tablist" aria-label="Abas de contexto"></div>
           <div class="context-toolbar">

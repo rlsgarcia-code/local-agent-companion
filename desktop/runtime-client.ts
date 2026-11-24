@@ -52,6 +52,7 @@ export type DesktopWorkspaceRunStatus = {
 export type DesktopRecoveryHandler = {
   callbacks: RuntimeOptions["callbacks"];
   openPreview: RuntimeOptions["openPreview"];
+  browserAction?: RuntimeOptions["browserAction"];
   complete: (result: { message: DesktopMessage; changes: DesktopChange[] }) => Promise<void>;
 };
 export type DesktopModelConfiguration = {
@@ -382,7 +383,7 @@ export class OllamaDesktopRuntime {
       const session =
         existing ??
         (await client.importSession(key, { thread: options.thread }));
-      const { callbacks, openPreview, execution: _execution, ...provided } = options;
+      const { callbacks, openPreview, browserAction, browserHost: _browserHost, execution: _execution, ...provided } = options;
       const spec = { ...provided, workspacePath: client.options.credential.registration.workspace };
       if (this.cancelRequested) throw new Error("Run cancelled before admission.");
       let run: Run | undefined;
@@ -396,7 +397,7 @@ export class OllamaDesktopRuntime {
       }
       this.active = { id: run.id, client };
       if (this.cancelRequested) await client.call("runs.cancel", { id: run.id });
-      const result = await this.observe(client, run, session.id, callbacks, openPreview);
+      const result = await this.observe(client, run, session.id, callbacks, openPreview, browserAction);
       if (result.state !== "completed")
         throw new Error(result.error || "Execution did not complete.");
       return result.result as {
@@ -411,14 +412,14 @@ export class OllamaDesktopRuntime {
   }
   private observe(
     client: AgentClient, run: Run, sessionId: string,
-    callbacks: RuntimeOptions["callbacks"], openPreview: RuntimeOptions["openPreview"],
+    callbacks: RuntimeOptions["callbacks"], openPreview: RuntimeOptions["openPreview"], browserAction?: RuntimeOptions["browserAction"],
   ): Promise<Run> {
     this.setState(run.state);
-    return this.observeWithReconnect(client, run, sessionId, callbacks, openPreview);
+    return this.observeWithReconnect(client, run, sessionId, callbacks, openPreview, browserAction);
   }
   private async observeWithReconnect(
     client: AgentClient, run: Run, sessionId: string,
-    callbacks: RuntimeOptions["callbacks"], openPreview: RuntimeOptions["openPreview"],
+    callbacks: RuntimeOptions["callbacks"], openPreview: RuntimeOptions["openPreview"], browserAction?: RuntimeOptions["browserAction"],
   ): Promise<Run> {
     let cursor = 0;
     const hostResponses: HostResponses = new Map();
@@ -452,6 +453,10 @@ export class OllamaDesktopRuntime {
           if (preview.operation === "preview") {
             await openPreview(preview.url);
             return { opened: true };
+          }
+          if (preview.operation === "browser") {
+            if (!browserAction) throw new Error("O controle do navegador não está disponível nesta execução.");
+            return browserAction((request.payload as { action: Parameters<NonNullable<RuntimeOptions["browserAction"]>>[0] }).action);
           }
           throw new Error("Unknown desktop host request.");
         },
@@ -496,7 +501,7 @@ export class OllamaDesktopRuntime {
           this.active = { id: run.id, client };
           if (run.state === "awaiting_host" || run.state === "awaiting_approval" || run.state === "awaiting_credentials")
             await client.call("runs.resume", { id: run.id });
-          const result = await this.observe(client, run, session.id, projection.callbacks, projection.openPreview);
+          const result = await this.observe(client, run, session.id, projection.callbacks, projection.openPreview, projection.browserAction);
           if (result.state === "completed")
             await projection.complete(result.result as { message: DesktopMessage; changes: DesktopChange[] });
           else await projection.complete({ message: {

@@ -58,7 +58,7 @@ import { memoryRead, memoryWrite } from "../../contracts/src/memory";
 import { goalCreate, goalEdit, goalRecord, goalEvaluation } from "../../contracts/src/goals";
 import { transferBegin, transferAppend, sessionImport, TRANSFER_CHUNK_BYTES } from "../../contracts/src/transfers";
 import { OllamaDesktopRuntime } from "../../agent-core/src/desktop-runtime";
-import { desktopRunSpec, type ApprovalResponse, type DesktopWorkspaceProcessName } from "../../contracts/src/desktop";
+import { desktopRunSpec, type ApprovalResponse, type DesktopBrowserAction, type DesktopWorkspaceProcessName } from "../../contracts/src/desktop";
 import { GameProjects } from "./game-projects";
 import { gameProjectCreate, gameProjectRead, gameProjectList, gameRevisionRead, gameRevisionsList,
   gameRevisionCommit, gameMutationInspect, gameEventsRead, gameFileRead, gameProjectImport } from "../../contracts/src/games";
@@ -1308,6 +1308,9 @@ export class AgentService {
                   return result.result;
                 },
               }
+            : undefined,
+          browserHost: spec.spec.browser?.enabled
+            ? { invoke: async (action: DesktopBrowserAction) => await this.wait(reg, run, "tool", { operation: "browser", action }) }
             : undefined,
           inferenceBudget: this.inferencePort(reg, run, controller.signal),
           openPreview: async (url) => { await this.wait(reg, run, "tool", { operation: "preview", url }); },
