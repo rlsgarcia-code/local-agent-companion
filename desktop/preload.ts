@@ -54,6 +54,7 @@ const api = {
   navigateContext: (action: "back" | "forward" | "reload"): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-navigate", action),
   setContextExternalAccess: (enabled: boolean): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-external", enabled),
   setContextAgentControl: (enabled: boolean): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-agent-control", enabled),
+  setContextManagedBrowser: (enabled: boolean): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-managed-browser", enabled),
   setContextBounds: (bounds: DesktopContextBounds): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-bounds", bounds),
   answerApproval: (id: string, approved: boolean, approveForRun = false, guidance = ""): Promise<void> => ipcRenderer.invoke("companion:approval", id, approved, approveForRun, guidance),
   answerHumanInput: (interruptId: string, response: { kind: "option"; optionId: string } | { kind: "freeform"; text: string }): Promise<DesktopSnapshot> =>

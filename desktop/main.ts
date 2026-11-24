@@ -82,7 +82,8 @@ app.whenReady().then(async () => {
   createWindow();
   contextBrowser = new DesktopContextBrowser(
     () => window,
-    (context) => publish({ type: "context-snapshot", snapshot: context })
+    (context) => publish({ type: "context-snapshot", snapshot: context }),
+    path.join(app.getPath("userData"), "managed-browser-profile")
   );
   registerIpc();
   const broker = await startInterfaceBroker({
@@ -544,6 +545,10 @@ function registerIpc(): void {
   ipcMain.handle("companion:context-agent-control", async (_event, enabled: unknown) => {
     if (typeof enabled !== "boolean") throw new Error("Permissão de controle inválida.");
     return contextBrowser.setAgentControl(enabled);
+  });
+  ipcMain.handle("companion:context-managed-browser", async (_event, enabled: unknown) => {
+    if (typeof enabled !== "boolean") throw new Error("Destino do navegador inválido.");
+    return contextBrowser.setManagedBrowser(enabled);
   });
   ipcMain.handle("companion:context-bounds", async (_event, bounds: DesktopContextBounds) => {
     if (!bounds || typeof bounds !== "object") throw new Error("Área de contexto inválida.");

@@ -39,7 +39,7 @@ const el = Object.fromEntries([
   "activity-view", "context-view", "context-count", "context-close", "inspector-resizer", "context-open-form", "context-input",
   "workspace-files-view", "files-workspace-name", "files-workspace-path", "files-change-workspace", "workspace-tree", "workspace-tree-refresh", "workspace-tree-collapse",
   "preview-mode-button", "preview-count", "changes-mode-button", "surface-changes-count", "commands-mode-button", "commands-count", "surface-changes-view", "surface-change-list", "commands-view", "command-list",
-  "context-external-toggle", "context-agent-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
+  "context-external-toggle", "context-agent-toggle", "context-managed-browser-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
   "context-address", "context-include", "context-browser-host", "context-empty",
   "privacy-title", "privacy-copy",
   "model-popover", "model-scrim", "close-models", "model-picker", "close-model-picker", "model-list", "pull-model-input", "pull-model-button", "pull-progress", "manual-pull", "theme-control",
@@ -1044,6 +1044,13 @@ function renderContext() {
   el["context-agent-toggle"].classList.toggle("active", context.agentControl);
   el["context-agent-toggle"].querySelector("span").textContent = context.agentControl ? "Controle do agente ligado" : "Controle do agente desligado";
   el["context-agent-toggle"].setAttribute("aria-pressed", String(context.agentControl));
+  const managedBrowserActive = context.agentTarget === "managed-browser";
+  el["context-managed-browser-toggle"].classList.toggle("active", managedBrowserActive);
+  el["context-managed-browser-toggle"].querySelector("span").textContent = managedBrowserActive ? "Navegador separado em uso" : "Usar navegador separado";
+  el["context-managed-browser-toggle"].setAttribute("aria-pressed", String(managedBrowserActive));
+  el["context-managed-browser-toggle"].title = managedBrowserActive
+    ? `O agente atua no perfil separado${context.managedBrowserUrl ? `: ${contextAddress(context.managedBrowserUrl)}` : ""}`
+    : "Abrir Chrome ou Edge visível em um perfil separado do seu navegador pessoal";
   el["context-tabs"].replaceChildren(...context.tabs.map(contextTabButton));
   el["context-empty"].classList.toggle("hidden", Boolean(active));
   el["context-address"].textContent = active ? contextAddress(active.url) : "Nenhuma aba aberta";
@@ -1529,6 +1536,7 @@ el["context-open-form"].addEventListener("submit", (event) => {
 });
 el["context-external-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextExternalAccess(!appState.snapshot.context.externalAccess)));
 el["context-agent-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextAgentControl(!appState.snapshot.context.agentControl)));
+el["context-managed-browser-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextManagedBrowser(appState.snapshot.context.agentTarget !== "managed-browser")));
 el["context-back"].addEventListener("click", () => performContextAction(() => window.companion.navigateContext("back")));
 el["context-forward"].addEventListener("click", () => performContextAction(() => window.companion.navigateContext("forward")));
 el["context-reload"].addEventListener("click", () => performContextAction(() => window.companion.navigateContext("reload")));

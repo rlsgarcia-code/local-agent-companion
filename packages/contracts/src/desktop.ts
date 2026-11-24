@@ -219,6 +219,9 @@ export type DesktopContextTab = {
 export type DesktopContextSnapshot = {
   externalAccess: boolean;
   agentControl: boolean;
+  agentTarget: "embedded" | "managed-browser";
+  managedBrowserOpen: boolean;
+  managedBrowserUrl?: string;
   activeTabId?: string;
   tabs: DesktopContextTab[];
 };

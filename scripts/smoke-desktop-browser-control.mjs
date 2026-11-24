@@ -2,7 +2,7 @@
 // It never opens the installed app or a personal browser profile.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as esbuild from "esbuild";
@@ -12,6 +12,8 @@ import electronExecutable from "electron";
 if (process.platform !== "darwin") throw new Error("This native Context browser smoke requires macOS.");
 
 const root = await mkdtemp(path.join(tmpdir(), "companion-browser-control-"));
+await mkdir(path.join(root, "node_modules"), { recursive: true });
+await symlink(path.resolve("node_modules/playwright-core"), path.join(root, "node_modules/playwright-core"), "dir");
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   response.setHeader("content-type", "text/html; charset=utf-8");
@@ -51,7 +53,7 @@ try {
     app.whenReady().then(async () => {
       const window = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
       await window.loadURL("data:text/html,<title>Host</title>");
-      const browser = new DesktopContextBrowser(() => window, () => {});
+      const browser = new DesktopContextBrowser(() => window, () => {}, ${JSON.stringify(path.join(root, "managed-browser-profile"))});
       browser.setBounds({ x: 0, y: 0, width: 800, height: 600, visible: true });
       globalThis.__companionBrowserControl = browser;
     }).catch((error) => { console.error(error); app.exit(1); });
@@ -59,7 +61,7 @@ try {
   await esbuild.build({
     stdin: { contents: harness, resolveDir: process.cwd(), loader: "ts" },
     outfile: path.join(root, "harness.cjs"), bundle: true, platform: "node", format: "cjs", target: "node22",
-    external: ["electron"], logLevel: "silent",
+    external: ["electron", "playwright-core"], logLevel: "silent",
     plugins: [{
       name: "desktop-contracts-source",
       setup(build) {
@@ -67,7 +69,12 @@ try {
       },
     }],
   });
-  electronApp = await _electron.launch({ executablePath: electronExecutable, args: [path.join(root, "harness.cjs")], timeout: 20_000 });
+  electronApp = await _electron.launch({
+    executablePath: electronExecutable,
+    args: [path.join(root, "harness.cjs")],
+    env: { ...process.env, NODE_PATH: path.resolve("node_modules") },
+    timeout: 20_000
+  });
   for (let index = 0; index < 200; index++) {
     if (await electronApp.evaluate(() => Boolean(globalThis.__companionBrowserControl))) break;
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -114,6 +121,17 @@ try {
   page = await call("agentAction", { action: "click", token: approvedIntent.token });
   assert.match(page.visibleText, /Formulário recebido/);
   assert.match(page.visibleText, /Robinson Garcia · support · Revisado pelo usuário/);
+
+  await call("setExternalAccess", true);
+  let managed = await call("setManagedBrowser", true);
+  assert.equal(managed.agentTarget, "managed-browser");
+  assert.equal(managed.managedBrowserOpen, true);
+  page = await call("agentAction", { action: "open", url: formUrl });
+  assert.match(page.visibleText, /Solicitação/);
+  assert.equal(page.url, formUrl);
+  managed = await call("setManagedBrowser", false);
+  assert.equal(managed.agentTarget, "embedded");
+  assert.equal(managed.managedBrowserOpen, false);
 
   await call("setAgentControl", false);
   await assert.rejects(call("agentAction", { action: "inspect" }), /Controle do agente/);

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { BrowserWindow, dialog, session, WebContentsView } from "electron";
+import type { BrowserContext, Page } from "playwright-core";
 import {
+  browserLaunchAttempts,
   browserApprovalDomain,
   isAllowedBrowserResource,
   isApprovedBrowserHost
@@ -25,8 +28,9 @@ const CONTEXT_PARTITION = "local-companion-visual-context";
 const AGENT_REFERENCE_ATTRIBUTE = "data-local-companion-browser-ref";
 const AGENT_ISOLATED_WORLD = 999;
 
-type ManagedTab = DesktopContextTab & { view: WebContentsView; blockedResources: Set<string> };
-type ClickToken = { tabId: string; ref: string; fingerprint: string; expiresAt: number };
+type ManagedTab = DesktopContextTab & { view: WebContentsView; blockedResources: Set<string>; requestedUrl: string };
+type AgentTarget = "embedded" | "managed-browser";
+type ClickToken = { target: AgentTarget; tabId?: string; ref: string; fingerprint: string; expiresAt: number };
 
 export class DesktopContextBrowser {
   private readonly tabs = new Map<string, ManagedTab>();
@@ -36,11 +40,16 @@ export class DesktopContextBrowser {
   private bounds?: DesktopContextBounds;
   private externalAccess = false;
   private agentControl = false;
+  private agentTarget: AgentTarget = "embedded";
+  private managedBrowserContext?: BrowserContext;
+  private managedBrowserPage?: Page;
+  private managedBrowserStarting?: Promise<void>;
   private readonly clickTokens = new Map<string, ClickToken>();
 
   public constructor(
     private readonly getWindow: () => BrowserWindow | undefined,
-    private readonly onChange: (snapshot: DesktopContextSnapshot) => void
+    private readonly onChange: (snapshot: DesktopContextSnapshot) => void,
+    private readonly managedBrowserProfileDirectory?: string
   ) {
     this.browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     this.browserSession.setPermissionCheckHandler(() => false);
@@ -66,8 +75,13 @@ export class DesktopContextBrowser {
     return {
       externalAccess: this.externalAccess,
       agentControl: this.agentControl,
+      agentTarget: this.agentTarget,
+      managedBrowserOpen: Boolean(this.managedBrowserContext && this.managedBrowserPage && !this.managedBrowserPage.isClosed()),
+      managedBrowserUrl: this.managedBrowserPage && !this.managedBrowserPage.isClosed()
+        ? safeAgentUrl(this.managedBrowserPage.url())
+        : undefined,
       activeTabId: this.activeTabId,
-      tabs: [...this.tabs.values()].map(({ view: _view, blockedResources: _blockedResources, ...tab }) => ({ ...tab }))
+      tabs: [...this.tabs.values()].map(({ view: _view, blockedResources: _blockedResources, requestedUrl: _requestedUrl, ...tab }) => ({ ...tab }))
     };
   }
 
@@ -93,6 +107,7 @@ export class DesktopContextBrowser {
       for (const tab of [...this.tabs.values()]) {
         if (!isLoopbackContextUrl(tab.url)) this.closeTab(tab.id, false);
       }
+      void this.closeManagedBrowser();
     }
     this.publish();
     return this.snapshot();
@@ -116,6 +131,38 @@ export class DesktopContextBrowser {
       if (result.response !== 0) return this.snapshot();
     }
     this.agentControl = enabled;
+    if (!enabled) void this.closeManagedBrowser();
+    this.clickTokens.clear();
+    this.publish();
+    return this.snapshot();
+  }
+
+  public async setManagedBrowser(enabled: boolean): Promise<DesktopContextSnapshot> {
+    if (!enabled) {
+      await this.closeManagedBrowser();
+      return this.snapshot();
+    }
+    if (!this.externalAccess) throw new Error("Ative Internet antes de abrir o navegador separado.");
+    if (!this.agentControl) throw new Error("Ative ‘Controle do agente’ antes de usar o navegador separado.");
+    if (!this.managedBrowserProfileDirectory) throw new Error("O perfil separado do navegador não está disponível nesta instalação.");
+    const host = this.getWindow();
+    if (!host) throw new Error("Abra a janela do Companion antes de iniciar o navegador.");
+    if (!this.managedBrowserContext) {
+      const confirmation = await dialog.showMessageBox(host, {
+        type: "info",
+        title: "Navegador separado",
+        message: "Abrir Chrome ou Edge em um perfil exclusivo do Companion?",
+        detail: "A janela será visível e não usa o perfil, histórico ou cookies do seu navegador pessoal. Faça login, SSO, CAPTCHA, senha e códigos manualmente; depois o agente pode inspecionar e preencher os demais campos com as aprovações normais.",
+        buttons: ["Abrir navegador separado", "Cancelar"],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (confirmation.response !== 0) return this.snapshot();
+    }
+    const active = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+    await this.ensureManagedBrowser(active?.requestedUrl);
+    this.agentTarget = "managed-browser";
     this.clickTokens.clear();
     this.publish();
     return this.snapshot();
@@ -126,7 +173,8 @@ export class DesktopContextBrowser {
     const action = desktopBrowserAction.parse(value) as DesktopBrowserAction;
     switch (action.action) {
       case "open":
-        await this.open(action.url);
+        if (this.agentTarget === "managed-browser") await this.openManaged(action.url);
+        else await this.open(action.url);
         return this.agentSnapshot();
       case "inspect":
         return this.agentSnapshot();
@@ -142,12 +190,10 @@ export class DesktopContextBrowser {
         await this.performAgentClick(action.token);
         return this.agentSnapshot();
       case "reload":
-        await this.navigate("reload");
-        await this.waitForActiveTab();
+        await this.navigateAgent("reload");
         return this.agentSnapshot();
       case "go_back":
-        await this.navigate("back");
-        await this.waitForActiveTab();
+        await this.navigateAgent("back");
         return this.agentSnapshot();
     }
   }
@@ -182,6 +228,7 @@ export class DesktopContextBrowser {
       canGoBack: false,
       canGoForward: false,
       blockedResources: new Set<string>(),
+      requestedUrl: target.url,
       view
     };
     this.tabs.set(id, tab);
@@ -257,6 +304,7 @@ export class DesktopContextBrowser {
 
   public close(): void {
     for (const id of [...this.tabs.keys()]) this.closeTab(id, false);
+    void this.closeManagedBrowser();
     this.approvedDomains.clear();
     this.agentControl = false;
     this.clickTokens.clear();
@@ -325,6 +373,7 @@ export class DesktopContextBrowser {
     try {
       const target = resolveDesktopContextTarget(value);
       if (target.kind !== "local" && (!this.externalAccess || !await this.ensureExternalDomain(target.url))) return;
+      tab.requestedUrl = target.url;
       await tab.view.webContents.loadURL(target.url);
     } catch (error) {
       tab.status = "failed";
@@ -358,6 +407,138 @@ export class DesktopContextBrowser {
     return isAllowedBrowserResource(value, this.externalAccess, this.approvedDomains);
   }
 
+  private async ensureManagedBrowser(initialUrl?: string): Promise<void> {
+    if (this.managedBrowserContext && this.managedBrowserPage && !this.managedBrowserPage.isClosed()) {
+      await this.managedBrowserPage.bringToFront();
+      if (initialUrl && this.managedBrowserPage.url() === "about:blank") await this.gotoManaged(initialUrl);
+      return;
+    }
+    if (this.managedBrowserStarting) return this.managedBrowserStarting;
+    this.managedBrowserStarting = this.launchManagedBrowser(initialUrl).finally(() => {
+      this.managedBrowserStarting = undefined;
+    });
+    return this.managedBrowserStarting;
+  }
+
+  private async launchManagedBrowser(initialUrl?: string): Promise<void> {
+    if (!this.managedBrowserProfileDirectory) throw new Error("O perfil seguro do navegador separado não está configurado.");
+    await mkdir(this.managedBrowserProfileDirectory, { recursive: true });
+    const { chromium } = await import("playwright-core");
+    const errors: string[] = [];
+    for (const attempt of browserLaunchAttempts("auto")) {
+      try {
+        const context = await chromium.launchPersistentContext(this.managedBrowserProfileDirectory, {
+          headless: false,
+          acceptDownloads: false,
+          serviceWorkers: "block",
+          viewport: null,
+          chromiumSandbox: true,
+          ...attempt.options,
+        });
+        this.managedBrowserContext = context;
+        context.on("page", (page) => this.attachManagedPage(page));
+        context.on("close", () => {
+          if (this.managedBrowserContext !== context) return;
+          this.managedBrowserContext = undefined;
+          this.managedBrowserPage = undefined;
+          this.agentTarget = "embedded";
+          this.clickTokens.clear();
+          this.publish();
+        });
+        await context.route("**/*", async (route) => {
+          if (!route.request().isNavigationRequest()) return route.continue();
+          const value = route.request().url();
+          if (this.isNavigationAllowed(value)) return route.continue();
+          try {
+            const target = resolveDesktopContextTarget(value);
+            if (target.kind !== "local" && this.externalAccess && await this.ensureExternalDomain(target.url)) return route.continue();
+          } catch {
+            // Invalid or non-HTTPS navigations fail closed.
+          }
+          await route.abort("blockedbyclient");
+        });
+        const pages = context.pages();
+        const page = pages.at(-1) ?? await context.newPage();
+        this.attachManagedPage(page);
+        if (initialUrl) await this.gotoManaged(initialUrl);
+        await page.bringToFront();
+        return;
+      } catch (error) {
+        errors.push(`${attempt.label}: ${singleLineError(error)}`);
+        await this.managedBrowserContext?.close().catch(() => undefined);
+        this.managedBrowserContext = undefined;
+        this.managedBrowserPage = undefined;
+      }
+    }
+    throw new Error(`Não foi possível abrir Chrome ou Edge instalado. Nenhum navegador foi baixado. ${errors.join(" | ")}`);
+  }
+
+  private attachManagedPage(page: Page): void {
+    if (this.managedBrowserPage === page) return;
+    this.managedBrowserPage = page;
+    page.on("download", (download) => void download.cancel().catch(() => undefined));
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return;
+      this.clickTokens.clear();
+      this.publish();
+    });
+    page.on("close", () => {
+      if (this.managedBrowserPage !== page) return;
+      const replacement = this.managedBrowserContext?.pages().filter((candidate) => !candidate.isClosed()).at(-1);
+      this.managedBrowserPage = replacement;
+      if (replacement) this.attachManagedPage(replacement);
+      else this.agentTarget = "embedded";
+      this.clickTokens.clear();
+      this.publish();
+    });
+    this.publish();
+  }
+
+  private async openManaged(value: string): Promise<void> {
+    const target = resolveDesktopContextTarget(value);
+    if (target.kind !== "local") {
+      if (!this.externalAccess) throw new Error("Ative Internet na visão Contexto antes de abrir páginas externas ou pesquisar.");
+      if (!await this.ensureExternalDomain(target.url)) throw new Error("A navegação externa foi cancelada.");
+    }
+    await this.ensureManagedBrowser();
+    await this.gotoManaged(target.url);
+  }
+
+  private async gotoManaged(value: string): Promise<void> {
+    const page = this.requireManagedPage();
+    await page.goto(value, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.bringToFront();
+    this.publish();
+  }
+
+  private async navigateAgent(action: "back" | "reload"): Promise<void> {
+    if (this.agentTarget === "managed-browser") {
+      const page = this.requireManagedPage();
+      if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => null);
+      else await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+      await this.waitForAgentReady();
+      this.publish();
+      return;
+    }
+    await this.navigate(action);
+    await this.waitForActiveTab();
+  }
+
+  private requireManagedPage(): Page {
+    if (!this.managedBrowserPage || this.managedBrowserPage.isClosed()) throw new Error("Abra o navegador separado antes de usar esta ação.");
+    return this.managedBrowserPage;
+  }
+
+  private async closeManagedBrowser(): Promise<void> {
+    const context = this.managedBrowserContext;
+    this.managedBrowserContext = undefined;
+    this.managedBrowserPage = undefined;
+    this.agentTarget = "embedded";
+    this.clickTokens.clear();
+    if (context) await context.close().catch(() => undefined);
+    this.publish();
+  }
+
   private updateTabNavigation(tab: ManagedTab): void {
     if (tab.view.webContents.isDestroyed()) return;
     tab.url = safeContextUrl(tab.view.webContents.getURL() || tab.url);
@@ -384,9 +565,8 @@ export class DesktopContextBrowser {
   }
 
   private async agentSnapshot(): Promise<DesktopBrowserSnapshot> {
-    const tab = this.requireTab(this.activeTabId);
-    await this.waitForReady(tab);
-    const inspected = await this.executeAgentJavaScript(tab, `(() => {
+    await this.waitForAgentReady();
+    const inspected = await this.executeActiveAgentJavaScript(`(() => {
       const attribute = ${JSON.stringify(AGENT_REFERENCE_ATTRIBUTE)};
       for (const element of document.querySelectorAll('[' + attribute + ']')) element.removeAttribute(attribute);
       const candidates = Array.from(document.querySelectorAll("a,button,input,textarea,select,summary,[role='button'],[role='link'],[role='checkbox'],[role='radio'],[tabindex]"));
@@ -440,17 +620,20 @@ export class DesktopContextBrowser {
     const elements = Array.isArray(inspected.elements)
       ? inspected.elements.slice(0, 160).map(sanitizeBrowserElement).filter((element): element is NonNullable<typeof element> => Boolean(element))
       : [];
+    const fallbackTitle = this.agentTarget === "managed-browser"
+      ? await this.managedBrowserPage?.title().catch(() => "") || "Navegador separado"
+      : this.requireTab(this.activeTabId).title;
     return {
-      url: safeAgentUrl(tab.view.webContents.getURL() || tab.url),
-      title: typeof inspected.title === "string" ? inspected.title.slice(0, 240) : tab.title,
+      url: this.currentAgentUrl(),
+      title: typeof inspected.title === "string" ? inspected.title.slice(0, 240) : fallbackTitle,
       visibleText: typeof inspected.visibleText === "string" ? inspected.visibleText.slice(0, 12_000) : "",
       elements,
     };
   }
 
   private async fillAgentField(ref: string, text: string): Promise<void> {
-    const tab = this.requireTab(this.activeTabId);
-    const result = await this.executeAgentJavaScript(tab, `(() => {
+    await this.waitForAgentReady();
+    const result = await this.executeActiveAgentJavaScript(`(() => {
       const element = document.querySelector('[${AGENT_REFERENCE_ATTRIBUTE}="' + ${JSON.stringify(ref)} + '"]');
       if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) return { ok: false, error: 'O campo não aceita preenchimento de texto.' };
       const type = element instanceof HTMLInputElement ? element.type.toLowerCase() : 'textarea';
@@ -469,8 +652,8 @@ export class DesktopContextBrowser {
   }
 
   private async selectAgentField(ref: string, value: string): Promise<void> {
-    const tab = this.requireTab(this.activeTabId);
-    const result = await this.executeAgentJavaScript(tab, `(() => {
+    await this.waitForAgentReady();
+    const result = await this.executeActiveAgentJavaScript(`(() => {
       const element = document.querySelector('[${AGENT_REFERENCE_ATTRIBUTE}="' + ${JSON.stringify(ref)} + '"]');
       if (!(element instanceof HTMLSelectElement)) return { ok: false, error: 'O elemento não é uma lista de opções.' };
       if (element.disabled) return { ok: false, error: 'A lista está desabilitada.' };
@@ -485,17 +668,21 @@ export class DesktopContextBrowser {
   }
 
   private async describeAgentClick(ref: string): Promise<DesktopBrowserClickIntent> {
-    const tab = this.requireTab(this.activeTabId);
-    const descriptor = await this.executeAgentJavaScript(tab, clickDescriptorScript(ref)) as Record<string, unknown> | undefined;
+    await this.waitForAgentReady();
+    const descriptor = await this.executeActiveAgentJavaScript(clickDescriptorScript(ref)) as Record<string, unknown> | undefined;
     if (!descriptor || descriptor.ok !== true) throw new Error(typeof descriptor?.error === "string" ? descriptor.error : "O controle não existe mais; inspecione a página novamente.");
     const token = randomUUID();
     const fingerprint = JSON.stringify(descriptor.fingerprint);
-    this.clickTokens.set(token, { tabId: tab.id, ref, fingerprint, expiresAt: Date.now() + 120_000 });
+    this.clickTokens.set(token, {
+      target: this.agentTarget,
+      tabId: this.agentTarget === "embedded" ? this.requireTab(this.activeTabId).id : undefined,
+      ref, fingerprint, expiresAt: Date.now() + 120_000
+    });
     return {
       token,
       kind: descriptor.kind === "submit" || descriptor.kind === "button" || descriptor.kind === "selection" ? descriptor.kind : "navigation",
       label: typeof descriptor.label === "string" ? descriptor.label.slice(0, 240) : ref,
-      pageUrl: safeAgentUrl(tab.view.webContents.getURL() || tab.url),
+      pageUrl: this.currentAgentUrl(),
     };
   }
 
@@ -503,9 +690,10 @@ export class DesktopContextBrowser {
     const intent = this.clickTokens.get(token);
     this.clickTokens.delete(token);
     if (!intent || intent.expiresAt < Date.now()) throw new Error("A confirmação expirou; inspecione o controle novamente.");
-    const tab = this.requireTab(this.activeTabId);
-    if (tab.id !== intent.tabId) throw new Error("A aba ativa mudou; inspecione o controle novamente.");
-    const result = await this.executeAgentJavaScript(tab, `(() => {
+    if (intent.target !== this.agentTarget) throw new Error("O destino do navegador mudou; inspecione o controle novamente.");
+    if (this.agentTarget === "embedded" && this.requireTab(this.activeTabId).id !== intent.tabId)
+      throw new Error("A aba ativa mudou; inspecione o controle novamente.");
+    const result = await this.executeActiveAgentJavaScript(`(() => {
       const descriptor = (${clickDescriptorFunction.toString()})(${JSON.stringify(intent.ref)}, ${JSON.stringify(AGENT_REFERENCE_ATTRIBUTE)});
       if (!descriptor?.ok) return descriptor;
       if (JSON.stringify(descriptor.fingerprint) !== ${JSON.stringify(intent.fingerprint)}) return { ok: false, error: 'O controle mudou após a revisão; inspecione novamente.' };
@@ -514,11 +702,32 @@ export class DesktopContextBrowser {
     })()`, true) as { ok?: boolean; error?: string };
     if (!result?.ok) throw new Error(result?.error || "Não foi possível acionar o controle.");
     await delay(350);
-    await this.waitForReady(tab);
+    await this.waitForAgentReady();
   }
 
   private async waitForActiveTab(): Promise<void> {
     await this.waitForReady(this.requireTab(this.activeTabId));
+  }
+
+  private async waitForAgentReady(): Promise<void> {
+    if (this.agentTarget === "managed-browser") {
+      const page = this.requireManagedPage();
+      await page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => undefined);
+      if (page.isClosed()) throw new Error("O navegador separado foi fechado.");
+      return;
+    }
+    await this.waitForActiveTab();
+  }
+
+  private executeActiveAgentJavaScript(code: string, userGesture = false): Promise<unknown> {
+    if (this.agentTarget === "managed-browser") return this.requireManagedPage().evaluate(code);
+    return this.executeAgentJavaScript(this.requireTab(this.activeTabId), code, userGesture);
+  }
+
+  private currentAgentUrl(): string {
+    return this.agentTarget === "managed-browser"
+      ? safeAgentUrl(this.requireManagedPage().url())
+      : safeAgentUrl(this.requireTab(this.activeTabId).view.webContents.getURL() || this.requireTab(this.activeTabId).url);
   }
 
   private executeAgentJavaScript(tab: ManagedTab, code: string, userGesture = false): Promise<unknown> {

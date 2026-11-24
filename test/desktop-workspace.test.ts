@@ -735,6 +735,10 @@ test("desktop context view is explicit, visual, isolated and bounded", async () 
   assert.match(html, /id="context-agent-toggle"/);
   assert.match(renderer, /setContextAgentControl/);
   assert.match(preload, /companion:context-agent-control/);
+  assert.match(renderer, /setContextManagedBrowser/);
+  assert.match(preload, /companion:context-managed-browser/);
+  assert.match(browser, /launchPersistentContext/);
+  assert.match(browser, /managedBrowserProfileDirectory/);
   assert.match(main, /browserAction: \(action\) => contextBrowser\.agentAction\(action\)/);
   assert.match(browser, /desktopBrowserAction\.parse/);
   assert.match(browser, /Este campo exige preenchimento manual por segurança/);
