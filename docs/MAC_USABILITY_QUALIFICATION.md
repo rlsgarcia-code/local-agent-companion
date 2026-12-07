@@ -40,9 +40,9 @@ pedidos após confirmar a pasta.
 
 ## Evidência de 7 de dezembro de 2026
 
-- Local Companion Test `0.13.8.3` instalado e aberto. A assinatura local do
+- Local Companion Test `0.13.8.4` instalado e aberto. A assinatura local do
   launcher passa em `codesign --verify --strict`. O manifesto do motor
-  ativo tem SHA-256 `bddc37c7d4a99353bb2d0f598c0f12c971f531df2eeceb87a771281a0bce4aa9`.
+  ativo tem SHA-256 `923f6f21858131da1fd8e0152b5e7f45172df236e2b098156f86d5a13ad257c8`.
 - A integração nativa do VS Code passou em Padrão, Deep e reconexão com
   inferência simulada. O smoke Electron passou com navegador separado,
   preenchimento, confirmação descartada e uma submissão observada.
@@ -62,6 +62,11 @@ pedidos após confirmar a pasta.
   Qwen citou o arquivo sentinela da segunda pasta sem trazer dados da
   primeira. Um teste separado do app confirmou que o CSV anexado ao
   compositor da primeira conversa não apareceu na nova conversa.
+- O ensaio com Qwen abriu a aprovação de edição. O motor registrou a
+  recusa com orientação e o arquivo ficou intacto. A classificação dessa
+  tarefa como plano expôs uma saída antecipada que ignorava a recusa.
+  A candidata `0.13.8.4` verifica a recusa antes dessa saída. Os 33
+  testes direcionados do gate, workspace e navegador passaram.
 - O comando Node com rede desativada passou com a imagem local
   `node:22-bookworm-slim`. Um ensaio pelo motor compartilhado com inferência
   simulada verificou duas aprovações distintas, um único arquivo alterado e

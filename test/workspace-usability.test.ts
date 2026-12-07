@@ -136,7 +136,8 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
   ]);
   const evaluator = { withStructuredOutput: (schema: unknown, options: { name: string }) => ({ invoke: async () => ({
     ...(options.name === "workspace_scope_review" ? { decision: "confirm_workspace_change" } : {}),
-    outcome: "workspace_change", objective: "Edit fixture.txt", requiredEvidence: "none",
+    // The local model classified a direct edit as planning during native qualification.
+    outcome: "plan", objective: "Edit fixture.txt", requiredEvidence: "none",
   }) }) };
   t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
   try {

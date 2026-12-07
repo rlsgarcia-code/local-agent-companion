@@ -154,6 +154,7 @@ export function createTaskCompletionMiddleware(options: {
           new SystemMessage(`Classify the user's intended result, not your estimate of whether it can already be delivered. A clear read-only request to inspect, explain, review or summarize the selected workspace is answer; facts that the executor must discover by reading the workspace are not missing user intent. A clear request remains game_delivery, workspace_change or execution when tools, software, credentials, tests or approvals may be missing. Those are execution blockers to discover through the registered tools, not missing user intent and not reasons to choose uncertain. Do not substitute a generic "as an AI I cannot execute" disclaimer for classification. Use uncertain only when the desired action or its necessary referent is genuinely missing. Selected workspace available: ${options.workspaceAvailable === true}. Executor-owned tool inventory: ${JSON.stringify(inventory)}. Names describe registered interfaces, not permission, engine availability or evidence of success. In particular, game_studio can discover real game-production capabilities; no shell or external host access is implied. Never execute tools during this classification.`),
           new SystemMessage(`Service-owned game-session metadata: ${JSON.stringify(projectContext)}. Explicit game-production surface selected: ${gameProductionAvailable}. Choose game_delivery or game_project_change only when that explicit surface is selected. In an ordinary workspace surface, implementing a game is a workspace_change and running it is execution; game-project tools are not implied by its subject. A linked project is a saved referent that registered game_studio/game_project/game_read_file tools can inspect. Source files need not be pasted into the conversation to continue it. Zero file/asset counts or absent design describe unfinished work, not missing intent when the requested result is clear. This metadata does not describe file contents, prove inspection or quality, grant permissions, or select an outcome. Interpret the newest request in context: an unrelated question, a new game or genuinely ambiguous referent still requires its own semantic classification. Never execute tools during classification.`),
           new SystemMessage("Use requiredEvidence=workspace_read when answering or planning depends on inspecting the selected project's actual files (including an explanation of its architecture). Use none for general knowledge or questions answerable entirely from the supplied material. A workspace_read is read-only and allowed in Plan mode."),
+          new SystemMessage("The outcome describes the requested deliverable. Choose plan only for a requested proposal or sequence of steps. A requested edit followed by a test is workspace_change with command_success. The fact that execution may need a plan or approval does not make the plan the deliverable."),
           ...conversationInputs
         ]);
         if (!gameProductionAvailable && contract.outcome === "game_delivery")
@@ -288,11 +289,11 @@ export function createTaskCompletionMiddleware(options: {
             jumpTo: "model" as const,
           };
         }
+        if (options.approvalWasDenied?.() || options.gameEvidence?.().approvalWasDenied) {
+          return { completionOutcome: "incomplete" as const, completionReason: english ? "The user declined an action required for this task." : "Você recusou uma ação necessária para a tarefa." };
+        }
         if (!["workspace_change", "game_project_change", "game_delivery", "execution"].includes(contract.outcome) && contract.requiredEvidence === "none") {
           return { completionOutcome: "complete" as const, completionReason: "" };
-        }
-        if (options.approvalWasDenied?.() || options.gameEvidence?.().approvalWasDenied) {
-          return { completionOutcome: "incomplete" as const, completionReason: english ? "A required workspace mutation was declined by the user." : "Uma alteração necessária no projeto foi recusada pelo usuário." };
         }
         const changes = options.changes?.() ?? completionReviewChanges(options.tracker?.finalize().changes ?? [], options.sensitiveValues);
         const executionEvidence = [...(options.executionEvidence?.() ?? [])].slice(-8);
