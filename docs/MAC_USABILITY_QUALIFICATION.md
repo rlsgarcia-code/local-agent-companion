@@ -68,6 +68,11 @@ pedidos após confirmar a pasta.
   tarefa como plano expôs uma saída antecipada que ignorava a recusa.
   A candidata `0.13.8.4` verifica a recusa antes dessa saída. Os 33
   testes direcionados do gate, workspace e navegador passaram.
+- A versão `0.13.8.4` passou na edição aprovada com Qwen real em 545 s.
+  O app pediu duas aprovações, alterou um arquivo, executou o teste no Docker
+  e mostrou o código de saída zero. A classificação inicial como plano
+  persistiu nesse cenário. A suíte serial dessa revisão repetiu 871 testes
+  aprovados, zero falhas e um ignorado.
 - O comando Node com rede desativada passou com a imagem local
   `node:22-bookworm-slim`. Um ensaio pelo motor compartilhado com inferência
   simulada verificou duas aprovações distintas, um único arquivo alterado e
@@ -75,3 +80,8 @@ pedidos após confirmar a pasta.
   `alpine/socat:1.8.0.3` e o download pelo daemon ficou sem progresso.
   Após carregar o artefato oficial ARM64 com SHA-256 verificado, o smoke
   passou com resposta em localhost e bloqueio de saída do contêiner.
+
+A promoção continua condicionada à latência do fluxo interativo e à
+qualificação integral pelo app, incluindo retomada após fechar a janela e
+verificação de formulário de ponta a ponta. Formulários dos ensaios são
+fictícios; a página externa da captura não participou da validação.
