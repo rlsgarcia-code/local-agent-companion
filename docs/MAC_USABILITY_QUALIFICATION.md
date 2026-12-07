@@ -31,6 +31,7 @@ pedidos após confirmar a pasta.
   ensaio usa o app Electron, Ollama real e workspaces descartáveis. Exija três
   análises consecutivas, uma recusa sem escrita e um único diff com teste
   executado. O seletor de pasta nativo tem resposta simulada no ensaio.
+  Use `--approve-edit` para repetir apenas a edição aprovada e seu teste.
 - Execute os smokes de preview Docker e navegador separado. Confirme o uso
   pelo app instalado, incluindo fontes, formulário, recusa, envio único e
   recuperação antes da promoção.

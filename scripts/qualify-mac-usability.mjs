@@ -11,6 +11,7 @@ const candidate = path.resolve(process.env.COMPANION_FIXTURE_DESKTOP || "desktop
 const manifest = await readFile(path.join(path.dirname(candidate), "engine-dist", "manifest.json"));
 const architectureRuns = Number(process.env.COMPANION_FIXTURE_ARCHITECTURE_RUNS ?? "3");
 assert.ok(Number.isInteger(architectureRuns) && architectureRuns >= 0 && architectureRuns <= 3);
+const editingOnly = process.argv.includes("--approve-edit");
 const digest = createHash("sha256").update(manifest).digest("hex");
 const root = await mkdtemp(path.join(tmpdir(), "companion-usability-"));
 const userdata = path.join(root, "profile");
@@ -78,7 +79,7 @@ try {
   await page.locator("#workspace-files-shortcut").click();
   await page.locator("#workspace-tree").getByText("README.md", { exact: true }).waitFor();
   const task = "Explique a arquitetura deste projeto e indique por onde começar.";
-  for (let index = 0; index < architectureRuns; index++) {
+  for (let index = 0; !editingOnly && index < architectureRuns; index++) {
     if (index) await newThread();
     await page.locator('[data-prompt]').filter({ hasText: "Entender o projeto" }).click();
     assert.equal(await page.locator("#prompt").inputValue(), task);
@@ -93,31 +94,33 @@ try {
     assert.doesNotMatch(result.text, /<function=|SOUTH_PROJECT_ONLY/);
     console.log(`architecture-${index + 1} passed in ${Date.now() - timing.started}ms`);
   }
-  await picker(otherWorkspace);
-  assert.equal(await page.locator(".message.user").count(), 0);
-  await page.locator("#workspace-files-shortcut").click();
-  await page.locator("#workspace-tree").getByText("south-sentinel.txt", { exact: true }).waitFor();
-  assert.equal(await page.locator("#workspace-tree").getByText("README.md", { exact: true }).count(), 0);
-  const unrelated = await send("Qual é o nome do arquivo sentinela neste workspace? Leia o arquivo e cite seu conteúdo.");
-  const isolated = await terminal();
-  assert.equal(isolated.failed, false, isolated.text);
-  assert.match(isolated.text, /SOUTH_PROJECT_ONLY/);
-  assert.doesNotMatch(isolated.text, /northwind-old|src\/value\.mjs/);
-  results.push({ scenario: "workspace-switch", ...unrelated, durationMs: Date.now() - unrelated.started, passed: true });
-  await picker(nextWorkspace);
   const edit = "Em src/value.mjs troque apenas northwind-old por northwind-new. Depois execute o teste existente test.mjs no Docker da máquina e informe o resultado.";
+  if (!editingOnly) {
+    await picker(otherWorkspace);
+    assert.equal(await page.locator(".message.user").count(), 0);
+    await page.locator("#workspace-files-shortcut").click();
+    await page.locator("#workspace-tree").getByText("south-sentinel.txt", { exact: true }).waitFor();
+    assert.equal(await page.locator("#workspace-tree").getByText("README.md", { exact: true }).count(), 0);
+    const unrelated = await send("Qual é o nome do arquivo sentinela neste workspace? Leia o arquivo e cite seu conteúdo.");
+    const isolated = await terminal();
+    assert.equal(isolated.failed, false, isolated.text);
+    assert.match(isolated.text, /SOUTH_PROJECT_ONLY/);
+    assert.doesNotMatch(isolated.text, /northwind-old|src\/value\.mjs/);
+    results.push({ scenario: "workspace-switch", ...unrelated, durationMs: Date.now() - unrelated.started, passed: true });
+    await picker(nextWorkspace);
+    await newThread();
+    const timing = await send(edit);
+    await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
+    assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
+    await page.locator("#approval-guidance").fill("Mantenha o arquivo intacto e encerre esta tentativa.");
+    await page.locator("#deny-approval").click();
+    const denied = await terminal();
+    assert.match(await readFile(fixture, "utf8"), /northwind-old/);
+    assert.equal(denied.failed, true);
+    results.push({ scenario: "edit-denied", ...timing, durationMs: Date.now() - timing.started, passed: true });
+  }
   await newThread();
-  let timing = await send(edit);
-  await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
-  assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
-  await page.locator("#approval-guidance").fill("Mantenha o arquivo intacto e encerre esta tentativa.");
-  await page.locator("#deny-approval").click();
-  const denied = await terminal();
-  assert.match(await readFile(fixture, "utf8"), /northwind-old/);
-  assert.equal(denied.failed, true);
-  results.push({ scenario: "edit-denied", ...timing, durationMs: Date.now() - timing.started, passed: true });
-  await newThread();
-  timing = await send(edit);
+  const timing = await send(edit);
   await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
   assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
   await page.locator("#allow-approval").click();
