@@ -58,6 +58,10 @@ pedidos após confirmar a pasta.
   A troca de pasta atualizou a árvore. O envio do cenário de edição expirou
   depois da troca de conversa, e o ensaio passou a aguardar essa transição
   antes de preencher o compositor. A latência compromete o uso interativo.
+- Na candidata `0.13.8.3`, o ensaio de troca de workspace confirmou que o
+  Qwen citou o arquivo sentinela da segunda pasta sem trazer dados da
+  primeira. Um teste separado do app confirmou que o CSV anexado ao
+  compositor da primeira conversa não apareceu na nova conversa.
 - O comando Node com rede desativada passou com a imagem local
   `node:22-bookworm-slim`. Um ensaio pelo motor compartilhado com inferência
   simulada verificou duas aprovações distintas, um único arquivo alterado e
