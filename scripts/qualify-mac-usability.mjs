@@ -127,7 +127,7 @@ try {
 } finally {
   await desktop?.close().catch(() => undefined);
   const runtime = await readFile(path.join(engineState, "runtime.json"), "utf8").then(JSON.parse, () => undefined);
-  if (runtime?.pid && runtime.pid !== process.pid) {
+  if (runtime?.build?.manifestSha256 === digest && Number.isSafeInteger(runtime.pid) && runtime.pid > 1 && runtime.pid !== process.pid) {
     try { process.kill(runtime.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
   }
   console.log(JSON.stringify({ passed, engineManifestSha256: digest, fixturePath: root, results }, null, 2));

@@ -517,6 +517,7 @@ async function submitHumanInput(interruptId, response, section) {
     appState.snapshot = await window.companion.answerHumanInput(interruptId, response);
     render();
   } catch (error) {
+    section.querySelectorAll("button, textarea").forEach((control) => { control.disabled = false; });
     showError(error);
   } finally {
     section.classList.remove("submitting");
