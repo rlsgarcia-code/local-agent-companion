@@ -35,7 +35,8 @@ export function workspaceCompletion(spec:RunSpec,context:ExecutionContext,model:
     availableTools:[...spec.tools,...(context.gameProduction?.catalog??[])].filter(tool=>spec.mode!=="plan"||tool.effect==="read").map(tool=>tool.name),
     conversation:spec.messages.filter(row=>row.role!=="system").map(row=>({role:row.role as "user"|"assistant",content:typeof row.content==="string"?row.content:row.content.filter(block=>block.type==="text").map(block=>block.text).join("\n")})),
     currentImages:images,changes:()=>current().changes,signal:context.signal,callbacks,sensitiveValues:context.credential?[context.credential]:[],
-    hasObservedRead:()=>current().evidence.filesRead.length>0,approvalWasDenied:()=>current().approvalWasDenied===true,
+    hasObservedRead:()=>{const {evidence}=current();return evidence.filesRead.length>0||evidence.projectIndexInspected;},
+    approvalWasDenied:()=>current().approvalWasDenied===true,
     executionEvidence:()=>{const evidence=current().evidence;return [
       ...evidence.commands.filter(row=>row.exitCode===0).slice(-1).map(row=>({kind:"command_success" as const,detail:`${row.command} exited with code 0.`})),
       ...evidence.browser.filter(row=>row.action==="open"&&/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/.test(row.detail??"")).slice(-1).map(row=>({kind:"live_preview" as const,detail:`Opened verified local page ${row.detail}.`}))];},

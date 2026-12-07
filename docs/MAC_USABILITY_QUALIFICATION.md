@@ -1,0 +1,39 @@
+# Estabilização do uso do Companion macOS
+
+Blocos `engine`, `companion-macos` e `contracts-sdk`. Base `ef7c185`, branch
+`fix/macos-usability`. As fontes estão no motor, serviço, contrato desktop e
+host macOS. A versão inicial é candidata de desenvolvimento do Local Companion
+Test. A promoção do aplicativo principal depende dos resultados abaixo.
+
+## Falha reproduzida
+
+No Ollama local 0.40.16, o executor qwen3-coder:30b devolveu
+`<function=list_workspace>` em `choices[].delta.content` e finalizou com
+`stop`. Nenhum `tool_calls` veio nessa resposta. Em uma sonda com o argumento
+`directory` declarado, o mesmo Ollama devolveu um `tool_calls` estruturado,
+inclusive com streaming. O argumento também permite listar uma subpasta do
+workspace. Chamadas antigas sem argumento continuam usando a raiz.
+
+O gate do LangChain compartilha o limite de duas correções entre protocolo e
+evidência. Apenas chamadas estruturadas passam pelo ToolNode. O classificador
+identifica pedidos que dependem de ler o workspace, e o gate usa resultados
+reais da execução. Uma recusa com orientação é aceita apenas no perfil Mac
+desktop. Conversas legadas continuam consultáveis e passam a aceitar novos
+pedidos após confirmar a pasta.
+
+## Qualificação
+
+- Execute `npm run check`, `npm run engine:check`, compile os testes e use o
+  Node fixado no manifesto para os testes do engine e SDK.
+- Execute `scripts/test-editor-service.mjs` com o executável do VS Code e
+  perfil descartável. O provedor simulado exercita Padrão, Deep e reconexão.
+- Execute `scripts/qualify-mac-usability.mjs` após gerar ambos os bundles. O
+  ensaio usa o app Electron, Ollama real e workspaces descartáveis. Exija três
+  análises consecutivas, uma recusa sem escrita e um único diff com teste
+  executado. O seletor de pasta nativo tem resposta simulada no ensaio.
+- Execute os smokes de preview Docker e navegador separado. Confirme o uso
+  pelo app instalado, incluindo fontes, formulário, recusa, envio único e
+  recuperação antes da promoção.
+- Registre commit, hashes dos bundles, tempos observados, evidências,
+  dependências ausentes e resultados. Um passo que estoura o prazo de
+  qualificação não é aceito mesmo quando houve progresso intermediário.

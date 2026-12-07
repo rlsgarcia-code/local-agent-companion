@@ -198,9 +198,9 @@ export class OllamaDesktopRuntime {
       throw error;
     }
   }
-  async cancelWorkspaceRun(workspace = ""): Promise<Run | undefined> {
+  async cancelWorkspaceRun(workspace = "", expectedRunId?: string): Promise<Run | undefined> {
     const status = await this.workspaceStatus(workspace);
-    if (!status.busy) return undefined;
+    if (!status.busy || (expectedRunId && status.runId !== expectedRunId)) return undefined;
     if (!status.owned || !status.runId)
       throw new Error("A execução pertence a outro cliente. Finalize-a no aplicativo que a iniciou.");
     const client = await this.connect(workspace);
@@ -451,12 +451,22 @@ export class OllamaDesktopRuntime {
             );
           const preview = request.payload as { operation: string; url: string };
           if (preview.operation === "preview") {
-            await openPreview(preview.url);
-            return { opened: true };
+            try {
+              await openPreview(preview.url);
+              return { opened: true };
+            } catch (error) {
+              return { opened: false, message: error instanceof Error ? error.message.slice(0, 500) : "Não foi possível abrir o preview." };
+            }
           }
           if (preview.operation === "browser") {
-            if (!browserAction) throw new Error("O controle do navegador não está disponível nesta execução.");
-            return browserAction((request.payload as { action: Parameters<NonNullable<RuntimeOptions["browserAction"]>>[0] }).action);
+            const { action } = request.payload as { action: Parameters<NonNullable<RuntimeOptions["browserAction"]>>[0] };
+            if (!browserAction)
+              return { kind: "browser-host-error", message: "O controle do navegador não está disponível nesta execução." };
+            try { return await browserAction(action); }
+            catch (error) {
+              if (["fill", "select", "click"].includes(action.action)) throw error;
+              return { kind: "browser-host-error", message: error instanceof Error ? error.message.slice(0, 500) : "A ação do navegador falhou." };
+            }
           }
           throw new Error("Unknown desktop host request.");
         },

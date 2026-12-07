@@ -153,6 +153,8 @@ export type DesktopMessage = {
 export type DesktopThread = {
   id: string;
   title: string;
+  /** Local Mac binding. Absent on legacy conversations until confirmed. */
+  workspacePath?: string;
   messages: DesktopMessage[];
   createdAt: number;
   updatedAt: number;
@@ -373,14 +375,16 @@ export type ApprovalRequest = {
   confirmLabel: string;
 };
 
-export type ApprovalResponse = boolean | {
-  approved: false;
-  guidance: string;
-};
+export const desktopApprovalResponse = z.union([
+  z.boolean(),
+  z.object({ approved: z.literal(false), guidance: z.string().trim().min(1).max(2_000) }).strict(),
+]);
+export type ApprovalResponse = z.infer<typeof desktopApprovalResponse>;
 
 export type SendRequest = {
   text: string;
   threadId: string;
+  sources?: Array<{ name: string; text: string }>;
 };
 
 export type DesktopModelSettingsInput = {

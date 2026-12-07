@@ -58,7 +58,7 @@ import { memoryRead, memoryWrite } from "../../contracts/src/memory";
 import { goalCreate, goalEdit, goalRecord, goalEvaluation } from "../../contracts/src/goals";
 import { transferBegin, transferAppend, sessionImport, TRANSFER_CHUNK_BYTES } from "../../contracts/src/transfers";
 import { OllamaDesktopRuntime } from "../../agent-core/src/desktop-runtime";
-import { desktopRunSpec, type ApprovalResponse, type DesktopBrowserAction, type DesktopWorkspaceProcessName } from "../../contracts/src/desktop";
+import { desktopApprovalResponse, desktopRunSpec, type ApprovalResponse, type DesktopBrowserAction, type DesktopWorkspaceProcessName } from "../../contracts/src/desktop";
 import { GameProjects } from "./game-projects";
 import { gameProjectCreate, gameProjectRead, gameProjectList, gameRevisionRead, gameRevisionsList,
   gameRevisionCommit, gameMutationInspect, gameEventsRead, gameFileRead, gameProjectImport } from "../../contracts/src/games";
@@ -665,6 +665,8 @@ export class AgentService {
             errors.forbidden,
             "Workspace must match the installed client registration.",
           );
+        if (desktopSpec.thread.workspacePath !== undefined && desktopSpec.thread.workspacePath !== reg.workspace)
+          throw new AgentError(errors.forbidden, "Conversation belongs to a different workspace.");
         this.desktop(reg);
         const spec: DesktopSpec = { profile: "desktop", spec: this.protect(reg, desktopSpec) };
         const created = this.store.db.transaction(()=>{
@@ -1108,8 +1110,11 @@ export class AgentService {
           );
         if (method === "approvals.respond" && wait.kind !== "approval")
           throw new AgentError(errors.invalid, "Not an approval request.");
-        if (wait.kind === "approval" && typeof v.value !== "boolean")
-          throw new AgentError(errors.invalid, "Approval decisions must be boolean.");
+        if (wait.kind === "approval" && typeof v.value !== "boolean") {
+          const spec = this.store.receipt(reg, `spec:${wait.run}`)?.value as DurableSpec | undefined;
+          if (reg.product !== "companion-mac" || !spec || !("profile" in spec) || !desktopApprovalResponse.safeParse(v.value).success)
+            throw new AgentError(errors.invalid, "This approval requires a boolean decision or an allowed Mac refusal with guidance.");
+        }
         if(wait.kind === "tool" && reg.product === "companion-vscode") {
           const spec=this.store.receipt(reg,`spec:${wait.run}`)?.value as DurableSpec|undefined;
           if(spec && !("profile" in spec) && spec.workspace)workspaceToolResult.parse(v.value);
@@ -1265,6 +1270,11 @@ export class AgentService {
           ...spec.spec,
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
+          completedReadReceipts: () => (this.store.db.prepare(`SELECT i.tool,r.value FROM receipts r
+            JOIN operation_identities i ON i.id=r.id WHERE r.namespace=? AND r.run=? AND r.status='completed'
+            AND i.tool IN ('list_workspace','read_file','search_text') ORDER BY r.rowid DESC LIMIT 64`)
+            .all(namespace(reg), run.id) as { tool: string; value: string }[])
+            .map(({tool, value}) => ({ tool, value: JSON.parse(value) })),
           ...(provider ? { provider, credential } : {}),
           execution: {
             threadId: run.id,
@@ -1310,10 +1320,23 @@ export class AgentService {
               }
             : undefined,
           browserHost: spec.spec.browser?.enabled
-            ? { invoke: async (action: DesktopBrowserAction) => await this.wait(reg, run, "tool", { operation: "browser", action }) }
+            ? { invoke: async (action: DesktopBrowserAction) => {
+                const effect = action.action === "fill" || action.action === "select" || action.action === "click";
+                const operation = this.operationScope.getStore();
+                if (effect && !operation) throw new AgentError(errors.invalid, "Browser effects require an operation receipt.");
+                const result = await this.wait(reg, run, "tool", { operation: "browser", action,
+                  ...(effect ? { callId: operation!.slice(run.id.length + 1) } : {}) });
+                const failure = result as { kind?: string; message?: string } | undefined;
+                if (failure?.kind === "browser-host-error")
+                  return { error: failure.message || "A ação do navegador falhou." };
+                return result;
+              } }
             : undefined,
           inferenceBudget: this.inferencePort(reg, run, controller.signal),
-          openPreview: async (url) => { await this.wait(reg, run, "tool", { operation: "preview", url }); },
+          openPreview: async (url) => {
+            const result = await this.wait(reg, run, "tool", { operation: "preview", url }) as { opened?: boolean; message?: string } | undefined;
+            if (result?.opened !== true) throw new Error(result?.message || "Não foi possível confirmar a abertura do preview.");
+          },
           callbacks: {
             approval: async (request) => await this.wait(reg, run, "approval", request) as ApprovalResponse,
             activity: (value) => this.emit(reg, run.sessionId, run.id, "desktop.activity", value),

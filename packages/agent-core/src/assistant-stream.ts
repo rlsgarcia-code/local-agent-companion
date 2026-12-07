@@ -1,3 +1,5 @@
+import { projectToolProtocol } from "./tool-protocol-output";
+
 export type StreamedAssistantMessage = {
   text: AsyncIterable<string>;
   output: PromiseLike<unknown>;
@@ -49,6 +51,12 @@ export async function consumeAssistantMessageStreams(
     }
     let toolTurn = false;
     let observedText = "";
+    let visibleLength = 0;
+    const project = async (streaming: boolean) => {
+      const { text } = projectToolProtocol(observedText, streaming);
+      if (text.length > visibleLength) await onDelta(text.slice(visibleLength));
+      visibleLength = text.length;
+    };
     try {
       for await (const delta of stream.text) {
         if (!delta) continue;
@@ -66,8 +74,9 @@ export async function consumeAssistantMessageStreams(
         } else if (normalizedDelta) {
           observedText += normalizedDelta;
         }
-        if (normalizedDelta) await onDelta(normalizedDelta);
+        if (normalizedDelta) await project(true);
       }
+      await project(false);
       const output = await outcome;
       if (!output.ok) throw output.error;
       toolTurn = containsToolCalls(output.value);

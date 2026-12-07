@@ -27,6 +27,7 @@
             <span class="workspace-switch" aria-hidden="true">↕</span>
           </button>
           <div class="ollama-status"><i id="ollama-dot"></i><span id="ollama-label">Verificando Ollama…</span></div>
+          <button class="workspace-button workspace-files-shortcut" id="workspace-files-shortcut" type="button"><span aria-hidden="true">▤</span><strong>Arquivos do projeto</strong></button>
         </footer>
       </aside>
 
@@ -69,6 +70,10 @@
         </div>
 
         <section class="composer-wrap">
+          <div class="workspace-run-recovery hidden" id="thread-workspace-binding">
+            <p>Confirme o workspace desta conversa antiga para voltar a enviar mensagens.</p>
+            <button id="bind-thread-workspace">Vincular pasta atual</button>
+          </div>
           <div class="workspace-run-recovery hidden" id="workspace-run-recovery" role="status" aria-live="polite">
             <div>
               <strong id="workspace-run-title">Execução preservada</strong>
@@ -82,6 +87,7 @@
           </div>
           <div class="composer">
             <textarea id="prompt" rows="1" placeholder="Peça uma análise, alteração ou investigação…"></textarea>
+            <div id="composer-sources" class="composer-sources" aria-label="Fontes anexadas"></div>
             <div class="composer-footer">
               <div class="mode-control" id="mode-control" aria-label="Modo de autonomia">
                 <button data-mode="plan">Plano</button>
@@ -89,8 +95,9 @@
                 <button data-mode="execute">Auto edits</button>
               </div>
               <div class="send-actions">
+                <button type="button" class="context-include" id="attach-source" title="Anexar fonte de texto" aria-label="Anexar fonte de texto">＋ Fonte</button>
                 <button class="cancel-button hidden" id="cancel-button">Interromper</button>
-                <span id="composer-hint">Enter para enviar · Shift+Enter para nova linha</span>
+                <span id="composer-hint" role="status">Enter para enviar · Shift+Enter para nova linha</span>
                 <button class="send-button" id="send-button" aria-label="Enviar">↑</button>
               </div>
             </div>
@@ -331,7 +338,7 @@
         <pre id="approval-detail"></pre>
         <textarea id="approval-guidance" rows="3" maxlength="2000" placeholder="Se negar, diga ao agente como prefere continuar…"></textarea>
         <p class="approval-auto-note hidden" id="approval-auto-note">Autoriza automaticamente apenas ações equivalentes e de risco normal durante esta execução. Rede, credenciais e ações destrutivas continuarão pedindo aprovação.</p>
-        <div class="dialog-actions"><button id="deny-approval">Negar e orientar</button><button class="approval-for-me hidden" id="approve-for-me">Aprovar nesta execução</button><button class="primary-action" id="allow-approval"></button></div>
+        <div class="dialog-actions"><button id="deny-approval">Recusar</button><button class="approval-for-me hidden" id="approve-for-me">Aprovar nesta execução</button><button class="primary-action" id="allow-approval"></button></div>
       </div>
     </div>
 

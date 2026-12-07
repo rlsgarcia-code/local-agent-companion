@@ -12,12 +12,14 @@ import electronExecutable from "electron";
 if (process.platform !== "darwin") throw new Error("This native Context browser smoke requires macOS.");
 
 const root = await mkdtemp(path.join(tmpdir(), "companion-browser-control-"));
+let submissions = 0;
 await mkdir(path.join(root, "node_modules"), { recursive: true });
 await symlink(path.resolve("node_modules/playwright-core"), path.join(root, "node_modules/playwright-core"), "dir");
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   response.setHeader("content-type", "text/html; charset=utf-8");
   if (url.pathname === "/submitted") {
+    submissions++;
     const name = url.searchParams.get("name") ?? "";
     const category = url.searchParams.get("category") ?? "";
     const notes = url.searchParams.get("notes") ?? "";
@@ -114,6 +116,7 @@ try {
     await pageContents.executeJavaScript("document.querySelector('button').textContent = 'Enviar agora'");
   });
   await assert.rejects(call("agentAction", { action: "click", token: firstIntent.token }), /controle mudou/);
+  assert.equal(submissions, 0);
   page = await call("agentAction", { action: "inspect" });
   const currentSubmit = page.elements.find((element) => element.name === "Enviar agora");
   assert.ok(currentSubmit);
@@ -121,6 +124,7 @@ try {
   page = await call("agentAction", { action: "click", token: approvedIntent.token });
   assert.match(page.visibleText, /Formulário recebido/);
   assert.match(page.visibleText, /Robinson Garcia · support · Revisado pelo usuário/);
+  assert.equal(submissions, 1);
 
   await call("setExternalAccess", true);
   let managed = await call("setManagedBrowser", true);
@@ -129,6 +133,11 @@ try {
   page = await call("agentAction", { action: "open", url: formUrl });
   assert.match(page.visibleText, /Solicitação/);
   assert.equal(page.url, formUrl);
+  const managedName = page.elements.find(element => element.name === "Nome");
+  assert.ok(managedName);
+  page = await call("agentAction", { action: "fill", ref: managedName.ref, text: "Pessoa de teste" });
+  assert.equal(page.elements.find(element => element.ref === managedName.ref)?.value, "Pessoa de teste");
+  assert.equal(submissions, 1);
   managed = await call("setManagedBrowser", false);
   assert.equal(managed.agentTarget, "embedded");
   assert.equal(managed.managedBrowserOpen, false);

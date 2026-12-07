@@ -1,12 +1,12 @@
 import type {ModelContextWindows} from '../../contracts/src/model-context';
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   AIMessage,
   HumanMessage,
   SystemMessage,
   isToolMessage,
+  type BaseMessage,
 } from "@langchain/core/messages";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { executePreparedGraph } from "./graph-executor";
@@ -42,6 +42,7 @@ import { ReviewableFilesystemBackend } from "../../adapter-workspace/src/reviewa
 import { redactSensitiveText } from "./redaction";
 import { DockerSandboxManager } from "../../adapter-workspace/src/docker-sandbox";
 import { formatDesktopIncompleteResult } from "./run-failure";
+import { projectToolProtocol } from "./tool-protocol-output";
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -138,6 +139,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     contextWorkingBudget?: import('../../contracts/src/model-context').ContextWorkingBudget;
     gameProduction?: GameAgentPort;
     inferenceBudget?: InferenceBudgetPort;
+    completedReadReceipts?: () => readonly { tool: string; value: unknown }[];
   }): Promise<DesktopRuntimeRunResult> {
     if (this.running) throw new Error("A run or configuration is already active.");
     if ((!options.provider || options.provider.kind === "ollama") && !MODEL_NAME.test(options.modelRoles.executor))
@@ -278,6 +280,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
         denied,
         onActivity: (title, detail) => activity("browser", title, detail),
       });
+      const nativeDeepTools = ["ls", "glob", "grep", "read_file", ...(options.mode === "plan" ? [] : ["write_file", "edit_file"])];
+      const workspaceTools = options.agentRuntime === "deep"
+        ? tools.filter((candidate) => !["list_workspace", "read_file", "search_text", "write_file", "replace_in_file", "delete_file"].includes(candidate.name))
+        : tools;
+      let interpretationActivity: string | undefined;
       const completionGate = createTaskCompletionMiddleware({
         model: evaluatorModel,
         callbacks,
@@ -290,7 +297,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
         gameProductionAvailable: options.capabilityProfile === "game-production" && options.gameProduction !== undefined,
         workspaceAvailable: true,
         availableTools: [
-          ...tools.map(tool => tool.name),
+          ...workspaceTools.map(tool => tool.name),
+          ...(options.agentRuntime === "deep" ? nativeDeepTools : []),
           ...webResearchTools.map(tool => tool.name).filter((name): name is string => typeof name === "string"),
           ...browserTools.map(tool => tool.name),
           ...(options.capabilityProfile === "game-production" ? options.gameProduction?.catalog ?? [] : [])
@@ -306,26 +314,32 @@ export class OllamaDesktopRuntime extends OllamaModels {
         ],
         tracker,
         signal,
-        hasObservedRead: () => observedRead,
+        hasObservedRead: (messages) => observedRead || hasDesktopWorkspaceRead(messages ?? [], options.agentRuntime)
+          || (options.agentRuntime === "standard" && (options.completedReadReceipts?.() ?? []).some(({ tool, value }) => {
+            if (!["list_workspace", "read_file", "search_text"].includes(tool)) return false;
+            const receipt = value as { kind?: string; value?: { data?: { status?: string; content?: unknown } } } | undefined;
+            const data = receipt?.value?.data;
+            return receipt?.kind === "tool-message" && Boolean(data) && data?.status !== "error"
+              && (tool !== "search_text" || data?.content !== "No matches found.");
+          })),
         approvalWasDenied: () => approvalDenied,
         executionEvidence: () => executionEvidence,
         gameEvidence: () => options.capabilityProfile === "game-production"
           ? options.gameProduction?.evidence() ?? { changes: [], projects: [] }
           : ({ changes: [], projects: [] }),
-        onContract: (contract) =>
-          activity(
-            "thinking",
-            `Tarefa interpretada · ${contract.outcome}`,
-            contract.objective,
-          ),
-        onRetry: async (attempt) => {
-          archiveExecutionStep(streamed || completedTurn);
+        onContract: (contract) => {
+          if (interpretationActivity)
+            updateActivity(interpretationActivity, "thinking", `Tarefa interpretada · ${contract.outcome}`, contract.objective, "complete");
+        },
+        onRetry: async (attempt, reason) => {
+          if (reason !== "tool_protocol") archiveExecutionStep(streamed || completedTurn);
           streamed = "";
           completedTurn = "";
           options.callbacks.reset(options.assistantMessageId);
           activity(
             "verification",
-            `Continuando após verificar evidências (${attempt}/2)`,
+            reason === "tool_protocol" ? `Solicitando chamada de ferramenta válida (${attempt}/2)`
+              : `Continuando após verificar evidências (${attempt}/2)`,
           );
         },
       });
@@ -476,7 +490,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const alias=options.modelRoles.vision;if(!alias)throw new Error("Configure o papel visual nos modelos do produto; nenhuma alternativa será escolhida.");
           return {model:providerModels.model("vision", false, { requiresTools: false }),alias};
         },
-        readTools: tools.filter((entry) => ["list_files", "read_file", "search_text"].includes(entry.name)),
+        readTools: tools.filter((entry) => ["list_workspace", "read_file", "search_text"].includes(entry.name)),
         onToolRejected: value => { activity("verification", `Argumentos rejeitados · ${value.tool}`, value.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("\n"), "failed"); },
         },
       );
@@ -485,17 +499,20 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const graph = {
         model,
         contextWorkingBudget:options.contextWorkingBudget,
-        tools: [askUserTool, ...(options.agentRuntime === "deep" && workspaceBackend
-          ? tools.filter((candidate) => ["list_sandbox_images", "run_sandbox_command", "start_sandbox_application",
-              "inspect_sandbox_application", "wait_for_sandbox_application", "open_sandbox_preview", "stop_sandbox_application",
-              "run_command", "start_local_process", "inspect_local_process", "wait_for_local_process", "open_local_preview",
-              "stop_local_process", "restart_local_process"].includes(candidate.name))
-          : tools), ...webResearchTools, ...browserTools, ...(gameProfile?.tools ?? [])],
+        tools: [askUserTool, ...workspaceTools, ...webResearchTools, ...browserTools, ...(gameProfile?.tools ?? [])],
         systemPrompt,
         ...(options.agentRuntime === "deep" && workspaceBackend ? {
           backend: new CompositeBackend(new StateBackend(), { "/workspace/": workspaceBackend }), permissions,
         } : {}),
-        middleware: [modelRetry, modelActivity, ...durable, recoverableToolErrors, completionGate, ...(gameProfile?.middleware ?? [])],
+        middleware: [modelRetry, modelActivity, ...durable, recoverableToolErrors, completionGate, ...(gameProfile?.middleware ?? []),
+          ...(options.agentRuntime === "standard" ? [{ ...toolErrorMiddleware({
+            tools: ["list_workspace", "read_file", "search_text"],
+            onError: (error) => signal.aborted ? undefined : boundedToolError(error instanceof Error ? error.message : String(error)),
+          }), name: "DesktopReadErrors" }] : []),
+          { ...toolErrorMiddleware({
+            tools: browserTools.map(entry => entry.name),
+            onError: (error) => error instanceof BrowserHostError && !signal.aborted ? error.message : undefined,
+          }), name: "DesktopBrowserHostErrors" }],
         ...(options.agentRuntime === "deep" && gameProfile ? { subagents: gameProfile.specialists } : {}),
         checkpointer: this.checkpointer,
       };
@@ -513,6 +530,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           completedTurn = streamed.trim();
         }
       };
+      interpretationActivity = activity("thinking", "Interpretando o pedido", undefined, "active");
       const resultState = await executePreparedGraph({
         runtime: options.agentRuntime, graph,
         threadId: runtimeThreadId, signal,
@@ -532,7 +550,6 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ? completedTurn || streamed.trim()
           : "");
       answer = stripProviderProtocolMarkers(answer);
-      if (!answer) throw new Error("O agente terminou sem uma resposta final.");
       const gate = completionGateResult(resultState);
       if (!gate.completionOutcome)
         throw new Error(
@@ -547,6 +564,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           changes.map((change) => change.path),
         );
       }
+      if (!answer) throw new Error("O agente terminou sem uma resposta final.");
       this.hydratedThreads.add(runtimeThreadId);
       return {
         message: {
@@ -596,24 +614,25 @@ function createWorkspaceTools(options: {
 }) {
   const readTools = [
     tool(
-      async () => {
+      async ({ directory }) => {
         options.signal.throwIfAborted();
+        const entries = await workspaceTree(options.workspacePath, directory);
         options.onRead();
-        const entries = await workspaceTree(options.workspacePath);
-        return entries.join("\n") || "The workspace is empty.";
+        return entries.join("\n") || "The directory is empty.";
       },
       {
         name: "list_workspace",
         description:
-          "List the selected workspace tree. Use before assuming project structure.",
-        schema: z.object({}),
+          "List the selected workspace tree from a directory. Pass directory \".\" for the root.",
+        schema: z.object({ directory: z.string().min(1).max(4096).default(".").describe("Workspace-relative directory. Send \".\" for the root.") }),
       },
     ),
     tool(
       async ({ filePath }) => {
         options.signal.throwIfAborted();
+        const contents = await readWorkspaceFile(options.workspacePath, filePath);
         options.onRead();
-        return readWorkspaceFile(options.workspacePath, filePath);
+        return contents;
       },
       {
         name: "read_file",
@@ -626,8 +645,8 @@ function createWorkspaceTools(options: {
     tool(
       async ({ query }) => {
         options.signal.throwIfAborted();
-        options.onRead();
         const results = await searchWorkspace(options.workspacePath, query);
+        if (results.length) options.onRead();
         return results.join("\n") || "No matches found.";
       },
       {
@@ -950,6 +969,8 @@ function createWorkspaceTools(options: {
     : tools.filter((candidate) => !candidate.name.includes("sandbox"));
 }
 
+class BrowserHostError extends Error {}
+
 export function createDesktopBrowserTools(options: {
   configuration?: DesktopRuntimeRunOptions["browser"];
   host?: DesktopRuntimeRunOptions["browserHost"];
@@ -962,7 +983,10 @@ export function createDesktopBrowserTools(options: {
   if (!options.configuration?.enabled || !options.host) return [];
   const invoke = async (action: DesktopBrowserAction): Promise<unknown> => {
     options.signal.throwIfAborted();
-    return options.host!.invoke(action);
+    const result = await options.host!.invoke(action);
+    if (result && typeof result === "object" && "error" in result)
+      throw new BrowserHostError(boundedToolError(String(result.error)));
+    return result;
   };
   const result = (value: unknown): string => {
     let candidate = value;
@@ -1410,7 +1434,26 @@ function toolMessageErrorDetail(content: unknown): string {
 }
 
 function stripProviderProtocolMarkers(value: string): string {
-  return value.replace(/<\/?tool_call>/gi, "").trim();
+  return projectToolProtocol(value).text.trim();
+}
+
+function hasDesktopWorkspaceRead(messages: readonly BaseMessage[], runtime: DesktopAgentRuntime): boolean {
+  // Mac admission creates a fresh graph per run. Its imported history is
+  // plain human/assistant text, so only this run contributes tool results.
+  const calls = new Map(messages.flatMap((message) =>
+    AIMessage.isInstance(message) ? (message.tool_calls ?? []).map((call) => [call.id, call] as const) : [],
+  ));
+  return messages.some((message) => {
+    if (!isToolMessage(message) || message.status === "error") return false;
+    const call = calls.get(message.tool_call_id);
+    if (!call) return false;
+    if (runtime === "standard")
+      return call.name === "list_workspace" || call.name === "read_file"
+        || (call.name === "search_text" && message.text !== "No matches found.");
+    const target = call.args.file_path;
+    return call.name === "read_file" && typeof target === "string" &&
+      path.posix.normalize(target).startsWith("/workspace/");
+  });
 }
 
 function humanizeToolName(name: string): string {
@@ -1449,7 +1492,7 @@ async function buildSystemPrompt(
   let guidance = "";
   try {
     guidance = (
-      await readFile(path.join(workspacePath, "AGENTS.md"), "utf8")
+      await readWorkspaceFile(workspacePath, "AGENTS.md")
     ).slice(0, 24_000);
   } catch {
     // Project guidance is optional.

@@ -491,7 +491,8 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(html, /Aprovar nesta execução/);
   assert.match(html, /id="approve-for-me"/);
   assert.match(html, /id="approval-guidance"/);
-  assert.match(html, /Negar e orientar/);
+  assert.match(html, /id="deny-approval">Recusar/);
+  assert.match(renderer, /Recusar e orientar/);
   assert.match(renderer, /answerApproval\(id, approved, approveForRun, guidance\)/);
   assert.match(runtime, /userDirection: guidance/);
   assert.match(runtime, /scope: "sensitive-file-read"/);
@@ -650,7 +651,7 @@ test("desktop keeps streaming stable and projects LangChain tool progress", asyn
   assert.match(runtime, /createDesktopModelRetry\(\)/);
   assert.match(runtime, /createDesktopModelActivityMiddleware/);
   assert.match(runtime, /stripProviderProtocolMarkers\(answer\)/);
-  assert.match(renderer, /stripProtocolMarkers\(message\.text\)/);
+  assert.match(renderer, /const nextText = message\.text/);
   assert.match(styles, /\.app-shell\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.workspace\s*\{[^}]*min-height:\s*0[^}]*height:\s*100%[^}]*overflow:\s*hidden[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
   assert.match(styles, /\.workspace-header\s*\{[^}]*flex:\s*0 0 82px/s);

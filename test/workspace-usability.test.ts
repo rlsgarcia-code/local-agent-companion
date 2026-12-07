@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { AIMessage, type BaseMessage } from "@langchain/core/messages";
+import { createAgent, tool } from "langchain";
+import { z } from "zod";
+import { DesktopStateStore } from "../desktop/state-store";
+import { consumeAssistantMessageStreams } from "../packages/agent-core/src/assistant-stream";
+import { completionGateResult, createTaskCompletionMiddleware } from "../packages/agent-core/src/task-completion";
+import { ProviderModels } from "../packages/agent-core/src/provider-models";
+import { AgentService } from "../packages/agent-service/src/service";
+import { Store } from "../packages/agent-service/src/store";
+import { desktopRunSpec } from "../packages/contracts/src/desktop";
+import type { Registration, Run } from "../packages/contracts/src/index";
+
+const request = "Explique a arquitetura deste projeto e indique por onde começar.";
+const malformed = "<function=list_workspace>\n</function>";
+
+class ScriptedModel extends BaseChatModel {
+  calls = 0;
+  constructor(private readonly script: AIMessage[]) { super({}); }
+  _llmType() { return "workspace-usability"; }
+  bindTools() { return this; }
+  async _generate() {
+    const message = this.script[this.calls++];
+    assert.ok(message, "Unexpected model attempt");
+    return { generations: [{ message, text: message.text }] };
+  }
+}
+
+test("a textual tool call is repaired through the real graph, and only the structured call reads the workspace", async () => {
+  const model = new ScriptedModel([
+    new AIMessage(malformed),
+    new AIMessage({ content: "", tool_calls: [{ name: "list_workspace", args: { directory: "." }, id: "list" }] }),
+    new AIMessage("Comece pelo README.md, que aponta para src/server.mjs."),
+  ]);
+  let reads = 0;
+  const retries: string[] = [];
+  const classifier = { invoke: async (messages: BaseMessage[]) => ({ text: JSON.stringify(messages[0]?.text.startsWith("You are the completion verifier")
+    ? { verdict: "satisfied", reason: "Matches the workspace result." }
+    : { outcome: "answer", objective: request, requiredEvidence: "workspace_read" }) }) } as unknown as BaseChatModel;
+  const agent = createAgent({
+    model,
+    tools: [tool(async () => { reads++; return "README.md\nsrc/server.mjs"; }, {
+      name: "list_workspace", description: "List fixture files", schema: z.object({ directory: z.string() }),
+    })],
+    middleware: [createTaskCompletionMiddleware({
+      model: classifier, mode: "plan", conversation: [{ role: "user", content: request }],
+      signal: AbortSignal.timeout(10_000), hasObservedRead: () => reads > 0,
+      onRetry: async (attempt, reason) => { retries.push(`${attempt}:${reason}`); },
+    })],
+  });
+  const result = await agent.invoke({ messages: [{ role: "user", content: request }] });
+  assert.equal(completionGateResult(result).completionOutcome, "complete");
+  assert.equal(reads, 1);
+  assert.equal(model.calls, 3);
+  assert.deepEqual(retries, ["1:tool_protocol"]);
+  assert.ok(result.messages.every(message => !message.text.includes(malformed)));
+  assert.match(result.messages.at(-1)!.text, /README\.md/);
+});
+
+test("the graph stops after two repairs for invalid calls or missing project evidence", async () => {
+  for (const payload of [malformed, "Vou inspecionar os arquivos."]) {
+    const model = new ScriptedModel(Array.from({ length: 3 }, () => new AIMessage(payload)));
+    const evaluator = { invoke: async () => ({ text: JSON.stringify({
+      outcome: "answer", objective: request, requiredEvidence: "workspace_read",
+    }) }) } as unknown as BaseChatModel;
+    const retries: number[] = [];
+    const agent = createAgent({ model, tools: [], middleware: [createTaskCompletionMiddleware({
+      model: evaluator, mode: "review", conversation: [{ role: "user", content: request }],
+      signal: AbortSignal.timeout(10_000), hasObservedRead: () => false,
+      onRetry: async (attempt) => { retries.push(attempt); },
+    })] });
+    const result = await agent.invoke({ messages: [{ role: "user", content: request }] });
+    assert.equal(completionGateResult(result).completionOutcome, "incomplete");
+    assert.deepEqual(retries, [1, 2]);
+    assert.equal(model.calls, 3);
+    assert.ok(result.messages.every(message => !message.text.includes(malformed)));
+  }
+});
+
+test("split streamed protocol is suppressed and fenced or inline examples stay visible", async () => {
+  async function* messages() {
+    yield { text: (async function* () { yield "Inspecionando.\n<func"; yield "tion=list_workspace>\n"; yield "</function>"; })(),
+      output: Promise.resolve(new AIMessage(malformed)) };
+    yield { text: (async function* () { yield "```xml\n"; yield malformed; yield "\n```\nExemplo: `<tool_call>`"; })(),
+      output: Promise.resolve(new AIMessage("")) };
+  }
+  let text = "";
+  await consumeAssistantMessageStreams(messages(), async delta => { text += delta; }, async () => {});
+  assert.equal(text, `Inspecionando.\n\`\`\`xml\n${malformed}\n\`\`\`\nExemplo: \`<tool_call>\``);
+});
+
+test("workspace changes select their own conversations, and new conversations do not inherit messages", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "companion-conversation-binding-"));
+  try {
+    const file = path.join(root, "state.json");
+    const store = await DesktopStateStore.open(file);
+    const a = path.join(root, "a");
+    const b = path.join(root, "b");
+    await store.selectWorkspace(a);
+    const first = store.activeThread().id;
+    await store.appendMessage(first, { id: "a-user", text: "sentinel-a", role: "user", createdAt: 1 });
+    await store.selectWorkspace(b);
+    assert.equal(store.activeThread().workspacePath, b);
+    assert.deepEqual(store.activeThread().messages, []);
+    await store.selectThread(first);
+    assert.equal(store.snapshot().workspacePath, a);
+    assert.equal(store.activeThread().messages[0]?.text, "sentinel-a");
+    const fresh = await store.createThread();
+    assert.equal(fresh.workspacePath, a);
+    assert.deepEqual(fresh.messages, []);
+    assert.equal((await DesktopStateStore.open(file)).activeThread().workspacePath, a);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("Mac approval accepts a scoped refusal and guidance across a host reconnect", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "companion-usability-approval-"));
+  const store = new Store(path.join(root, "state.sqlite"));
+  const service = new AgentService(store, root);
+  const registration: Registration = {
+    id: "usability-mac", product: "companion-mac", profile: "fixture", workspace: root, providers: ["ollama"], hostTools: [],
+  };
+  const file = path.join(root, "fixture.txt");
+  await writeFile(file, "original");
+  const executor = new ScriptedModel([
+    new AIMessage({ content: "", tool_calls: [{ name: "write_file", args: { filePath: "fixture.txt", content: "changed" }, id: "write" }] }),
+    new AIMessage("A alteração foi recusada."),
+  ]);
+  const evaluator = { withStructuredOutput: (schema: unknown, options: { name: string }) => ({ invoke: async () => ({
+    ...(options.name === "workspace_scope_review" ? { decision: "confirm_workspace_change" } : {}),
+    outcome: "workspace_change", objective: "Edit fixture.txt", requiredEvidence: "none",
+  }) }) };
+  t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+  try {
+    const session = store.createSession(registration, "Review");
+    const spec = desktopRunSpec.parse({
+      thread: { id: "thread", title: "Review", workspacePath: root, messages: [], createdAt: 1, updatedAt: 1 },
+      request: "Edit fixture.txt", workspacePath: root, modelRoles: { executor: "fixture" },
+      dockerSandboxEnabled: false, mode: "review", agentRuntime: "standard", assistantMessageId: "answer", contextPages: [],
+    });
+    const run = await service.dispatch(registration, "desktop.start", { sessionId: session.id, key: "edit", spec }, "first") as Run;
+    const deadline = Date.now() + 5_000;
+    let id: string | undefined;
+    while (!id && Date.now() < deadline) {
+      const waits = await service.dispatch(registration, "host.poll", {}, "first") as Array<{ id: string; kind: string }>;
+      id = waits.find(wait => wait.kind === "approval")?.id;
+      if (!id) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(id);
+    service.disconnect("first");
+    const waits = await service.dispatch(registration, "host.poll", {}, "second") as Array<{ id: string }>;
+    assert.ok(waits.some(wait => wait.id === id));
+    await assert.rejects(service.dispatch(registration, "approvals.respond", { id, value: { approved: true, guidance: "Proceed" } }, "second"));
+    await service.dispatch(registration, "approvals.respond", { id, value: { approved: false, guidance: "Keep the original intact" } }, "second");
+    while (store.run(registration, run.id).state !== "completed" && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    const terminal = store.run(registration, run.id);
+    assert.equal(terminal.state, "completed", terminal.error);
+    assert.equal((terminal.result as { message: { status: string } }).message.status, "failed");
+    assert.equal(await readFile(file, "utf8"), "original");
+  } finally {
+    await service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

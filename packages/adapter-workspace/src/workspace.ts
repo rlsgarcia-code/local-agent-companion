@@ -88,10 +88,11 @@ export async function writeWorkspaceFile(
   await writeFile(target, content, "utf8");
 }
 
-export async function workspaceTree(workspaceRoot: string): Promise<string[]> {
+export async function workspaceTree(workspaceRoot: string, directory = "."): Promise<string[]> {
   const root = await realpath(workspaceRoot);
+  const target = await resolveReadablePath(workspaceRoot, directory);
   const output: string[] = [];
-  await visit(root, "");
+  await visit(target, path.relative(root, target));
   return output;
 
   async function visit(directory: string, relative: string): Promise<void> {

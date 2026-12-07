@@ -16,8 +16,12 @@ import type { DesktopWorkspaceDirectory } from "./workspace-browser";
 const api = {
   openGameStudio:():Promise<void>=>ipcRenderer.invoke("companion:game-studio-open"),
   snapshot: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:snapshot"),
+  pendingApprovals: (): Promise<ApprovalRequest[]> => ipcRenderer.invoke("companion:pending-approvals"),
   restartEngine: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:restart-engine"),
   chooseWorkspace: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:choose-workspace"),
+  bindThreadWorkspace: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:bind-thread-workspace"),
+  chooseTextSources: (threadId: string): Promise<Array<{ name: string; text: string }>> =>
+    ipcRenderer.invoke("companion:choose-text-sources", threadId),
   listWorkspaceDirectory: (relativePath = ""): Promise<DesktopWorkspaceDirectory> => ipcRenderer.invoke("companion:workspace-list", relativePath),
   openWorkspaceFile: (relativePath: string): Promise<void> => ipcRenderer.invoke("companion:workspace-open-file", relativePath),
   setModelContextWindow:(alias:string,tokens:number|null):Promise<DesktopSnapshot>=>ipcRenderer.invoke("companion:set-model-context-window",alias,tokens),

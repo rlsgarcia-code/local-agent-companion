@@ -34,7 +34,10 @@ export class DesktopStateStore {
     }
     const threads = normalizeThreads(stored.threads);
     const initial = threads[0] ?? createThread();
-    if (!threads.length) threads.push(initial);
+    if (!threads.length) {
+      if (stored.workspacePath) initial.workspacePath = stored.workspacePath;
+      threads.push(initial);
+    }
     return new DesktopStateStore(filePath, {
       workspacePath: typeof stored.workspacePath === "string" ? stored.workspacePath : "",
       modelRoles: normalizeModelRoles(stored.modelRoles, stored.model),
@@ -75,11 +78,40 @@ export class DesktopStateStore {
   }
 
   public async createThread(): Promise<DesktopThread> {
-    const thread = createThread();
+    const thread = createThread(this.state.workspacePath);
     this.state.threads.unshift(thread);
     this.state.activeThreadId = thread.id;
     await this.save();
     return structuredClone(thread);
+  }
+
+  public async selectWorkspace(workspacePath: string): Promise<void> {
+    if (this.state.workspacePath === workspacePath && this.activeThread().workspacePath === workspacePath) return;
+    const active = this.activeThread();
+    const known = this.state.threads.filter((thread) => thread.workspacePath === workspacePath)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const thread = active.messages.length === 0 && !active.workspacePath ? active : known ?? createThread(workspacePath);
+    thread.workspacePath = workspacePath;
+    if (!this.state.threads.includes(thread)) this.state.threads.unshift(thread);
+    this.state = { ...this.state, activeThreadId: thread.id, workspacePath, dockerAutoApprove: false };
+    await this.save();
+  }
+
+  public async selectThread(id: string): Promise<void> {
+    const thread = this.thread(id);
+    const workspacePath = thread.workspacePath ?? this.state.workspacePath;
+    await this.update({ activeThreadId: id, workspacePath,
+      ...(workspacePath !== this.state.workspacePath ? { dockerAutoApprove: false } : {}) });
+  }
+
+  public async bindThread(id: string, workspacePath: string): Promise<void> {
+    const thread = this.thread(id);
+    if (!workspacePath || (thread.workspacePath && thread.workspacePath !== workspacePath))
+      throw new Error("A conversa já pertence a outro workspace.");
+    thread.workspacePath = workspacePath;
+    if (this.state.activeThreadId === id && this.state.workspacePath !== workspacePath)
+      this.state = { ...this.state, workspacePath, dockerAutoApprove: false };
+    await this.save();
   }
 
   public async toggleThreadPinned(threadId: string): Promise<void> {
@@ -150,9 +182,9 @@ function isRecommendationPlan(value: unknown): value is OllamaRecommendationPlan
     && Array.isArray(record.warnings);
 }
 
-function createThread(): DesktopThread {
+function createThread(workspacePath?: string): DesktopThread {
   const now = Date.now();
-  return { id: randomUUID(), title: "Nova conversa", messages: [], createdAt: now, updatedAt: now };
+  return { id: randomUUID(), title: "Nova conversa", ...(workspacePath ? { workspacePath } : {}), messages: [], createdAt: now, updatedAt: now };
 }
 
 function titleFrom(text: string): string {
@@ -180,6 +212,7 @@ function normalizeThreads(value: unknown): DesktopThread[] {
       messages: record.messages.flatMap(normalizeMessage),
       createdAt: typeof record.createdAt === "number" ? record.createdAt : Date.now(),
       updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : Date.now(),
+      ...(typeof record.workspacePath === "string" && path.isAbsolute(record.workspacePath) ? { workspacePath: record.workspacePath } : {}),
       ...(record.pinned === true ? { pinned: true } : {})
     }];
   }).slice(0, 100);

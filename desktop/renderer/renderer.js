@@ -4,6 +4,7 @@ const appState = {
   changes: [],
   draftMessages: new Map(),
   approval: null,
+  approvalQueue: [],
   inspectorMode: "activity",
   inspectorOpen: false,
   sidebarCollapsed: localStorage.getItem("companion.sidebarCollapsed") === "true",
@@ -13,6 +14,11 @@ const appState = {
   selectedOutputs: null,
   contextLauncherOpen: false,
   webResearchBusy: false,
+  sending: false,
+  lastProgressAt: 0,
+  currentDraftThread: null,
+  composerDrafts: new Map(),
+  composerSources: new Map(),
   workspaceTree: {
     workspacePath: null,
     directories: new Map(),
@@ -33,8 +39,9 @@ const el = Object.fromEntries([
   "thread-title", "refresh-button", "model-button", "model-label", "web-research-toggle", "settings-button", "conversation", "welcome", "prompt",
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
-  "mode-control", "cancel-button", "send-button", "composer-hint", "run-state", "run-pulse", "setup-panel", "setup-copy",
+  "mode-control", "cancel-button", "send-button", "composer-hint", "attach-source", "composer-sources", "run-state", "run-pulse", "setup-panel", "setup-copy",
   "workspace-run-recovery", "workspace-run-title", "workspace-run-message", "open-workspace-run", "resume-workspace-run", "cancel-workspace-run",
+  "thread-workspace-binding", "bind-thread-workspace", "workspace-files-shortcut",
   "setup-action", "activity-count", "activity-list",
   "activity-view", "context-view", "context-count", "context-close", "inspector-resizer", "context-open-form", "context-input",
   "workspace-files-view", "files-workspace-name", "files-workspace-path", "files-change-workspace", "workspace-tree", "workspace-tree-refresh", "workspace-tree-collapse",
@@ -68,6 +75,8 @@ async function initialize() {
   window.addEventListener("resize", syncContextBounds);
   window.companion.onEvent(handleEvent);
   window.companion.onApproval(showApproval);
+  setInterval(renderComposerStatus, 1000);
+  void window.companion.pendingApprovals().then(items => items.forEach(showApproval)).catch(showError);
   window.companion.onPullProgress((progress) => {
     const message = progress.error || `${progress.model} · ${progress.line}`;
     el["pull-progress"].textContent = message;
@@ -81,6 +90,7 @@ async function initialize() {
 function handleEvent(event) {
   let conversationEffect = null;
   if (event.type === "run-state") {
+    if (appState.snapshot.runState !== event.state) appState.lastProgressAt = Date.now();
     appState.snapshot.runState = event.state;
     appState.snapshot.running = Boolean(event.state && !["completed", "failed", "cancelled"].includes(event.state));
   }
@@ -91,6 +101,7 @@ function handleEvent(event) {
     appState.inspectorOpen = true;
   }
   if (event.type === "run-start") {
+    appState.lastProgressAt = Date.now();
     appState.activities = [];
     appState.changes = [];
     appState.selectedOutputs = null;
@@ -109,6 +120,7 @@ function handleEvent(event) {
     conversationEffect = { type: "anchor-request", messageId: event.message.id };
   }
   if (event.type === "assistant-delta") {
+    appState.lastProgressAt = Date.now();
     const draft = appState.draftMessages.get(event.threadId) || { id: event.messageId, role: "assistant", text: "", status: "streaming", createdAt: Date.now(), executionSteps: [] };
     draft.id = event.messageId;
     draft.text += event.delta;
@@ -127,7 +139,7 @@ function handleEvent(event) {
   if (event.type === "assistant-reset") {
     const draft = appState.draftMessages.get(event.threadId);
     if (draft) {
-      const text = stripProtocolMarkers(draft.text).trim();
+      const text = draft.text.trim();
       draft.executionSteps ||= [];
       if (text && draft.executionSteps.at(-1)?.text !== text) {
         draft.executionSteps.push({ id: crypto.randomUUID(), text, createdAt: Date.now() });
@@ -136,6 +148,9 @@ function handleEvent(event) {
     }
   }
   if (event.type === "assistant-complete") {
+    if (event.message.humanInput) {
+      appState.inspectorOpen = true;
+    }
     appState.draftMessages.delete(event.threadId);
     appState.changes = event.changes;
     const thread = appState.snapshot.threads.find((candidate) => candidate.id === event.threadId);
@@ -147,6 +162,7 @@ function handleEvent(event) {
     conversationEffect = { type: "complete", messageId: event.message.id };
   }
   if (event.type === "activity") {
+    appState.lastProgressAt = Date.now();
     const existing = appState.activities.findIndex((activity) => activity.id === event.activity.id);
     if (existing >= 0) appState.activities.splice(existing, 1, { ...appState.activities[existing], ...event.activity });
     else appState.activities.unshift(event.activity);
@@ -159,6 +175,11 @@ function handleEvent(event) {
   if (event.type === "run-done") {
     appState.snapshot.running = false;
     readerAnchorLocked = false;
+    appState.approvalQueue = [];
+    if (appState.approval) {
+      appState.approval = null;
+      el["approval-modal"].classList.add("hidden");
+    }
   }
   render(conversationEffect);
 }
@@ -173,8 +194,8 @@ function render(conversationEffect = null) {
   syncWorkspaceTreeIdentity(snapshot.workspacePath);
   el["workspace-label"].textContent = snapshot.workspacePath ? basename(snapshot.workspacePath) : "Escolher projeto";
   el["workspace-label"].title = snapshot.workspacePath || "";
-  el["workspace-button"].disabled = snapshot.running;
-  el["files-change-workspace"].disabled = snapshot.running;
+  el["workspace-button"].disabled = snapshot.running || appState.sending;
+  el["files-change-workspace"].disabled = snapshot.running || appState.sending;
   el["ollama-dot"].classList.toggle("online", snapshot.ollama.connected);
   el["ollama-label"].textContent = snapshot.ollama.connected
     ? `Ollama ${snapshot.ollama.version || "conectado"}`
@@ -185,8 +206,20 @@ function render(conversationEffect = null) {
   el["thread-title"].textContent = active?.title || "Nova conversa";
   renderThreadList(snapshot.threads, active?.id);
   renderConversation(active, conversationEffect);
-  el["cancel-button"].classList.toggle("hidden", !snapshot.running);
-  el["send-button"].disabled = snapshot.running || Boolean(snapshot.workspaceRun?.busy);
+  el["cancel-button"].classList.toggle("hidden", !snapshot.running && !appState.sending);
+  if (snapshot.activeThreadId !== appState.currentDraftThread) {
+    if (appState.currentDraftThread) appState.composerDrafts.set(appState.currentDraftThread, el.prompt.value);
+    appState.currentDraftThread = snapshot.activeThreadId;
+    el.prompt.value = appState.composerDrafts.get(snapshot.activeThreadId) || "";
+    resizePrompt();
+  }
+  const needsBinding = Boolean(snapshot.workspacePath && active && !active.workspacePath);
+  el["attach-source"].disabled = snapshot.running || appState.sending || needsBinding;
+  renderComposerSources();
+  el["thread-workspace-binding"].classList.toggle("hidden", !needsBinding);
+  el["bind-thread-workspace"].disabled = snapshot.running || appState.sending;
+  el["new-thread"].disabled = snapshot.running || appState.sending;
+  el["send-button"].disabled = snapshot.running || appState.sending || needsBinding || Boolean(snapshot.workspaceRun?.busy);
   renderWorkspaceRunRecovery(snapshot);
   renderModels();
   renderRecommendation();
@@ -208,7 +241,43 @@ function render(conversationEffect = null) {
     commands: "Auditoria de comandos"
   };
   el["run-state"].textContent = inspectorTitles[appState.inspectorMode] || "Bancada";
+  renderComposerStatus();
   el["run-pulse"].classList.toggle("active", (snapshot.running && (!snapshot.runState || snapshot.runState === "running")) || (["context", "preview"].includes(appState.inspectorMode) && activeContext?.status === "loading"));
+}
+
+function renderComposerStatus() {
+  const snapshot = appState.snapshot;
+  if (!snapshot || (!snapshot.running && !appState.sending)) return;
+  const waiting = snapshot.runState?.startsWith("awaiting_");
+  const stage = ({
+    awaiting_approval: "Aguardando sua aprovação",
+    awaiting_input: "Aguardando sua direção",
+    awaiting_host: "Aguardando o aplicativo",
+    awaiting_credentials: "Aguardando credenciais",
+    awaiting_reconciliation: "Verificando o resultado",
+    cancelling: "Interrompendo",
+  })[snapshot.runState] || appState.activities.find((activity) => activity.status === "active")?.title
+    || (snapshot.running ? "Agente trabalhando" : "Preparando o pedido");
+  const seconds = Math.max(0, Math.floor((Date.now() - appState.lastProgressAt) / 1000));
+  const hint = seconds >= 30 && !waiting ? `${stage} · ${seconds}s sem atualização` : stage;
+  if (el["composer-hint"].textContent !== hint) el["composer-hint"].textContent = hint;
+}
+
+function renderComposerSources() {
+  const threadId = appState.snapshot.activeThreadId;
+  const sources = appState.composerSources.get(threadId) || [];
+  el["composer-sources"].replaceChildren(...sources.map((source, index) => {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "context-include";
+    remove.textContent = `${source.name} ×`;
+    remove.setAttribute("aria-label", `Remover ${source.name}`);
+    remove.addEventListener("click", () => {
+      appState.composerSources.set(threadId, sources.filter((_, item) => item !== index));
+      renderComposerSources();
+    });
+    return remove;
+  }));
 }
 
 function renderWebResearchToggle(snapshot) {
@@ -258,7 +327,9 @@ function renderThreadList(threads, activeThreadId) {
   const filtered = threads.filter((thread) => !query || thread.title.toLocaleLowerCase("pt-BR").includes(query));
   const groups = [
     ["FIXADAS", filtered.filter((thread) => thread.pinned)],
-    [appState.snapshot.workspacePath ? basename(appState.snapshot.workspacePath).toLocaleUpperCase("pt-BR") : "CONVERSAS", filtered.filter((thread) => !thread.pinned)]
+    ["PROJETO ATUAL", filtered.filter((thread) => !thread.pinned && thread.workspacePath && thread.workspacePath === appState.snapshot.workspacePath)],
+    ["OUTROS PROJETOS", filtered.filter((thread) => !thread.pinned && thread.workspacePath && thread.workspacePath !== appState.snapshot.workspacePath)],
+    ["SEM VÍNCULO", filtered.filter((thread) => !thread.pinned && !thread.workspacePath)]
   ];
   const nodes = groups.flatMap(([label, values]) => {
     if (!values.length) return [];
@@ -277,13 +348,19 @@ function threadButton(thread, activeThreadId) {
   const button = document.createElement("button");
   button.className = "thread-item";
   button.textContent = thread.title;
+  button.title = thread.workspacePath || "Conversa antiga sem pasta confirmada";
+  button.disabled = (appState.snapshot.running || appState.sending) && thread.id !== activeThreadId;
   const small = document.createElement("small");
   small.textContent = relativeTime(thread.updatedAt);
   button.append(small);
   button.addEventListener("click", async () => {
+    try {
       appState.selectedOutputs = null;
-    appState.snapshot = await window.companion.selectThread(thread.id);
-    render({ type: "reset" });
+      appState.snapshot = await window.companion.selectThread(thread.id);
+      appState.activities = [];
+      appState.changes = [];
+      render({ type: "reset" });
+    } catch (error) { showError(error); }
   });
   const pin = document.createElement("button");
   pin.className = "thread-pin";
@@ -301,7 +378,11 @@ function threadButton(thread, activeThreadId) {
 function renderConversation(thread, effect) {
   const messages = [...(thread?.messages || [])];
   const draft = thread ? appState.draftMessages.get(thread.id) : null;
-  if (draft) messages.push(draft);
+  if (draft) {
+    const index = messages.findIndex((message) => message.id === draft.id);
+    if (index >= 0) messages[index] = draft;
+    else messages.push(draft);
+  }
   el.welcome.classList.toggle("hidden", messages.length > 0);
   const existing = new Map([...el.conversation.querySelectorAll(".message")].map((node) => [node.dataset.messageId, node]));
   const existingStepGroups = new Map([...el.conversation.querySelectorAll(".run-steps")].map((node) => [node.dataset.messageId, node]));
@@ -596,7 +677,7 @@ function updateExecutionStepsElement(details, steps, streaming) {
     time.textContent = new Date(step.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     meta.append(title, time);
     const content = document.createElement("p");
-    content.textContent = stripProtocolMarkers(step.text);
+    content.textContent = step.text;
     item.append(meta, content);
     return item;
   }));
@@ -618,7 +699,7 @@ function updateMessageElement(article, message) {
   const label = article.querySelector(".message-label");
   const content = article.querySelector(".message-content");
   const nextLabel = message.role === "user" ? "VOCÊ" : message.status === "streaming" ? "COMPANION · RESPONDENDO" : "COMPANION";
-  const nextText = (message.role === "assistant" ? stripProtocolMarkers(message.text) : message.text) || (message.status === "streaming" ? "Pensando…" : "");
+  const nextText = message.text || (message.status === "streaming" ? "Pensando…" : "");
   if (label.textContent !== nextLabel) label.textContent = nextLabel;
   if (content.textContent !== nextText) content.textContent = nextText;
 }
@@ -1311,32 +1392,52 @@ function syncContextBounds() {
 
 async function send() {
   const text = el.prompt.value.trim();
-  if (!text || appState.snapshot.running || appState.snapshot.workspaceRun?.busy) return;
+  if (!text || appState.sending || el["send-button"].disabled) return;
+  const threadId = appState.snapshot.activeThreadId;
+  const sources = appState.composerSources.get(threadId) || [];
+  appState.sending = true;
+  appState.lastProgressAt = Date.now();
   el.prompt.value = "";
   resizePrompt();
+  render();
   try {
-    await window.companion.send({ text, threadId: appState.snapshot.activeThreadId });
+    await window.companion.send({ text, threadId, sources });
+    appState.composerSources.delete(threadId);
   } catch (error) {
-    if (!el.prompt.value.trim()) {
+    if (appState.snapshot.activeThreadId === threadId && !el.prompt.value.trim()) {
       el.prompt.value = text;
       resizePrompt();
     }
     showError(error.message || String(error));
+    try { appState.snapshot = await window.companion.snapshot(); } catch { /* Keep the restored draft. */ }
+  } finally {
+    appState.sending = false;
+    render();
   }
 }
 
 function showApproval(request) {
+  if (appState.approval?.id === request.id || appState.approvalQueue.some(item => item.id === request.id)) return;
+  if (appState.approval) {
+    appState.approvalQueue.push(request);
+    return;
+  }
   appState.approval = request;
   el["approval-title"].textContent = request.title;
   el["approval-detail"].textContent = request.detail;
   el["allow-approval"].textContent = request.confirmLabel;
   el["approval-guidance"].value = "";
+  el["deny-approval"].textContent = "Recusar";
   const canApproveForRun = Boolean(request.scope) && (!request.risk || request.risk === "standard");
   el["approve-for-me"].classList.toggle("hidden", !canApproveForRun);
   el["approval-auto-note"].classList.toggle("hidden", !canApproveForRun);
   el["approval-modal"].classList.remove("hidden");
   void syncContextBounds();
 }
+
+el["approval-guidance"].addEventListener("input", () => {
+  el["deny-approval"].textContent = el["approval-guidance"].value.trim() ? "Recusar e orientar" : "Recusar";
+});
 
 async function answerApproval(approved, approveForRun = false) {
   if (!appState.approval) return;
@@ -1348,6 +1449,8 @@ async function answerApproval(approved, approveForRun = false) {
   try {
     const guidance = approved ? "" : el["approval-guidance"].value.trim();
     await window.companion.answerApproval(id, approved, approveForRun, guidance);
+    const next = appState.approvalQueue.shift();
+    if (next) showApproval(next);
   } catch (error) {
     showApproval(request);
     showError(error);
@@ -1408,7 +1511,29 @@ function setModelPickerOpen(open) {
   void syncContextBounds();
 }
 
-el["new-thread"].addEventListener("click", async () => { appState.snapshot = await window.companion.newThread(); appState.activities = []; appState.changes = []; appState.selectedOutputs = null; render({ type: "reset" }); });
+el["new-thread"].addEventListener("click", async () => {
+  try {
+    appState.snapshot = await window.companion.newThread();
+    appState.activities = [];
+    appState.changes = [];
+    appState.selectedOutputs = null;
+    render({ type: "reset" });
+  } catch (error) { showError(error); }
+});
+el["workspace-files-shortcut"].addEventListener("click", () => setInspectorMode("files"));
+el["attach-source"].addEventListener("click", async () => {
+  const threadId = appState.snapshot.activeThreadId;
+  try {
+    const sources = await window.companion.chooseTextSources(threadId);
+    if (appState.snapshot.activeThreadId !== threadId || !sources.length) return;
+    appState.composerSources.set(threadId, sources);
+    renderComposerSources();
+  } catch (error) { showError(error); }
+});
+el["bind-thread-workspace"].addEventListener("click", async () => {
+  try { appState.snapshot = await window.companion.bindThreadWorkspace(); render(); }
+  catch (error) { showError(error); }
+});
 el["thread-search"].addEventListener("input", () => { appState.threadQuery = el["thread-search"].value; renderThreadList(appState.snapshot.threads, appState.snapshot.activeThreadId); });
 el["sidebar-collapse"].addEventListener("click", () => setSidebarCollapsed(true));
 el["sidebar-reveal"].addEventListener("click", () => setSidebarCollapsed(false));
@@ -1735,6 +1860,3 @@ function formatBytes(value) { if (!value) return ""; const units = ["B", "KB", "
 function relativeTime(value) { const minutes = Math.floor((Date.now() - value) / 60000); if (minutes < 1) return "agora"; if (minutes < 60) return `${minutes} min`; const hours = Math.floor(minutes / 60); if (hours < 24) return `${hours} h`; return new Date(value).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }); }
 function paragraph(text, className) { const node = document.createElement("p"); node.textContent = text; if (className) node.className = className; return node; }
 function activityIcon(kind) { return ({ browser: "◎", context: "⌁", read: "▤", search: "⌕", edit: "✎", command: ">_", thinking: "◇", verification: "✓" })[kind] || "·"; }
-function stripProtocolMarkers(value) {
-  return String(value || "").replace(/<\/?tool_call>/gi, "");
-}

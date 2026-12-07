@@ -44,6 +44,7 @@ export class DesktopContextBrowser {
   private managedBrowserContext?: BrowserContext;
   private managedBrowserPage?: Page;
   private managedBrowserStarting?: Promise<void>;
+  private conversationGeneration = 0;
   private readonly clickTokens = new Map<string, ClickToken>();
 
   public constructor(
@@ -114,6 +115,7 @@ export class DesktopContextBrowser {
   }
 
   public async setAgentControl(enabled: boolean): Promise<DesktopContextSnapshot> {
+    const generation = this.conversationGeneration;
     if (enabled === this.agentControl) return this.snapshot();
     if (enabled) {
       const host = this.getWindow();
@@ -128,7 +130,7 @@ export class DesktopContextBrowser {
         cancelId: 1,
         noLink: true,
       });
-      if (result.response !== 0) return this.snapshot();
+      if (result.response !== 0 || generation !== this.conversationGeneration) return this.snapshot();
     }
     this.agentControl = enabled;
     if (!enabled) void this.closeManagedBrowser();
@@ -138,6 +140,7 @@ export class DesktopContextBrowser {
   }
 
   public async setManagedBrowser(enabled: boolean): Promise<DesktopContextSnapshot> {
+    const generation = this.conversationGeneration;
     if (!enabled) {
       await this.closeManagedBrowser();
       return this.snapshot();
@@ -160,8 +163,10 @@ export class DesktopContextBrowser {
       });
       if (confirmation.response !== 0) return this.snapshot();
     }
+    if (generation !== this.conversationGeneration || !this.agentControl || !this.externalAccess) return this.snapshot();
     const active = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
     await this.ensureManagedBrowser(active?.requestedUrl);
+    if (generation !== this.conversationGeneration || !this.agentControl || !this.externalAccess) return this.snapshot();
     this.agentTarget = "managed-browser";
     this.clickTokens.clear();
     this.publish();
@@ -303,11 +308,17 @@ export class DesktopContextBrowser {
   }
 
   public close(): void {
+    this.conversationGeneration += 1;
     for (const id of [...this.tabs.keys()]) this.closeTab(id, false);
     void this.closeManagedBrowser();
     this.approvedDomains.clear();
     this.agentControl = false;
     this.clickTokens.clear();
+  }
+
+  public clearConversationContext(): void {
+    this.close();
+    this.publish();
   }
 
   private attachView(tab: ManagedTab): void {
@@ -421,6 +432,7 @@ export class DesktopContextBrowser {
   }
 
   private async launchManagedBrowser(initialUrl?: string): Promise<void> {
+    const generation = this.conversationGeneration;
     if (!this.managedBrowserProfileDirectory) throw new Error("O perfil seguro do navegador separado não está configurado.");
     await mkdir(this.managedBrowserProfileDirectory, { recursive: true });
     const { chromium } = await import("playwright-core");
@@ -435,6 +447,10 @@ export class DesktopContextBrowser {
           chromiumSandbox: true,
           ...attempt.options,
         });
+        if (generation !== this.conversationGeneration || !this.agentControl || !this.externalAccess) {
+          await context.close();
+          return;
+        }
         this.managedBrowserContext = context;
         context.on("page", (page) => this.attachManagedPage(page));
         context.on("close", () => {
@@ -475,6 +491,7 @@ export class DesktopContextBrowser {
 
   private attachManagedPage(page: Page): void {
     if (this.managedBrowserPage === page) return;
+    this.clickTokens.clear();
     this.managedBrowserPage = page;
     page.on("download", (download) => void download.cancel().catch(() => undefined));
     page.on("framenavigated", (frame) => {

@@ -8,7 +8,10 @@ import {copyGameModelRuntime} from "./copy-game-model-runtime.mjs";
 if (process.env.COMPANION_USE_EXISTING_SDK !== "1")
   execFileSync(process.execPath, ["scripts/build-sdks.mjs"], { stdio: "inherit" });
 
-const output = path.resolve("desktop-dist");
+const explicitOutput = process.argv[2]?.startsWith("--output=") ? process.argv[2].slice(9) : undefined;
+if (process.argv.length > 3 || (process.argv.length === 3 && !explicitOutput))
+  throw new Error("Usage: build-desktop.mjs [--output=<new-directory>]");
+const output = path.resolve(explicitOutput ?? "desktop-dist");
 const sdkRoot = path.resolve("release/sdk");
 const sdkEntries = new Map([
   ["@companion/client-sdk", path.join(sdkRoot, "typescript/client-ts/src/index.cjs")],
@@ -32,7 +35,8 @@ const installedSdkPlugin = {
     });
   },
 };
-await rm(output, { recursive: true, force: true });
+if (explicitOutput) await mkdir(output);
+else await rm(output, { recursive: true, force: true });
 await mkdir(path.join(output, "renderer"), { recursive: true });
 
 const [mainBuild] = await Promise.all([
