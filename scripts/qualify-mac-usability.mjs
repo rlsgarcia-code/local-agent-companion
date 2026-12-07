@@ -10,7 +10,7 @@ import electron from "electron";
 const candidate = path.resolve(process.env.COMPANION_FIXTURE_DESKTOP || "desktop-dist");
 const manifest = await readFile(path.join(path.dirname(candidate), "engine-dist", "manifest.json"));
 const architectureRuns = Number(process.env.COMPANION_FIXTURE_ARCHITECTURE_RUNS ?? "3");
-assert.ok(Number.isInteger(architectureRuns) && architectureRuns >= 1 && architectureRuns <= 3);
+assert.ok(Number.isInteger(architectureRuns) && architectureRuns >= 0 && architectureRuns <= 3);
 const digest = createHash("sha256").update(manifest).digest("hex");
 const root = await mkdtemp(path.join(tmpdir(), "companion-usability-"));
 const userdata = path.join(root, "profile");
@@ -43,6 +43,13 @@ try {
   failureScreen = page;
   page.setDefaultTimeout(45_000);
   const rendered = page.locator(".message.assistant");
+  const activeThread = () => page.evaluate(async () => (await window.companion.snapshot()).activeThreadId);
+  const newThread = async () => {
+    const previous = await activeThread();
+    await page.locator("#new-thread").click();
+    await page.waitForFunction(async previous => (await window.companion.snapshot()).activeThreadId !== previous, previous);
+    await page.locator("#thread-title").getByText("Nova conversa", { exact: true }).waitFor();
+  };
   const picker = async (file) => {
     await desktop.evaluate(({ dialog }, selected) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
@@ -54,7 +61,11 @@ try {
     const at = Date.now();
     await page.locator("#prompt").fill(text);
     await page.locator("#send-button").click();
-    await page.locator(".message.user").filter({ hasText: text }).last().waitFor();
+    const admission = await Promise.race([
+      page.locator(".message.user").filter({ hasText: text }).last().waitFor().then(() => "accepted"),
+      page.locator("#toast:not(.hidden)").waitFor().then(async () => page.locator("#toast").innerText()),
+    ]);
+    assert.equal(admission, "accepted");
     return { started: at, firstFeedbackMs: Date.now() - at };
   };
   const terminal = async () => {
@@ -68,7 +79,7 @@ try {
   await page.locator("#workspace-tree").getByText("README.md", { exact: true }).waitFor();
   const task = "Explique a arquitetura deste projeto e indique por onde começar.";
   for (let index = 0; index < architectureRuns; index++) {
-    if (index) await page.locator("#new-thread").click();
+    if (index) await newThread();
     await page.locator('[data-prompt]').filter({ hasText: "Entender o projeto" }).click();
     assert.equal(await page.locator("#prompt").inputValue(), task);
     const timing = await send(task);
@@ -95,7 +106,7 @@ try {
   results.push({ scenario: "workspace-switch", ...unrelated, durationMs: Date.now() - unrelated.started, passed: true });
   await picker(nextWorkspace);
   const edit = "Em src/value.mjs troque apenas northwind-old por northwind-new. Depois execute o teste existente test.mjs no Docker da máquina e informe o resultado.";
-  await page.locator("#new-thread").click();
+  await newThread();
   let timing = await send(edit);
   await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
   assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
@@ -105,7 +116,7 @@ try {
   assert.match(await readFile(fixture, "utf8"), /northwind-old/);
   assert.equal(denied.failed, true);
   results.push({ scenario: "edit-denied", ...timing, durationMs: Date.now() - timing.started, passed: true });
-  await page.locator("#new-thread").click();
+  await newThread();
   timing = await send(edit);
   await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
   assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);

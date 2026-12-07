@@ -40,8 +40,9 @@ pedidos após confirmar a pasta.
 
 ## Evidência de 7 de dezembro de 2026
 
-- Local Companion Test `0.13.8.3` instalado e aberto. O manifesto do motor da
-  candidata tem SHA-256 `bddc37c7d4a99353bb2d0f598c0f12c971f531df2eeceb87a771281a0bce4aa9`.
+- Local Companion Test `0.13.8.3` instalado e aberto. A assinatura local do
+  launcher passa em `codesign --verify --strict`. O manifesto do motor
+  ativo tem SHA-256 `bddc37c7d4a99353bb2d0f598c0f12c971f531df2eeceb87a771281a0bce4aa9`.
 - A integração nativa do VS Code passou em Padrão, Deep e reconexão com
   inferência simulada. O smoke Electron passou com navegador separado,
   preenchimento, confirmação descartada e uma submissão observada.
@@ -51,11 +52,16 @@ pedidos após confirmar a pasta.
 - No Mac com Ollama real, o primeiro ensaio recuperou uma chamada textual,
   listou a pasta e leu o README.md. A resposta final excedeu 420 s. Os logs
   mostraram recargas de dois modelos concorrentes no Ollama. Em um novo
-  ensaio com a candidata `0.13.8.2`, as primeiras duas análises passaram
-  em 444 s e 442 s e verificaram a leitura de arquivos do projeto. Esse
-  tempo ainda compromete o uso interativo.
+  ensaio com a candidata `0.13.8.2`, três análises consecutivas passaram
+  em 444 s, 442 s e 539 s. As respostas citaram arquivos lidos durante as
+  execuções. A terceira rodada recuperou duas chamadas em formato inválido.
+  A troca de pasta atualizou a árvore. O envio do cenário de edição expirou
+  depois da troca de conversa, e o ensaio passou a aguardar essa transição
+  antes de preencher o compositor. A latência compromete o uso interativo.
 - O comando Node com rede desativada passou com a imagem local
-  `node:22-bookworm-slim`. O primeiro smoke de preview não encontrou
+  `node:22-bookworm-slim`. Um ensaio pelo motor compartilhado com inferência
+  simulada verificou duas aprovações distintas, um único arquivo alterado e
+  um teste executado no Docker real. O primeiro smoke de preview não encontrou
   `alpine/socat:1.8.0.3` e o download pelo daemon ficou sem progresso.
   Após carregar o artefato oficial ARM64 com SHA-256 verificado, o smoke
   passou com resposta em localhost e bloqueio de saída do contêiner.
