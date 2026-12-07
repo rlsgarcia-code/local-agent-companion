@@ -45,11 +45,17 @@ pedidos após confirmar a pasta.
 - A integração nativa do VS Code passou em Padrão, Deep e reconexão com
   inferência simulada. O smoke Electron passou com navegador separado,
   preenchimento, confirmação descartada e uma submissão observada.
+- A suíte compilada serial terminou com 871 aprovados, zero falhas e um
+  ignorado. Um teste Chromium expirou na rodada concorrente e passou no
+  ensaio isolado e na rodada serial. Os 42 testes de repositório passaram.
 - No Mac com Ollama real, o primeiro ensaio recuperou uma chamada textual,
   listou a pasta e leu o README.md. A resposta final excedeu 420 s. Os logs
   mostraram recargas de dois modelos concorrentes no Ollama. Em um novo
-  ensaio com a candidata `0.13.8.2`, a primeira análise passou em 444 s
-  e verificou a leitura de README.md, src/value.mjs e test.mjs.
-- A qualificação de preview Docker encontrou ausente `alpine/socat:1.8.0.3`.
-  A tentativa de preparar essa imagem ficou sem progresso. O aceite integral
-  pelo app e a promoção seguem pendentes.
+  ensaio com a candidata `0.13.8.2`, as primeiras duas análises passaram
+  em 444 s e 442 s e verificaram a leitura de arquivos do projeto. Esse
+  tempo ainda compromete o uso interativo.
+- O comando Node com rede desativada passou com a imagem local
+  `node:22-bookworm-slim`. O primeiro smoke de preview não encontrou
+  `alpine/socat:1.8.0.3` e o download pelo daemon ficou sem progresso.
+  Após carregar o artefato oficial ARM64 com SHA-256 verificado, o smoke
+  passou com resposta em localhost e bloqueio de saída do contêiner.

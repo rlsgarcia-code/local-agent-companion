@@ -150,8 +150,16 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
     const deadline = Date.now() + 5_000;
     let id: string | undefined;
     while (!id && Date.now() < deadline) {
-      const waits = await service.dispatch(registration, "host.poll", {}, "first") as Array<{ id: string; kind: string }>;
-      id = waits.find(wait => wait.kind === "approval")?.id;
+      const waits = await service.dispatch(registration, "host.poll", {}, "first") as Array<{
+        id: string;
+        kind: string;
+        payload?: { detail?: string };
+      }>;
+      const approval = waits.find(wait => wait.kind === "approval");
+      if (approval) {
+        assert.match(approval.payload?.detail ?? "", /Gravar o conteúdo completo[\s\S]*changed/);
+        id = approval.id;
+      }
       if (!id) await new Promise(resolve => setTimeout(resolve, 10));
     }
     assert.ok(id);
