@@ -87,7 +87,12 @@ try {
   await page.locator("#workspace-files-shortcut").click();
   await page.locator("#workspace-tree").getByText("south-sentinel.txt", { exact: true }).waitFor();
   assert.equal(await page.locator("#workspace-tree").getByText("README.md", { exact: true }).count(), 0);
-  results.push({ scenario: "workspace-switch", passed: true });
+  const unrelated = await send("Qual é o nome do arquivo sentinela neste workspace? Leia o arquivo e cite seu conteúdo.");
+  const isolated = await terminal();
+  assert.equal(isolated.failed, false, isolated.text);
+  assert.match(isolated.text, /SOUTH_PROJECT_ONLY/);
+  assert.doesNotMatch(isolated.text, /northwind-old|src\/value\.mjs/);
+  results.push({ scenario: "workspace-switch", ...unrelated, durationMs: Date.now() - unrelated.started, passed: true });
   await picker(nextWorkspace);
   const edit = "Em src/value.mjs troque apenas northwind-old por northwind-new. Depois execute o teste existente test.mjs no Docker da máquina e informe o resultado.";
   await page.locator("#new-thread").click();

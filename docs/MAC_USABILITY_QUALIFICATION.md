@@ -40,14 +40,16 @@ pedidos após confirmar a pasta.
 
 ## Evidência de 7 de dezembro de 2026
 
-- Candidata de desenvolvimento `0.13.8.2` no Local Companion Test. O manifesto
-  ativo coincide com `aa3411a11442529f3fdec5edfaf8cde23b47a1f3f821943631fea3dde0cb38fe`.
+- Local Companion Test `0.13.8.3` instalado e aberto. O manifesto do motor da
+  candidata tem SHA-256 `bddc37c7d4a99353bb2d0f598c0f12c971f531df2eeceb87a771281a0bce4aa9`.
 - A integração nativa do VS Code passou em Padrão, Deep e reconexão com
   inferência simulada. O smoke Electron passou com navegador separado,
   preenchimento, confirmação descartada e uma submissão observada.
 - No Mac com Ollama real, o primeiro ensaio recuperou uma chamada textual,
   listou a pasta e leu o README.md. A resposta final excedeu 420 s. Os logs
-  mostraram recargas de dois modelos concorrentes no Ollama.
+  mostraram recargas de dois modelos concorrentes no Ollama. Em um novo
+  ensaio com a candidata `0.13.8.2`, a primeira análise passou em 444 s
+  e verificou a leitura de README.md, src/value.mjs e test.mjs.
 - A qualificação de preview Docker encontrou ausente `alpine/socat:1.8.0.3`.
   A tentativa de preparar essa imagem ficou sem progresso. O aceite integral
   pelo app e a promoção seguem pendentes.

@@ -670,10 +670,11 @@ function createWorkspaceTools(options: {
             scope: "workspace-file",
             risk: "standard",
             title: `Alterar ${filePath}`,
-            detail: `O agente quer gravar este arquivo dentro de ${path.basename(options.workspacePath)}.`,
+            detail: `Gravar o conteúdo completo dentro de ${path.basename(options.workspacePath)}.\n\n${approvalExcerpt(content)}`,
             confirmLabel: "Permitir alteração",
           }));
         if (!approved) return options.denied("The user declined this file change.");
+        options.signal.throwIfAborted();
         await options.tracker.captureBefore(filePath);
         await writeWorkspaceFile(options.workspacePath, filePath, content);
         await options.tracker.captureAfter(filePath);
@@ -710,10 +711,18 @@ function createWorkspaceTools(options: {
             scope: "workspace-file",
             risk: "standard",
             title: `Editar ${filePath}`,
-            detail: `${replaceAll ? occurrences : 1} substituição(ões) exata(s) no arquivo.`,
+            detail: `${replaceAll ? occurrences : 1} substituição(ões) no arquivo.\n\nAntes:\n${approvalExcerpt(oldText)}\n\nDepois:\n${approvalExcerpt(newText)}`,
             confirmLabel: "Permitir edição",
           }));
         if (!approved) return options.denied("The user declined this file edit.");
+        options.signal.throwIfAborted();
+        try {
+          if (await readWorkspaceFile(options.workspacePath, filePath) !== current)
+            return "O arquivo mudou enquanto a aprovação estava aberta. Nenhuma alteração foi feita. Leia de novo antes de editar.";
+        } catch {
+          return "O arquivo deixou de estar legível durante a aprovação. Nenhuma alteração foi feita.";
+        }
+        options.signal.throwIfAborted();
         await options.tracker.captureBefore(filePath);
         const next = replaceAll
           ? current.split(oldText).join(newText)
@@ -1435,6 +1444,11 @@ function toolMessageErrorDetail(content: unknown): string {
 
 function stripProviderProtocolMarkers(value: string): string {
   return projectToolProtocol(value).text.trim();
+}
+
+function approvalExcerpt(text: string): string {
+  const safe = redactSensitiveText(text);
+  return safe.length > 700 ? `${safe.slice(0, 700)}\n… (trecho)` : safe || "(vazio)";
 }
 
 function hasDesktopWorkspaceRead(messages: readonly BaseMessage[], runtime: DesktopAgentRuntime): boolean {
