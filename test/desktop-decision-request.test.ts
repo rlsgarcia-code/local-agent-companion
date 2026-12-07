@@ -39,7 +39,7 @@ test("desktop renderer answers durable human input without starting another requ
   assert.doesNotMatch(renderer, /submitHumanInput[\s\S]{0,500}send\(\)/);
   assert.match(styles, /\.decision-option/);
   assert.match(contracts, /humanInput/);
-  assert.match(main, /withDesktopHostCapabilities\(text\)/);
+  assert.match(main, /request: withDesktopHostCapabilities\(sources\.length/);
   assert.match(main, /companion:human-input/);
   assert.doesNotMatch(main, /extractDesktopDecisionRequest/);
   assert.match(preload, /answerHumanInput/);

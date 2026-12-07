@@ -224,7 +224,7 @@ test("Mac Standard/Deep meter structured task interpretation, planner, streamed 
       await writeFile(path.join(directory, "README.md"), "Temporary fixture; no personal files or inference endpoints are used.");
       const result = await desktop.run({ thread: { id: "fixture", title: "Read game", messages: [], createdAt: Date.now(), updatedAt: Date.now() }, request: "Explain this saved game without changing it", workspacePath: directory,
         modelRoles: { executor: "executor", evaluator: "evaluator", ...(runtime === "deep" ? { planner: "planner" } : {}) }, dockerSandboxEnabled: false,
-        mode: "execute", agentRuntime: runtime, assistantMessageId: "answer", contextPages: [], openPreview: async () => {}, inferenceBudget: port,
+        capabilityProfile: "game-production", mode: "execute", agentRuntime: runtime, assistantMessageId: "answer", contextPages: [], openPreview: async () => {}, inferenceBudget: port,
         gameProduction: { catalog: [], invoke: async () => assert.fail("Read-only fixture cannot invoke game operations"), evidence: () => ({ changes: [], projects: [] }), currentProject: () => selectedProject },
         callbacks: { approval: async () => false, activity: () => {}, delta: () => {}, step: () => {}, reset: () => {} } });
       assert.match(result.message.text, /A tarefa não foi concluída nem verificada/); assert.deepEqual(result.changes, []); assert.equal(result.message.status, "failed");

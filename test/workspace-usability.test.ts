@@ -63,7 +63,11 @@ test("a textual tool call is repaired through the real graph, and only the struc
 });
 
 test("the graph stops after two repairs for invalid calls or missing project evidence", async () => {
-  for (const payload of [malformed, "Vou inspecionar os arquivos."]) {
+  for (const payload of [
+    { content: malformed },
+    { content: "Vou inspecionar os arquivos." },
+    { content: "", invalid_tool_calls: [{ name: "list_workspace", args: "{", id: "bad" }] },
+  ]) {
     const model = new ScriptedModel(Array.from({ length: 3 }, () => new AIMessage(payload)));
     const evaluator = { invoke: async () => ({ text: JSON.stringify({
       outcome: "answer", objective: request, requiredEvidence: "workspace_read",

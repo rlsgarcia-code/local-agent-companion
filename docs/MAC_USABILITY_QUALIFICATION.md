@@ -37,3 +37,17 @@ pedidos após confirmar a pasta.
 - Registre commit, hashes dos bundles, tempos observados, evidências,
   dependências ausentes e resultados. Um passo que estoura o prazo de
   qualificação não é aceito mesmo quando houve progresso intermediário.
+
+## Evidência de 7 de dezembro de 2026
+
+- Candidata de desenvolvimento `0.13.8.2` no Local Companion Test. O manifesto
+  ativo coincide com `aa3411a11442529f3fdec5edfaf8cde23b47a1f3f821943631fea3dde0cb38fe`.
+- A integração nativa do VS Code passou em Padrão, Deep e reconexão com
+  inferência simulada. O smoke Electron passou com navegador separado,
+  preenchimento, confirmação descartada e uma submissão observada.
+- No Mac com Ollama real, o primeiro ensaio recuperou uma chamada textual,
+  listou a pasta e leu o README.md. A resposta final excedeu 420 s. Os logs
+  mostraram recargas de dois modelos concorrentes no Ollama.
+- A qualificação de preview Docker encontrou ausente `alpine/socat:1.8.0.3`.
+  A tentativa de preparar essa imagem ficou sem progresso. O aceite integral
+  pelo app e a promoção seguem pendentes.
