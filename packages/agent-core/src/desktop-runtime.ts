@@ -15,7 +15,7 @@ import type { GraphToolStream } from "./graph";
 import { askUserTool } from "./human-input";
 import { gameProductionProfile, type GameAgentPort } from "./game-production-profile";
 import { InferenceBudgetCallback, type InferenceBudgetPort } from "./inference-budget";
-import { ModelFailureCallback } from "./model-failure";
+import { ModelFailureCallback, ModelTransportError } from "./model-failure";
 import { operationMiddleware, type OperationExecutor } from "./operations";
 import { OllamaModels, MODEL_NAME } from "./ollama-models";
 import { ProviderModels } from "./provider-models";
@@ -299,6 +299,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const memoryTools = options.workspaceMemory ? [createWorkspaceMemoryTool(options.workspaceMemory)] : [];
       const memoryToolNames = memoryTools.map(tool => tool.name);
       let interpretationActivity: string | undefined;
+      let interpreted = false;
       const completionGate = createTaskCompletionMiddleware({
         model: evaluatorModel,
         callbacks,
@@ -347,7 +348,16 @@ export class OllamaDesktopRuntime extends OllamaModels {
         gameEvidence: () => options.capabilityProfile === "game-production"
           ? options.gameProduction?.evidence() ?? { changes: [], projects: [] }
           : ({ changes: [], projects: [] }),
+        retryInitialInterpretation: provider.kind === "openai" ? (error) => {
+          const failure = modelFailures.terminalError(error, signal);
+          if (!(failure instanceof ModelTransportError) || failure.failure.category !== "request_timeout")
+            return false;
+          if (interpretationActivity)
+            updateActivity(interpretationActivity, "thinking", "Tentando interpretar o pedido novamente", evaluatorModel.model, "active");
+          return true;
+        } : undefined,
         onContract: (contract) => {
+          interpreted = true;
           if (interpretationActivity)
             updateActivity(interpretationActivity, "thinking", `Tarefa interpretada · ${contract.outcome}`, contract.objective, "complete");
         },
@@ -568,6 +578,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
         requireCheckpoint: options.execution?.requireCheckpoint,
         delta: publishDelta, turn: finishTurn,
         tools: (calls) => consumeToolCallActivities(calls, publishActivity),
+      }).catch(error => {
+        const failure = modelFailures.terminalError(error, signal);
+        if (!interpreted && interpretationActivity && failure instanceof ModelTransportError)
+          updateActivity(interpretationActivity, "thinking", `Falha ao interpretar o pedido · ${providerName}`, evaluatorModel.model, "failed");
+        throw failure;
       });
       signal.throwIfAborted();
       let answer =

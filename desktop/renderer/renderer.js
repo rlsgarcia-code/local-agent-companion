@@ -164,6 +164,10 @@ function handleEvent(event) {
     }
   }
   if (event.type === "assistant-complete") {
+    if (event.threadId === appState.snapshot.activeThreadId && event.message.status === "failed") {
+      appState.activities = appState.activities.map(activity =>
+        activity.status === "active" ? { ...activity, status: "failed" } : activity);
+    }
     if (event.message.humanInput) {
       appState.inspectorOpen = true;
     }

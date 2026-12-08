@@ -384,3 +384,28 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
 - **Instalação Test.** `0.13.8.20` aberta, assinatura local verificada. O
   mesmo processo do motor permanece ativo com SHA-256 de manifesto
   `2d5f4c5f9e4ad35c88ff9db3ef0ee421326af784b0cd09ebaab84d5c9cae12f6`.
+
+### Timeout ao interpretar um pedido com OpenAI
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `ece627a`. Na ocorrência do workspace
+  `ar-panorai`, o motor registrou `request_timeout` após aproximadamente
+  10 s, antes de executar ferramentas. O SDK não preservou informação
+  suficiente para identificar a causa original do transporte.
+- **Correção.** O runtime Mac permite uma única nova invocação da classificação
+  inicial da OpenAI quando o callback oficial identifica o timeout. Ela usa
+  o mesmo modelo, rota, pedido, orçamento e sinal de cancelamento. A opção
+  não se aplica a ferramentas, avaliação final, erros HTTP ou outros
+  provedores. Uma falha terminal encerra a atividade de interpretação.
+  Na interface, a chegada de uma resposta final com falha encerra também
+  atividades ainda marcadas como ativas na conversa.
+- **Verificação.** 40 testes direcionados passaram. O OpenAI simulado atingiu
+  timeout de conexão na primeira chamada e concluiu a leitura na segunda.
+  Os grafos Standard e Deep também cobriram timeout terminal e a política
+  de tentativa do Ollama. O Electron verificou a indicação de falha e o
+  envio novamente disponível.
+- **Instalação Test.** `0.13.8.21` aberta e assinatura local verificada,
+  motor ativo com SHA-256 de manifesto
+  `b6096f38d39a7319fab4a731da1a99d92bb791770f03c2eb1c3957ce787d23c9`.
+
+Referência: [modelos e recuperação de conexão no LangChain](https://docs.langchain.com/oss/javascript/langchain/models#connection-resilience).

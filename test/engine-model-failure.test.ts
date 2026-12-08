@@ -11,6 +11,7 @@ import { FakeToolCallingModel } from "langchain";
 import { ModelFailureCallback, ModelTransportError } from "../packages/agent-core/src/model-failure";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { executeGraph } from "../packages/agent-core/src/index";
+import type { DesktopActivity } from "../packages/contracts/src/desktop";
 import { OllamaDesktopRuntime } from "../packages/agent-core/src/desktop-runtime";
 import { AgentService } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
@@ -165,17 +166,25 @@ test("Mac runtime diagnoses its actual model error without changing the request 
   } finally { await desktop.shutdown(); saver.db.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-for(const runtime of ['standard','deep'] as const)test(`Mac ${runtime}: the actual SDK deadline is diagnosed without opening host resources or silently retrying`,async(t)=>{
+for (const runtime of ["standard", "deep"] as const) for (const hosted of [false, true]) {
+test(`Mac ${runtime}: final ${hosted ? "OpenAI" : "Ollama"} SDK deadline closes interpretation without host effects`, async (t) => {
  let requests=0;const server=createServer(request=>{requests++;request.resume();});await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address==='object');
  const directory=await mkdtemp(path.join(tmpdir(),'desktop-sdk-deadline-')),saver=SqliteSaver.fromConnString(path.join(directory,'graph.sqlite'));
  class FixtureRuntime extends OllamaDesktopRuntime{
   public override createModel(modelName:string,streaming:boolean):ChatOpenAICompletions{return new ChatOpenAICompletions({model:modelName,apiKey:'synthetic-only',streaming,disableStreaming:!streaming,maxRetries:0,timeout:200,configuration:{baseURL:`http://127.0.0.1:${(address as {port:number}).port}/v1`}});}
  }
  const desktop=new FixtureRuntime(saver);
+ const activities: DesktopActivity[] = [];
  t.mock.method(ProviderModels.prototype,"model",(role="executor",streaming=role==="executor")=>desktop.createModel("fixture",streaming));
  try{
-  await assert.rejects(desktop.run({thread:{id:'fixture',title:'Read',messages:[],createdAt:1,updatedAt:1},request:'Read-only simulated request deadline.',workspacePath:directory,modelRoles:{executor:'fixture'},dockerSandboxEnabled:false,mode:'plan',agentRuntime:runtime,assistantMessageId:'answer',contextPages:[],openPreview:async()=>assert.fail('No host preview'),callbacks:{approval:async()=>assert.fail('No approval'),activity:()=>{},delta:()=>{},step:()=>{},reset:()=>{}}}),
+  await assert.rejects(desktop.run({thread:{id:'fixture',title:'Read',messages:[],createdAt:1,updatedAt:1},request:'Read-only simulated request deadline.',workspacePath:directory,modelRoles:{executor:'fixture'},provider:hosted?{kind:"openai",endpoint:"https://api.openai.com/v1",roles:{executor:"fixture"},authHeader:"authorization"}:undefined,dockerSandboxEnabled:false,mode:'plan',agentRuntime:runtime,assistantMessageId:'answer',contextPages:[],openPreview:async()=>assert.fail('No host preview'),callbacks:{approval:async()=>assert.fail('No approval'),activity:value=>activities.push(value),delta:()=>{},step:()=>{},reset:()=>{}}}),
    (error:unknown)=>{assert.ok(error instanceof ModelTransportError);assert.deepEqual(error.failure,{category:'request_timeout'});assert.equal('cause' in error,false);return true;});
-  assert.equal(requests,1);assert.equal(desktop.running,false);
+  assert.equal(requests, hosted ? 2 : 1);
+  const interpretation = activities.filter(row => row.id === activities[1]?.id);
+  assert.equal(interpretation[0]?.status, "active");
+  assert.equal(interpretation.at(-1)?.status, "failed");
+  assert.equal(interpretation.length, hosted ? 3 : 2);
+  assert.equal(desktop.running,false);
  }finally{await desktop.shutdown();saver.db.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(directory,{recursive:true,force:true});}
 });
+}

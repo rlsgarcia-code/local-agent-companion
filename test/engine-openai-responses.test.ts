@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
-import { MockAgent } from "undici";
+import { errors as UndiciErrors, MockAgent } from "undici";
 import { OllamaDesktopRuntime } from "../packages/agent-core/src/desktop-runtime";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import type { ProviderSpec } from "../packages/contracts/src/index";
@@ -63,6 +63,7 @@ for (const webEnabled of [false, true]) {
       input: { type: string; call_id?: string; output?: string; encrypted_content?: string }[];
     };
     const requests: WireRequest[] = [];
+    const retryInterpretation = !webEnabled;
     const reply = (body: string | object, options: { headers: Record<string, string> }) => {
       pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, (request) => {
         requests.push(JSON.parse(String(request.body)) as WireRequest);
@@ -72,6 +73,9 @@ for (const webEnabled of [false, true]) {
     const json = { headers: { "content-type": "application/json" } };
     const sse = { headers: { "content-type": "text/event-stream" } };
 
+    if (retryInterpretation) {
+      pool.intercept({ method: "POST", path: "/v1/responses" }).replyWithError(new UndiciErrors.ConnectTimeoutError());
+    }
     reply(responseBody("contract", [outputMessage("contract", JSON.stringify({
       outcome: "answer", objective: "Identify the entrypoint", reason: "Read the fixture README",
       requiredEvidence: "workspace_read", acceptanceCriteria: ["Name the entrypoint"],
@@ -133,6 +137,7 @@ for (const webEnabled of [false, true]) {
       assert.doesNotMatch(JSON.stringify(requests[1]?.input), /selected local Ollama model/);
       agent.assertNoPendingInterceptors();
       assert.equal(requests.length, 4);
+      if (retryInterpretation) assert.equal(requests[0]?.model, provider.roles.executor);
       assert.deepEqual(requests.map(request => request.stream), [false, true, true, false]);
       assert.deepEqual(webObservations, webEnabled ? [
         { id: "ws_fixture", queries: ["fixture topic"], sources: ["https://example.org/fixture"] },
