@@ -241,6 +241,13 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     ]);
     assert.equal((await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture") as typeof run).state, "awaiting_credentials");
 
+    const sourceAnswer = "The excerpt confirms that the saved read was recovered.";
+    let isolatedBody: string | undefined;
+    pool.intercept({ method: "POST", path: "/v1/responses",
+      body: body => String(body).includes("using only the supplied excerpt as evidence") }).reply(200, request => {
+      isolatedBody = String(request.body);
+      return responseBody("source_answer", [outputMessage("source_answer", sourceAnswer)]);
+    }, json);
     const answer = "README lido após a retomada.";
     const message = outputMessage("restart_answer", answer);
     let resumedBody: string | undefined;
@@ -256,12 +263,6 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("restart_verdict", [outputMessage("restart_verdict", JSON.stringify({
       verdict: "satisfied", reason: "The read completed.",
     }))]), json);
-    const sourceAnswer = "The excerpt confirms that the saved read was recovered.";
-    let isolatedBody: string | undefined;
-    pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, request => {
-      isolatedBody = String(request.body);
-      return responseBody("source_answer", [outputMessage("source_answer", sourceAnswer)]);
-    }, json);
     await after.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
     await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture");
     let final = reopened.run(reg, run.id);
@@ -291,7 +292,9 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     assert.equal((savedReading.data as { status?: string }).status, "complete");
     const terminal = events.find(event => event.type === "run.state" &&
       (event.data as { state?: string }).state === "completed");
-    assert.ok(terminal && savedReading.sequence < terminal.sequence);
+    const ready = events.find(event => event.type === "desktop.activity" && event.sequence > savedReading.sequence &&
+      (event.data as { memoryId?: string }).memoryId === entry.id);
+    assert.ok(terminal && ready && ready.sequence < terminal.sequence);
     assert.ok(isolatedBody?.includes(fileContent));
     assert.ok(isolatedBody?.includes("Read the README."));
     assert.ok(!isolatedBody?.includes(answer));

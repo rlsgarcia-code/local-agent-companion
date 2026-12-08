@@ -187,6 +187,7 @@ function handleEvent(event) {
     if (existing >= 0) appState.activities.splice(existing, 1, { ...appState.activities[existing], ...event.activity });
     else appState.activities.unshift(event.activity);
     appState.activities = appState.activities.slice(0, 40);
+    if (event.activity.memoryId) memoryPanel.refreshEntry(event.activity.memoryId);
   }
   if (event.type === "run-error") {
     appState.draftMessages.delete(event.threadId);

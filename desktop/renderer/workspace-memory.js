@@ -99,9 +99,6 @@ export function workspaceMemoryPanel(openLink) {
     sourceDetails.open = !fileReading || (expandSource && !entry.sourceAnswer);
     document.getElementById("memory-source-answer").classList.toggle("hidden", !fileReading);
     document.getElementById("memory-source-question").textContent = entry.question;
-    const sourceAnswer = document.getElementById("memory-entry-source-answer");
-    if (entry.sourceAnswer) updateMarkdownContent(sourceAnswer, entry.sourceAnswer);
-    else sourceAnswer.textContent = "Esta leitura ainda não tem uma resposta específica salva.";
     dialog.scrollTop = 0;
     document.getElementById("memory-entry-title").textContent = entry.path || "Consulta web";
     document.getElementById("memory-entry-meta").textContent = `${date.format(entry.createdAt)} · ${entry.source}`;
@@ -113,10 +110,27 @@ export function workspaceMemoryPanel(openLink) {
     const excerpt = document.getElementById("memory-entry-excerpt");
     excerpt.textContent = entry.excerpt || (entry.kind === "file" ? "Arquivo vazio." : "O provedor não retornou fontes para esta consulta.");
     if (entry.truncated) excerpt.textContent += "\n\n[Trecho limitado para a memória]";
+    renderAnswers(entry);
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function renderAnswers(entry) {
+    const sourceAnswer = document.getElementById("memory-entry-source-answer");
+    if (entry.sourceAnswer) updateMarkdownContent(sourceAnswer, entry.sourceAnswer);
+    else sourceAnswer.textContent = entry.runInProgress ? "Aguardando a análise deste trecho…" : "Esta leitura não tem uma resposta específica salva.";
     const answer = document.getElementById("memory-entry-answer");
     if (entry.answer) updateMarkdownContent(answer, entry.answer);
-    else answer.textContent = "Nenhuma resposta foi registrada.";
-    if (!dialog.open) dialog.showModal();
+    else answer.textContent = entry.runInProgress ? "A rodada ainda está em andamento." : "Nenhuma resposta foi registrada.";
+  }
+
+  function refreshEntry(id = currentEntry) {
+    if (!dialog.open || !id || currentEntry !== id) return;
+    const requestedWorkspace = workspace;
+    const request = entryRequest;
+    void window.companion.readWorkspaceMemory(id).then(entry => {
+      if (entry && request === entryRequest && currentEntry === id && workspace === requestedWorkspace && dialog.open)
+        renderAnswers(entry);
+    }).catch(() => { /* Keep the displayed snapshot if the engine is reconnecting. */ });
   }
 
   async function load(append = false) {
@@ -224,17 +238,10 @@ export function workspaceMemoryPanel(openLink) {
       clearButton.disabled = !workspace || deleting;
       if (refresh) void load();
     },
+    refreshEntry,
     refresh() {
       if (visible) void load();
-      if (dialog.open && currentEntry) {
-        const id = currentEntry;
-        const requestedWorkspace = workspace;
-        void window.companion.readWorkspaceMemory(id).then(entry => {
-          if (!entry || currentEntry !== id || workspace !== requestedWorkspace || !dialog.open) return;
-          if (entry.sourceAnswer) updateMarkdownContent(document.getElementById("memory-entry-source-answer"), entry.sourceAnswer);
-          if (entry.answer) updateMarkdownContent(document.getElementById("memory-entry-answer"), entry.answer);
-        }).catch(() => { /* Keep the displayed snapshot if the engine is reconnecting. */ });
-      }
+      refreshEntry();
     },
   };
 }

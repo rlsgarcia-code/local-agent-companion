@@ -457,3 +457,23 @@ Referência: [modelos e recuperação de conexão no LangChain](https://docs.lan
   `f07590e7eccdc7f0c2adfe418eefb85f9f6b3694e8b1cf9cef5abecb24dab3b5`.
 
 Referência: [mensagens de ferramenta no LangChain](https://docs.langchain.com/oss/javascript/langchain/messages#tool-message).
+
+### Resposta sobre o trecho durante a execução
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `c6a3180`. A gravação da leitura aciona a análise
+  da memória enquanto o agente continua a rodada. Cada análise usa a pergunta
+  original e o trecho daquele arquivo.
+- **Execução e interface.** O motor reaproveita o avaliador configurado e a
+  contabilidade da rodada, com até duas análises simultâneas e sem solicitar
+  renovação de orçamento. O modelo roda fora do contexto do grafo principal.
+  O modal indica quando a análise ou a síntese ainda está em andamento e
+  consulta o registro ao chegar a notificação de atualização da atividade.
+  A gravação continua vinculada ao registro e ao workspace no SQLite. O motor
+  preserva a leitura quando a análise opcional falha ou é interrompida.
+- **Verificação.** Os testes direcionados cobrem a gravação antes do estado
+  terminal e a retomada de uma leitura interrompida. O Electron confirmou
+  a resposta específica no modal antes da conclusão e a síntese na sequência.
+- **Instalação Test.** `0.13.8.24` aberta e assinada localmente, com SHA-256
+  de manifesto do motor
+  `41ad635c7aef34b71b940cc84b0a0ae279037702581b551a5b72fdc0b0b9a7d0`.

@@ -1,5 +1,6 @@
-import { analyzeFileMemory, createWorkspaceMemoryTool, type FileMemoryAnalysisPort, type WorkspaceMemoryPort } from "./workspace-memory";
+import { queueFileMemoryAnalysis, createWorkspaceMemoryTool, type FileMemoryAnalysisPort, type WorkspaceMemoryPort } from "./workspace-memory";
 import type {ModelContextWindows} from '../../contracts/src/model-context';
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import {
@@ -144,7 +145,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     gameProduction?: GameAgentPort;
     inferenceBudget?: InferenceBudgetPort;
     workspaceMemory?: WorkspaceMemoryPort;
-    fileMemoryAnalysis?: FileMemoryAnalysisPort & { inferenceBudget: InferenceBudgetPort };
+    fileMemoryAnalysis?: FileMemoryAnalysisPort & { inferenceBudget: InferenceBudgetPort; subscribe: (wake: () => void) => void };
     completedReadReceipts?: () => readonly { tool: string; value: unknown }[];
   }): Promise<DesktopRuntimeRunResult> {
     if (this.running) throw new Error("A run or configuration is already active.");
@@ -168,6 +169,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
     } };
     const providerName = { openai: "OpenAI", ollama: "Ollama", litellm: "LiteLLM", "kidos-gateway": "KidOS" }[provider.kind];
     const providerModels = new ProviderModels(provider, options.credential, signal, "desktop");
+    const analysisController = new AbortController();
+    let memoryAnalysis: ReturnType<typeof queueFileMemoryAnalysis> | undefined;
     const tracker = new ChangeTracker(options.workspacePath);
     let observedRead = false;
     let approvalDenied = false;
@@ -566,6 +569,19 @@ export class OllamaDesktopRuntime extends OllamaModels {
           completedTurn = streamed.trim();
         }
       };
+      if (options.fileMemoryAnalysis) {
+        const memory = options.fileMemoryAnalysis;
+        const analysisModel = providerModels.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
+        const analysisBudget = new InferenceBudgetCallback(memory.inferenceBudget);
+        const outsideGraph = AsyncLocalStorage.snapshot();
+        const queue = queueFileMemoryAnalysis(memory, async (messages, analysisSignal) => {
+          const response = await analysisModel.invoke(messages, { signal: analysisSignal, callbacks: [analysisBudget] });
+          return stripProviderProtocolMarkers(response.text);
+        }, AbortSignal.any([signal, analysisController.signal]));
+        memoryAnalysis = queue;
+        memory.subscribe(() => outsideGraph(() => queue.wake()));
+        queue.wake();
+      }
       interpretationActivity = activity("thinking", `Interpretando o pedido · ${providerName}`, evaluatorModel.model, "active");
       const resultState = await executePreparedGraph({
         runtime: options.agentRuntime, graph,
@@ -606,26 +622,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
         );
       }
       if (!answer) throw new Error("O agente terminou sem uma resposta final.");
-      if (gate.completionOutcome === "complete" && options.fileMemoryAnalysis) {
-        const memory = options.fileMemoryAnalysis;
-        try {
-          const analysisSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
-          const analysisModel = providerModels.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
-          const analysisBudget = new InferenceBudgetCallback(memory.inferenceBudget);
-          const title = "Analisando trechos para a memória";
-          let analysisActivity: string | undefined;
-          try {
-            await analyzeFileMemory(memory, async messages => {
-              analysisActivity ??= activity("thinking", title, providerName, "active");
-              const response = await analysisModel.invoke(messages, { signal: analysisSignal, callbacks: [analysisBudget] });
-              return stripProviderProtocolMarkers(response.text);
-            }, analysisSignal);
-          } finally {
-            if (analysisActivity) updateActivity(analysisActivity, "thinking", title, providerName);
-          }
-        } catch {
-          signal.throwIfAborted();
-        }
+      if (memoryAnalysis) {
+        const deadline = setTimeout(() => analysisController.abort(), 60_000);
+        try { await memoryAnalysis.close(); }
+        finally { clearTimeout(deadline); }
+        signal.throwIfAborted();
       }
       this.hydratedThreads.add(runtimeThreadId);
       return {
@@ -652,6 +653,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
     } catch (error) {
       throw modelFailures.terminalError(error, signal);
     } finally {
+      analysisController.abort();
+      await memoryAnalysis?.close();
       await providerModels.close();
       this.controller = undefined;
     }

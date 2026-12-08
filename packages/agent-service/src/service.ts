@@ -1302,6 +1302,8 @@ export class AgentService {
         });
       } catch { /* Optional history cannot turn a completed read into an execution failure. */ }
     };
+    let wakeFileMemory: (() => void) | undefined;
+    const memoryReadActivities = new Map<string, { path: string; callId?: string }>();
     const memoryActivity = (memoryId: string | undefined, title: string, kind: "read" | "search", detail: string, toolCallId?: string) => {
       if (!memoryId) return;
       this.emit(reg, run.sessionId, run.id, "desktop.activity", {
@@ -1326,11 +1328,16 @@ export class AgentService {
             },
           } } : {}),
           ...(reg.product === "companion-mac" && reg.workspace ? { fileMemoryAnalysis: {
+            subscribe: (wake: () => void) => { wakeFileMemory = wake; },
             pending: () => this.workspaceMemory.unansweredFileReads(reg, run.id),
             claim: (id: string) => !this.closed && this.workspaceMemory.claimFileRead(reg, run.id, id),
             save: (id: string, answer: string) => {
-              if (!this.closed && !controller.signal.aborted)
-                this.workspaceMemory.completeFileRead(reg, run.id, id, cleanMemoryText(answer));
+              if (this.closed || controller.signal.aborted) return;
+              if (this.workspaceMemory.completeFileRead(reg, run.id, id, cleanMemoryText(answer))) {
+                const reading = memoryReadActivities.get(id) ?? this.workspaceMemory.get(reg, id);
+                if (reading?.path) memoryActivity(id, "Arquivo lido", "read", reading.path,
+                  "callId" in reading ? reading.callId : undefined);
+              }
             },
             inferenceBudget: this.inferencePort(reg, run, controller.signal, false),
           } } : {}),
@@ -1378,7 +1385,11 @@ export class AgentService {
                       const unit = spec.spec.agentRuntime === "deep" ? "linhas" : "UTF-16";
                       const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
                         ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
-                      memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
+                      if (memoryId) {
+                        memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
+                        memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
+                        wakeFileMemory?.();
+                      }
                     }
                   }
                 }

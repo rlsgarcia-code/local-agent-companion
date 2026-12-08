@@ -14,18 +14,20 @@ export type FileMemoryAnalysisPort = {
   save: (id: string, answer: string) => void;
 };
 
-export async function analyzeFileMemory(
+export function queueFileMemoryAnalysis(
   memory: FileMemoryAnalysisPort,
-  invoke: (messages: (SystemMessage | HumanMessage)[]) => Promise<string>,
+  invoke: (messages: (SystemMessage | HumanMessage)[], signal: AbortSignal) => Promise<string>,
   signal: AbortSignal,
-): Promise<void> {
-  const pending = memory.pending().values();
+) {
+  const workers = new Set<Promise<void>>();
+  let closed = false;
   async function analyze() {
-    for (const reading of pending) {
-      signal.throwIfAborted();
+    while (!signal.aborted) {
+      const reading = memory.pending()[0];
+      if (!reading || !memory.claim(reading.id)) return;
       try {
-        if (!memory.claim(reading.id)) continue;
         const excerpt = reading.excerpt.slice(0, 16_000);
+        const callSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
         const answer = (await invoke([
           new SystemMessage([
             "Answer the question in its language using only the supplied excerpt as evidence.",
@@ -35,17 +37,26 @@ export async function analyzeFileMemory(
           ].join(" ")),
           new HumanMessage(JSON.stringify({ question: reading.question, excerpt,
             partial: reading.truncated || excerpt.length < reading.excerpt.length })),
-        ])).trim();
-        signal.throwIfAborted();
-        if (answer) memory.save(reading.id, answer);
-      } catch {
-        signal.throwIfAborted();
-      }
+        ], callSignal)).trim();
+        if (!callSignal.aborted && answer) memory.save(reading.id, answer);
+      } catch { /* Keep the reading available even when the optional analysis fails. */ }
     }
   }
-
-  await Promise.allSettled([analyze(), analyze()]);
-  signal.throwIfAborted();
+  return {
+    wake() {
+      if (closed || signal.aborted) return;
+      const available = 2 - workers.size;
+      for (let index = 0; index < available; index++) {
+        const worker = analyze().catch(() => { /* Keep the main execution independent. */ });
+        workers.add(worker);
+        void worker.then(() => workers.delete(worker));
+      }
+    },
+    async close() {
+      closed = true;
+      await Promise.all(workers);
+    },
+  };
 }
 
 export type WorkspaceMemoryPort = {
@@ -74,7 +85,7 @@ export function createWorkspaceMemoryTool(memory: WorkspaceMemoryPort) {
     }
     const record = memory.get(id);
     if (!record) return { found: false };
-    const { excerpt, answer, sourceAnswer, truncated, question, query: capturedQuery, ...metadata } = record;
+    const { excerpt, answer, sourceAnswer, truncated, runInProgress: _runInProgress, question, query: capturedQuery, ...metadata } = record;
     const reference = { ...metadata, historical: true };
     if (view === "round_context") {
       return { ...reference, question, query: capturedQuery };

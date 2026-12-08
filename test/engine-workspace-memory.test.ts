@@ -6,7 +6,7 @@ import test from "node:test";
 import { AgentService } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
 import { WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
-import { analyzeFileMemory, createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
+import { queueFileMemoryAnalysis, createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
 import type { WorkspaceMemoryPage } from "../packages/contracts/src/workspace-memory";
 import type { Registration } from "../packages/contracts/src/index";
 
@@ -67,7 +67,7 @@ test("file memory analyzes each receipt in isolation and persists an answer per 
     memory.record(reg, run.id, "storage", { ...reading, path: "storage.ts", excerpt: "STORAGE_SENTINEL" });
     memory.complete(reg, run.id, "Shared architecture");
     const calls: unknown[] = [];
-    await analyzeFileMemory({
+    const queue = queueFileMemoryAnalysis({
       pending: () => memory.unansweredFileReads(reg, run.id),
       claim: id => memory.claimFileRead(reg, run.id, id),
       save: (id, answer) => memory.completeFileRead(reg, run.id, id, answer),
@@ -77,6 +77,8 @@ test("file memory analyzes each receipt in isolation and persists an answer per 
       calls.push(payload);
       return payload.excerpt === "UI_SENTINEL" ? "Renders the interface." : "Stores the data.";
     }, new AbortController().signal);
+    queue.wake();
+    await queue.close();
     assert.deepEqual(calls, [
       { question, excerpt: "UI_SENTINEL", partial: false },
       { question, excerpt: "STORAGE_SENTINEL", partial: false },

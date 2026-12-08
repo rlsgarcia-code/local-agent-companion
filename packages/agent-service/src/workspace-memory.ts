@@ -59,10 +59,10 @@ export class WorkspaceMemory {
       ON CONFLICT(id) DO NOTHING`).run(namespace(reg), run, id).changes === 1;
   }
 
-  completeFileRead(reg: Registration, run: string, id: string, answer: string): void {
-    this.store.db.prepare(`UPDATE workspace_memory_source_answers SET answer=? WHERE id=?
+  completeFileRead(reg: Registration, run: string, id: string, answer: string): boolean {
+    return this.store.db.prepare(`UPDATE workspace_memory_source_answers SET answer=? WHERE id=?
       AND answer IS NULL AND EXISTS(SELECT 1 FROM workspace_memory WHERE namespace=? AND run=? AND id=?)`)
-      .run(answer.slice(0, 6000), id, namespace(reg), run, id);
+      .run(answer.slice(0, 6000), id, namespace(reg), run, id).changes > 0;
   }
 
   complete(reg: Registration, run: string, answer: string): void {
@@ -112,10 +112,11 @@ export class WorkspaceMemory {
   get(reg: Registration, id: string): WorkspaceMemoryEntry | null {
     if (!reg.workspace || reg.product !== "companion-mac") return null;
     const record = this.store.db.prepare(`SELECT ${fields}, excerpt, truncated,
+      EXISTS(SELECT 1 FROM runs r WHERE r.id=workspace_memory.run AND r.state IN ('running', 'awaiting_input', 'awaiting_approval', 'awaiting_host', 'awaiting_credentials', 'awaiting_reconciliation')) AS runInProgress,
       (SELECT answer FROM workspace_memory_answers a WHERE a.run = workspace_memory.run) AS answer,
       (SELECT answer FROM workspace_memory_source_answers a WHERE a.id = workspace_memory.id) AS sourceAnswer
       FROM workspace_memory WHERE namespace=? AND id=?`)
-      .get(namespace(reg), id) as (Omit<WorkspaceMemoryEntry, "truncated"> & { truncated: number }) | undefined;
-    return record ? { ...record, truncated: Boolean(record.truncated) } : null;
+      .get(namespace(reg), id) as (Omit<WorkspaceMemoryEntry, "truncated" | "runInProgress"> & { truncated: number; runInProgress: number }) | undefined;
+    return record ? { ...record, truncated: Boolean(record.truncated), runInProgress: Boolean(record.runInProgress) } : null;
   }
 }

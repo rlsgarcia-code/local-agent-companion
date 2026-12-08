@@ -26,6 +26,7 @@ export type WorkspaceMemoryItem = {
 export type WorkspaceMemoryEntry = WorkspaceMemoryItem & {
   excerpt: string;
   sourceAnswer?: string | null;
+  runInProgress?: boolean;
   answer: string | null;
   truncated: boolean;
 };
