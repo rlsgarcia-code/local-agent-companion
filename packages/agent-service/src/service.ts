@@ -1295,12 +1295,19 @@ export class AgentService {
     const recordMemory = (key: string, record: Parameters<WorkspaceMemory["record"]>[3]) => {
       if (this.closed || controller.signal.aborted) return;
       try {
-        this.workspaceMemory.record(reg, run.id, key, {
+        return this.workspaceMemory.record(reg, run.id, key, {
           ...record, question: cleanMemoryText(question),
           excerpt: cleanMemoryText(record.excerpt),
           ...(record.query ? { query: cleanMemoryText(record.query) } : {}),
         });
       } catch { /* Optional history cannot turn a completed read into an execution failure. */ }
+    };
+    const memoryActivity = (memoryId: string | undefined, title: string, kind: "read" | "search", detail: string, toolCallId?: string) => {
+      if (!memoryId) return;
+      this.emit(reg, run.sessionId, run.id, "desktop.activity", {
+        id: toolCallId || `memory:${memoryId}`, kind, title, detail: cleanMemoryText(detail).slice(0, 300),
+        memoryId, status: "complete", createdAt: Date.now(),
+      });
     };
     let execute: Promise<unknown>;
     try { execute = "profile" in spec
@@ -1312,8 +1319,10 @@ export class AgentService {
             list: (query: Parameters<WorkspaceMemory["list"]>[1]) => this.workspaceMemory.list(reg, query),
             get: (id: string) => this.workspaceMemory.get(reg, id),
             recordHostedSearch: ({ id, queries, sources }: import("../../agent-core/src/workspace-memory").HostedWebObservation) => {
-              recordMemory(`hosted-web:${id}`, { kind: "web", source: "OpenAI Web Search", question,
-                query: queries.join("\n"), excerpt: sources.join("\n") });
+              const query = queries.join("\n");
+              const memoryId = recordMemory(`hosted-web:${id}`, { kind: "web", source: "OpenAI Web Search", question,
+                query, excerpt: sources.join("\n") });
+              memoryActivity(memoryId, "Pesquisa web registrada", "search", query);
             },
           } } : {}),
           ...(reg.product === "companion-mac" && reg.workspace ? { fileMemoryAnalysis: {
@@ -1340,7 +1349,7 @@ export class AgentService {
             operation: async (id, tool, args, perform) => {
               if (gameAgentDefinition(tool)) return perform();
               const result = await this.operation(reg, run, id, tool, args, perform, "note", isDesktopWorkspaceRead(reg, spec, tool));
-              const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string } } });
+              const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string } } });
               const reply = data?.value?.data;
               if (data?.kind !== "tool-message" || reply?.status === "error") return result;
               const blocks: unknown[] = Array.isArray(reply?.content) ? reply.content : [];
@@ -1367,13 +1376,15 @@ export class AgentService {
                     } else if (relative && !relative.startsWith("../") && !path.isAbsolute(relative)) {
                       const offset = spec.spec.agentRuntime === "deep" ? input.offset : input.start;
                       const unit = spec.spec.agentRuntime === "deep" ? "linhas" : "UTF-16";
-                      recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
+                      const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
                         ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
+                      memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
                     }
                   }
                 }
               } else if (tool === "web_search" && typeof input?.query === "string") {
-                recordMemory(id, { kind: "web", question, query: input.query, source: "SearXNG", excerpt: text });
+                const memoryId = recordMemory(id, { kind: "web", question, query: input.query, source: "SearXNG", excerpt: text });
+                memoryActivity(memoryId, "Pesquisa web registrada", "search", input.query, reply?.tool_call_id);
               }
               return result;
             },

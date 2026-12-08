@@ -29,15 +29,17 @@ export class WorkspaceMemory {
 
   record(reg: Registration, run: string, key: string, record: {
     kind: WorkspaceMemoryKind; path?: string; question: string; query?: string; source: string; excerpt: string;
-  }): void {
+  }): string | undefined {
     if (!reg.workspace || reg.product !== "companion-mac") return;
     const scope = namespace(reg);
+    const id = contentHash({ scope, run, key });
     this.store.db.prepare(`INSERT INTO workspace_memory
       (id, namespace, run, kind, path, question, query, source, created, excerpt, truncated)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
-      .run(contentHash({ scope, run, key }), scope, run, record.kind, record.path ?? null,
+      .run(id, scope, run, record.kind, record.path ?? null,
         record.question.slice(0, 8000), record.query?.slice(0, 2048) ?? null, record.source, Date.now(),
         record.excerpt.slice(0, 24_000), Number(record.excerpt.length > 24_000));
+    return id;
   }
 
   unansweredFileReads(reg: Registration, run: string): Pick<WorkspaceMemoryEntry, "id" | "question" | "excerpt" | "truncated">[] {

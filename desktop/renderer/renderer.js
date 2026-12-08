@@ -978,6 +978,15 @@ function renderInspector() {
     heading.append(title, status);
     body.append(heading);
     if (activity.detail) body.append(paragraph(activity.detail));
+    if (activity.memoryId && hasWorkspace) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "activity-memory-link";
+      link.textContent = "Ver na memória";
+      link.setAttribute("aria-label", `Ver na memória: ${activity.detail || activityTitle(activity)}`);
+      link.addEventListener("click", () => void memoryPanel.open(activity.memoryId, snapshot.running).catch(showError));
+      body.append(link);
+    }
     item.append(icon, body);
     return item;
   }) : [paragraph("A leitura de arquivos, buscas, alterações e comandos aparecerão aqui.", "empty-copy")]));

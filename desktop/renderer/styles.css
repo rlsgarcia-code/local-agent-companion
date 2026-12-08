@@ -362,6 +362,8 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .activity-item.active .activity-icon { border-color: var(--accent-line); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: activity-pulse 1.4s ease-in-out infinite; }
 .activity-item.failed .activity-icon { border-color: rgba(255,113,107,.45); color: var(--danger); }
 .activity-body { min-width: 0; padding-top: 1px; }
+.activity-memory-link { padding: 4px 0 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+.activity-memory-link:hover { text-decoration: underline; }
 .activity-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .activity-item strong { min-width: 0; font-size: 11px; font-weight: 560; }
 .activity-item small { flex: 0 0 auto; color: var(--quiet); font-size: 8px; }

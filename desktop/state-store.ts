@@ -333,13 +333,14 @@ function normalizeRunOutputs(value: unknown): DesktopRunOutputs | undefined {
   const activities = Array.isArray(record.activities)
     ? record.activities.flatMap((activity) => {
         if (!activity || typeof activity !== "object") return [];
-        const item = activity as { kind?: unknown; title?: unknown; detail?: unknown; status?: unknown };
+        const item = activity as { kind?: unknown; title?: unknown; detail?: unknown; status?: unknown; memoryId?: unknown };
         const kinds = ["context", "read", "search", "edit", "command", "thinking", "verification"];
         if (!kinds.includes(String(item.kind)) || typeof item.title !== "string" || !["complete", "failed"].includes(String(item.status))) return [];
         return [{
           kind: item.kind as "context" | "read" | "search" | "edit" | "command" | "thinking" | "verification",
           title: redactSensitiveText(item.title).slice(0, 300),
           ...(typeof item.detail === "string" ? { detail: redactSensitiveText(item.detail).slice(0, 2_000) } : {}),
+          ...(typeof item.memoryId === "string" && /^[a-f0-9]{64}$/.test(item.memoryId) ? { memoryId: item.memoryId } : {}),
           status: item.status as "complete" | "failed"
         }];
       }).slice(0, 200)

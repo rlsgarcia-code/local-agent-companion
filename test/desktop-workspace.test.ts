@@ -138,7 +138,10 @@ test("desktop state migrates a single model and persists role configuration", as
         previewUrls: ["http://127.0.0.1:43123/"],
         changes: [{ path: "src/check.ts", kind: "modified" }],
         commands: [{ title: "Executando testes", detail: "token=private", status: "complete" }],
-        activities: [{ kind: "verification", title: "Validando resultado", status: "complete" }]
+        activities: [
+          { kind: "verification", title: "Validando resultado", status: "complete" },
+          { kind: "read", title: "Arquivo lido", detail: "src/check.ts", status: "complete", memoryId: "a".repeat(64) },
+        ]
       }
     });
     await store.toggleThreadPinned(thread.id);
@@ -155,6 +158,7 @@ test("desktop state migrates a single model and persists role configuration", as
     assert.equal(snapshot.threads[0]?.messages[1]?.executionSteps?.[0]?.text, "Vou primeiro inspecionar o arquivo.");
     assert.equal(snapshot.threads[0]?.messages[1]?.decisionRequest?.options[0]?.label, "Testes");
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.changeCount, 2);
+    assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.activities[1]?.memoryId, "a".repeat(64));
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.previewUrls[0], "http://127.0.0.1:43123/");
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.changes[0]?.path, "src/check.ts");
     assert.equal(snapshot.threads[0]?.messages[1]?.outputs?.commands[0]?.title, "Executando testes");

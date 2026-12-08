@@ -432,3 +432,28 @@ Referência: [modelos e recuperação de conexão no LangChain](https://docs.lan
 - **Instalação Test.** `0.13.8.22` aberta e assinada localmente. Motor
   ativo com SHA-256 de manifesto
   `f2085480460af878cec212c880b276ea94ebf8f96f00a4ed9f275acc6baf6fb9`.
+
+### Atalhos das ações para a memória
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `2c2a32c`. O evento de uma leitura bem-sucedida
+  ganha o ID opcional do registro de memória depois da gravação. O vínculo
+  usa o identificador da chamada da ferramenta. Pesquisas web também recebem
+  vínculo quando o motor salva um registro, incluindo a pesquisa hospedada.
+- **Interface e contrato.** **Ver na memória** abre o registro diretamente
+  na atividade ao vivo ou no painel aberto pelo botão **Ações** da resposta.
+  O ID fica salvo com as atividades, incluindo a projeção reconstruída ao
+  retomar uma rodada. O trecho pode ser aberto antes de terminar a análise.
+  O modal aberto recebe a resposta salva ao fim da rodada. A consulta usa
+  apenas o motor local e o workspace autenticado. Registros apagados exibem
+  aviso ao abrir. Atividades antigas sem ID continuam disponíveis.
+- **Verificação.** O teste do motor associou a leitura recuperada após
+  reinício ao registro correto antes do evento terminal. O teste do desktop
+  verificou que o ID sobrevive ao reabrir o histórico. O Electron confirmou
+  o atalho em execução, a atualização do modal, o acesso pelo histórico e
+  a mensagem de registro removido, com dados simulados.
+- **Instalação Test.** `0.13.8.23` aberta e assinada localmente. O motor
+  ativo usa SHA-256 de manifesto
+  `f07590e7eccdc7f0c2adfe418eefb85f9f6b3694e8b1cf9cef5abecb24dab3b5`.
+
+Referência: [mensagens de ferramenta no LangChain](https://docs.langchain.com/oss/javascript/langchain/messages#tool-message).

@@ -168,6 +168,7 @@ async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
     // The observer replays this run from cursor zero, so rebuild the draft.
     let text = "";
     const steps: DesktopExecutionStep[] = [];
+    const activities = new Map<string, DesktopActivity>();
     const savePartial = () => store.replaceMessage(thread.id, {
       id: description.assistantMessageId, role: "assistant", text,
       createdAt: description.run.createdAt, status: "streaming", executionSteps: [...steps],
@@ -176,7 +177,10 @@ async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
       callbacks: {
         approval: requestApproval,
         humanInput: (request) => requestHumanInput(request, thread.id),
-        activity: (activity) => publish({ type: "activity", activity }),
+        activity: (activity) => {
+          activities.set(activity.id, { ...activities.get(activity.id), ...activity });
+          if (store.snapshot().activeThreadId === thread.id) publish({ type: "activity", activity });
+        },
         delta: (messageId, delta) => {
           text += delta;
           publish({ type: "assistant-delta", threadId: thread.id, messageId, delta });
@@ -197,6 +201,19 @@ async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
       },
       browserAction: (action) => contextBrowser.agentAction(action),
       complete: async ({ message, changes }) => {
+        if (activities.size) {
+          message.outputs = {
+            commandCount: 0,
+            changeCount: changes.length,
+            contextCount: 0,
+            previewUrls: [],
+            changes,
+            commands: [],
+            ...message.outputs,
+            activityCount: activities.size,
+            activities: savedActivityOutputs(activities),
+          };
+        }
         await store.replaceMessage(thread.id, message);
         publish({ type: "assistant-complete", threadId: thread.id, message, changes });
         publish({ type: "run-done", threadId: thread.id });
@@ -945,6 +962,18 @@ async function leaseSharedOpenAiCredential(targetClientId?: string): Promise<voi
   else await runtime.leaseCredential(OPENAI_CREDENTIAL_REFERENCE, key);
 }
 
+function savedActivityOutputs(activities: ReadonlyMap<string, DesktopActivity>): NonNullable<DesktopMessage["outputs"]>["activities"] {
+  return [...activities.values()]
+    .map((activity) => ({
+      kind: activity.kind,
+      title: redactSensitiveText(activity.title).slice(0, 300),
+      ...(activity.detail ? { detail: redactSensitiveText(activity.detail).slice(0, 2_000) } : {}),
+      ...(activity.memoryId ? { memoryId: activity.memoryId } : {}),
+      status: activity.status === "complete" ? "complete" as const : "failed" as const
+    }))
+    .slice(-200);
+}
+
 async function send(request: SendRequest): Promise<void> {
   const text = typeof request?.text === "string" ? request.text.trim() : "";
   if (!text) throw new Error("Write a request first.");
@@ -991,14 +1020,6 @@ async function send(request: SendRequest): Promise<void> {
       status: activity.status === "complete" ? "complete" as const : "failed" as const
     }))
     .slice(-100);
-  const activityOutputs = () => [...runActivities.values()]
-    .map((activity) => ({
-      kind: activity.kind,
-      title: redactSensitiveText(activity.title).slice(0, 300),
-      ...(activity.detail ? { detail: redactSensitiveText(activity.detail).slice(0, 2_000) } : {}),
-      status: activity.status === "complete" ? "complete" as const : "failed" as const
-    }))
-    .slice(-200);
   const visualContext = await contextBrowser.selectedPages();
   const browserContext = contextBrowser.snapshot();
   runApprovedScopes.clear();
@@ -1063,14 +1084,14 @@ async function send(request: SendRequest): Promise<void> {
     const completedMessage: DesktopMessage = {
       ...result.message,
       outputs: {
-        activityCount: result.message.outputs?.activityCount ?? 0,
+        activityCount: runActivities.size,
         commandCount: result.message.outputs?.commandCount ?? 0,
         changeCount: result.changes.length,
         contextCount: visualContext.length,
         previewUrls: contextSnapshot.tabs.filter((tab) => tab.kind === "local" && tab.status === "ready").map((tab) => tab.url).slice(0, 8),
         changes: result.changes,
         commands: commandOutputs(),
-        activities: activityOutputs()
+        activities: savedActivityOutputs(runActivities)
       }
     };
     await store.appendMessage(request.threadId, completedMessage);
@@ -1080,6 +1101,11 @@ async function send(request: SendRequest): Promise<void> {
       const preserved: DesktopMessage = {
         id: assistantMessageId, role: "assistant", status: "streaming",
         text: partialAssistantText, createdAt: Date.now(), executionSteps,
+        outputs: {
+          activityCount: runActivities.size, commandCount: commandOutputs().length,
+          changeCount: 0, contextCount: visualContext.length, previewUrls: [],
+          changes: [], commands: commandOutputs(), activities: savedActivityOutputs(runActivities),
+        },
       };
       await store.replaceMessage(request.threadId, preserved);
       publish({ type: "assistant-complete", threadId: request.threadId, message: preserved, changes: [] });
@@ -1106,7 +1132,7 @@ async function send(request: SendRequest): Promise<void> {
         previewUrls: contextBrowser.snapshot().tabs.filter((tab) => tab.kind === "local" && tab.status === "ready").map((tab) => tab.url).slice(0, 8),
         changes: [],
         commands: commandOutputs(),
-        activities: activityOutputs()
+        activities: savedActivityOutputs(runActivities)
       }
     };
     await store.appendMessage(request.threadId, failedMessage);

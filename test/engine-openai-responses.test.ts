@@ -283,6 +283,15 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);
     assert.equal(entry.sourceAnswer, sourceAnswer);
+    const events = reopened.snapshot(reg, sessionId).events.filter(event => event.runId === run.id);
+    const savedReading = events.find(event => event.type === "desktop.activity" &&
+      (event.data as { memoryId?: string }).memoryId === entry.id);
+    assert.ok(savedReading, "The live read must link to the persistent record");
+    assert.equal((savedReading.data as { id?: string }).id, call.call_id);
+    assert.equal((savedReading.data as { status?: string }).status, "complete");
+    const terminal = events.find(event => event.type === "run.state" &&
+      (event.data as { state?: string }).state === "completed");
+    assert.ok(terminal && savedReading.sequence < terminal.sequence);
     assert.ok(isolatedBody?.includes(fileContent));
     assert.ok(isolatedBody?.includes("Read the README."));
     assert.ok(!isolatedBody?.includes(answer));

@@ -132,6 +132,7 @@ export type DesktopActivityOutput = {
     | "verification";
   title: string;
   detail?: string;
+  memoryId?: string;
   status: "complete" | "failed";
 };
 
@@ -324,6 +325,7 @@ export type DesktopActivity = {
     | "verification";
   title: string;
   detail?: string;
+  memoryId?: string;
   status: "active" | "complete" | "failed";
   createdAt: number;
 };
