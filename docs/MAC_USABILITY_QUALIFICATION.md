@@ -118,3 +118,25 @@ ao agente macOS no motor; o gatilho de inspeção é opcional para outros client
   aprovados, um ignorado e zero falhas. Após o ajuste final de streaming,
   os 14 testes direcionados passaram, incluindo a marca dividida entre
   trechos. O smoke local de roteamento e os 42 testes de repositório passaram.
+
+### Arraste e a espera após leitura de arquivos
+
+Na execução das 10:34 no workspace `companion-platform`, a listagem
+retornou 470 bytes. As leituras completas chegaram a 42 KB cada. A última
+chamada acumulou 40.561 tokens e levou 5 minutos. A execução foi registrada
+como concluída às 10:41.
+
+A candidata Test `0.13.8.10` permite arrastar pelo cabeçalho da conversa e
+do painel lateral, preserva os cliques nos botões e mostra a etapa atual
+acima do compositor, com tempo desde a última atualização e atalho para o
+painel. O agente macOS Padrão recebe trechos de até 4.000 unidades UTF-16
+por leitura, com deslocamento para continuar. A leitura de arquivos
+usada por edição e outros consumidores continua integral.
+
+Foram aprovados 37 testes direcionados, incluindo a paginação de arquivos
+com caracteres Unicode. O ensaio Electron com eventos simulados verificou
+as regiões de arraste, cliques, tempo sem atualização e pausa para aprovação.
+O ensaio de leitura com Qwen real, em projeto descartável, terminou em 45,6 s.
+O smoke de roteamento e os 42 testes de repositório também passaram.
+O launcher instalado passa na verificação de assinatura local. SHA-256 do
+manifesto ativo `5ee6efcf8be6473e4e966b9fc60a9513166135fbca9eed390607ca055f0ee3d4`.

@@ -70,6 +70,12 @@
         </div>
 
         <section class="composer-wrap">
+          <div class="execution-status hidden" id="execution-status">
+            <span class="execution-status-dot" aria-hidden="true"></span>
+            <span class="execution-stage" id="execution-stage" role="status"></span>
+            <span class="execution-age" id="execution-age" aria-hidden="true"></span>
+            <button type="button" id="execution-details">Ver execução</button>
+          </div>
           <div class="workspace-run-recovery hidden" id="thread-workspace-binding">
             <p>Confirme o workspace desta conversa antiga para voltar a enviar mensagens.</p>
             <button id="bind-thread-workspace">Vincular pasta atual</button>

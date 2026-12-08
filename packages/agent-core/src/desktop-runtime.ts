@@ -65,6 +65,7 @@ import type {
 } from "../../contracts/src/desktop";
 import {
   readWorkspaceFile,
+  readWorkspaceFilePage,
   resolveWritablePath,
   searchWorkspace,
   listWorkspacePage,
@@ -641,17 +642,22 @@ function createWorkspaceTools(options: {
       },
     ),
     tool(
-      async ({ filePath }) => {
+      async ({ filePath, start }) => {
         options.signal.throwIfAborted();
-        const contents = await readWorkspaceFile(options.workspacePath, filePath);
+        const page = await readWorkspaceFilePage(options.workspacePath, filePath, start);
+        options.signal.throwIfAborted();
+        if (start > 0 && start >= page.total) throw new Error(`Offset outside the file; it contains ${page.total} UTF-16 code units.`);
         options.onRead();
-        return contents;
+        if (page.next === page.total && start === 0) return page.text;
+        return `File excerpt, UTF-16 offsets ${start}–${page.next} of ${page.total}.${page.next < page.total
+          ? ` Read more with start=${page.next} only if needed.` : " End of file."}\n\n${page.text}`;
       },
       {
         name: "read_file",
-        description: "Read one UTF-8 file inside the selected workspace.",
+        description: "Read a bounded excerpt of one UTF-8 file inside the selected workspace. Start at 0 and continue only if necessary. For an overview, use the relevant project documents and entry points, then answer once you have enough evidence.",
         schema: z.object({
           filePath: z.string().min(1).describe("Workspace-relative file path"),
+          start: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0).describe("UTF-16 offset. Use 0 or the next offset returned by this tool."),
         }),
       },
     ),

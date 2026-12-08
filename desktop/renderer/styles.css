@@ -142,6 +142,8 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .workspace-title > span { min-width: 0; }
 .workspace-header h1 { margin: 5px 0 0; font-size: 16px; font-weight: 580; letter-spacing: -.015em; }
 .workspace-header .eyebrow { margin: 0; }
+.workspace-header, .inspector-head { -webkit-app-region: drag; }
+.workspace-header button, .inspector-head button { -webkit-app-region: no-drag; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
 .icon-button, .model-button, .runtime-button, .web-toggle { border: 1px solid var(--line); background: var(--control-fill); cursor: pointer; }
 .icon-button { width: 34px; height: 34px; border-radius: 50%; color: var(--muted); }
@@ -246,6 +248,12 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .run-step p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 
 .composer-wrap { position: relative; z-index: 4; flex: 0 0 auto; padding: 0 clamp(22px, 5vw, 70px) 22px; background: linear-gradient(transparent, var(--bg) 18%); }
+.execution-status { display: flex; align-items: center; gap: 8px; max-width: 900px; min-height: 32px; margin: 0 auto 4px; font-size: 11px; color: var(--muted); }
+.execution-status-dot { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.execution-stage { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.execution-age { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.execution-status button { flex-shrink: 0; margin-left: auto; padding: 4px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--accent); font-size: inherit; cursor: pointer; }
+.execution-status button:hover { background: var(--accent-soft); }
 .workspace-run-recovery { max-width: 900px; margin: 0 auto 10px; padding: 11px 12px 11px 14px; display: flex; align-items: center; justify-content: space-between; gap: 18px; border: 1px solid var(--accent-line); border-radius: 12px; background: var(--surface-2); box-shadow: 0 12px 32px var(--shadow); }
 .workspace-run-recovery strong { display: block; margin-bottom: 3px; font-size: 11px; font-weight: 620; }
 .workspace-files-shortcut { margin-top: 6px; }

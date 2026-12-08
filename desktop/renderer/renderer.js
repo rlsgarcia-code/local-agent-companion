@@ -41,6 +41,7 @@ const el = Object.fromEntries([
   "thread-title", "refresh-button", "model-button", "model-label", "web-research-toggle", "settings-button", "conversation", "welcome", "prompt",
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
+  "execution-status", "execution-stage", "execution-age", "execution-details",
   "mode-control", "cancel-button", "send-button", "composer-hint", "attach-source", "composer-sources", "run-state", "run-pulse", "setup-panel", "setup-copy",
   "workspace-run-recovery", "workspace-run-title", "workspace-run-message", "open-workspace-run", "resume-workspace-run", "cancel-workspace-run",
   "thread-workspace-binding", "bind-thread-workspace", "workspace-files-shortcut",
@@ -72,6 +73,7 @@ document.getElementById("open-game-studio").addEventListener("click",async(event
 async function initialize() {
   applyUiPreferences();
   appState.snapshot = await window.companion.snapshot();
+  if (appState.snapshot.running) appState.lastProgressAt = Date.now();
   render();
   const contextObserver = new ResizeObserver(syncContextBounds);
   contextObserver.observe(el["context-browser-host"]);
@@ -251,7 +253,9 @@ function render(conversationEffect = null) {
 
 function renderComposerStatus() {
   const snapshot = appState.snapshot;
-  if (!snapshot || (!snapshot.running && !appState.sending)) return;
+  const active = Boolean(snapshot && (snapshot.running || appState.sending));
+  el["execution-status"].classList.toggle("hidden", !active);
+  if (!active) return;
   const waiting = snapshot.runState?.startsWith("awaiting_");
   const stage = ({
     awaiting_approval: "Aguardando sua aprovação",
@@ -262,9 +266,10 @@ function renderComposerStatus() {
     cancelling: "Interrompendo",
   })[snapshot.runState] || appState.activities.find((activity) => activity.status === "active")?.title
     || (snapshot.running ? "Agente trabalhando" : "Preparando o pedido");
-  const seconds = Math.max(0, Math.floor((Date.now() - appState.lastProgressAt) / 1000));
-  const hint = seconds >= 30 && !waiting ? `${stage} · ${seconds}s sem atualização` : stage;
-  if (el["composer-hint"].textContent !== hint) el["composer-hint"].textContent = hint;
+  const seconds = appState.lastProgressAt ? Math.max(0, Math.floor((Date.now() - appState.lastProgressAt) / 1000)) : 0;
+  const elapsed = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+  if (el["execution-stage"].textContent !== stage) el["execution-stage"].textContent = stage;
+  el["execution-age"].textContent = seconds >= 5 && !waiting ? `${elapsed} sem atualização` : "";
 }
 
 function renderComposerSources() {
@@ -1557,6 +1562,7 @@ el["new-thread"].addEventListener("click", async () => {
   } catch (error) { showError(error); }
 });
 el["workspace-files-shortcut"].addEventListener("click", () => setInspectorMode("files"));
+el["execution-details"].addEventListener("click", () => setInspectorMode("activity"));
 el["attach-source"].addEventListener("click", async () => {
   const threadId = appState.snapshot.activeThreadId;
   try {

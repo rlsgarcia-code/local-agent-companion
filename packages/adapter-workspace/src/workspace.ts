@@ -12,6 +12,7 @@ const MAX_FILE_BYTES = 1_500_000;
 const MAX_TREE_ENTRIES = 800;
 const DIRECTORY_PAGE_ENTRIES = 64;
 const DIRECTORY_PAGE_BYTES = 6_000;
+const FILE_PAGE_CHARACTERS = 4_000;
 const MAX_SEARCH_RESULTS = 120;
 const IGNORED_DIRECTORIES = new Set([
   ".git",
@@ -74,6 +75,16 @@ export async function readWorkspaceFile(
       "The requested file exceeds the 1.5 MB local reading limit.",
     );
   return readFile(target, "utf8");
+}
+
+/** Read a bounded excerpt for the model. Existing editor and write paths use the whole file. */
+export async function readWorkspaceFilePage(workspaceRoot: string, filePath: string, start: number) {
+  const text = await readWorkspaceFile(workspaceRoot, filePath);
+  if (start >= text.length) return { text: "", total: text.length, next: text.length };
+  let end = Math.min(start + FILE_PAGE_CHARACTERS, text.length);
+  const nextCodeUnit = text.charCodeAt(end);
+  if (nextCodeUnit >= 0xdc00 && nextCodeUnit <= 0xdfff) end--;
+  return { text: text.slice(start, end), total: text.length, next: end };
 }
 
 export async function writeWorkspaceFile(

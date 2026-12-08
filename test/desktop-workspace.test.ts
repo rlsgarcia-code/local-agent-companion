@@ -21,7 +21,7 @@ import { directOpenAiDesktopCatalog, reconcileHostedRoles } from "../desktop/pro
 import { formatDesktopIncompleteResult, formatDesktopRunFailure } from "../desktop/run-failure";
 import { DesktopStateStore } from "../desktop/state-store";
 import { LocalProcessManager } from "../src/process-manager";
-import { listWorkspacePage, readWorkspaceFile, resolveWritablePath, searchWorkspace, workspaceTree, writeWorkspaceFile } from "../desktop/workspace";
+import { listWorkspacePage, readWorkspaceFile, readWorkspaceFilePage, resolveWritablePath, searchWorkspace, workspaceTree, writeWorkspaceFile } from "../desktop/workspace";
 
 test("desktop workspace operations remain inside the selected project", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "local-companion-desktop-"));
@@ -35,6 +35,22 @@ test("desktop workspace operations remain inside the selected project", async ()
     assert.equal(await readFile(path.join(root, "src", "new.ts"), "utf8"), "export {};\n");
     await assert.rejects(resolveWritablePath(root, "../outside.ts"), /escapes/);
     await assert.rejects(resolveWritablePath(root, ".git/config"), /.git directory/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("model file excerpts keep Unicode intact and let the agent reach the end of a long file", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "companion-file-pages-"));
+  try {
+    const original = `${"a".repeat(3999)}🐉\nresto`;
+    await writeFile(path.join(root, "long.txt"), original);
+    const first = await readWorkspaceFilePage(root, "long.txt", 0);
+    const second = await readWorkspaceFilePage(root, "long.txt", first.next);
+    assert.equal(first.next, 3999);
+    assert.equal(first.text + second.text, original);
+    assert.equal(second.next, second.total);
+    assert.equal(await readWorkspaceFile(root, "long.txt"), original);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
