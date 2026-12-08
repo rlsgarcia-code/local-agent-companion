@@ -36,6 +36,7 @@ import { evaluateCommandPolicy } from "../../adapter-workspace/src/command-polic
 import {
   completionGateResult,
   createTaskCompletionMiddleware,
+  researchToolName,
   type TaskExecutionEvidence,
 } from "./task-completion";
 import { ReviewableFilesystemBackend } from "../../adapter-workspace/src/reviewable-backend";
@@ -161,7 +162,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       ...Object.fromEntries(Object.entries(options.modelContextWindows ?? {}).map(([alias, contextWindow]) =>
         [alias, { ...selectedProvider.modelProfiles?.[alias], contextWindow }])),
     } };
-    const providerModels = new ProviderModels(provider, options.credential, signal);
+    const providerModels = new ProviderModels(provider, options.credential, signal, "desktop");
     const tracker = new ChangeTracker(options.workspacePath);
     let observedRead = false;
     let approvalDenied = false;
@@ -272,6 +273,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         signal,
         onActivity: (title, detail) => activity("search", title, detail),
       });
+      const webResearchNames = webResearchTools.map(researchToolName).filter((name) => name !== undefined);
       const browserTools = createDesktopBrowserTools({
         configuration: options.browser,
         host: options.browserHost,
@@ -299,13 +301,13 @@ export class OllamaDesktopRuntime extends OllamaModels {
         workspaceAvailable: true,
         workspaceInspectionTools: new Set([
           "ask_user", "list_workspace", "read_file", "search_text", "ls", "glob", "grep",
-          ...webResearchTools.map(tool => tool.name).filter((name): name is string => typeof name === "string"),
+          ...webResearchNames,
           "browser_inspect",
         ]),
         availableTools: [
           ...workspaceTools.map(tool => tool.name),
           ...(options.agentRuntime === "deep" ? nativeDeepTools : []),
-          ...webResearchTools.map(tool => tool.name).filter((name): name is string => typeof name === "string"),
+          ...webResearchNames,
           ...browserTools.map(tool => tool.name),
           ...(options.capabilityProfile === "game-production" ? options.gameProduction?.catalog ?? [] : [])
             .filter(tool => options.mode !== "plan" || tool.effect === "read")
@@ -1261,7 +1263,12 @@ export function createDesktopModelRetry(signal?: AbortSignal) {
     initialDelayMs: 750,
     maxDelayMs: 2_000,
     jitter: true,
-    retryOn: () => !signal?.aborted,
+    retryOn: error => {
+      if (signal?.aborted) return false;
+      const { status, response } = error as Error & { status?: number; response?: { status?: number } };
+      const httpStatus = status ?? response?.status;
+      return httpStatus === undefined || httpStatus === 408 || httpStatus === 429 || httpStatus >= 500;
+    },
     onFailure: "error",
   });
 }

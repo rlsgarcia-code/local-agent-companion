@@ -158,3 +158,35 @@ erro HTTP 403 simulado, atualização manual e escolha explícita. A
 assinatura local e a versão do launcher instalado foram verificadas.
 A resposta da conta real da OpenAI permanece pendente: o processo estava
 aberto, mas a automação nativa não conseguiu identificar sua janela.
+
+### Ferramentas OpenAI no GPT‑6.2
+
+- **Objetivo e bloco:** permitir que o Companion macOS faça a investigação do
+  workspace, mostre a resposta em streaming e valide a entrega com o modelo
+  escolhido. Bloco principal `companion-macos`, com alteração no motor compartilhado.
+- **Fonte:** `fix/macos-usability`, base `dc9e051`. A mudança está em
+  `provider-models.ts`, `model-context.ts`, `desktop-runtime.ts` e
+  `task-completion.ts`, no pacote `agent-core`.
+- **Fronteira:** o GPT‑6.2 Sol e Astra, inclusive snapshots datados, usam a API
+  Responses no perfil macOS com OpenAI direta. O SDK oficial transmite chamadas,
+  resultados e JSON Schema. O checkpoint local preserva o raciocínio criptografado
+  entre chamadas, com `store: false`. A busca web nativa está disponível para
+  tarefas de leitura quando habilitada e usa a configuração de domínios do usuário.
+  O modelo escolhido, as permissões de ferramentas, os contratos de IPC e as rotas
+  dos demais perfis continuam sob as mesmas autoridades.
+- **Aceite automatizado:** o motor macOS padrão leu um README de fixture com
+  `read_file`, devolveu o resultado e o item de raciocínio à API simulada e
+  entregou texto em streaming. O avaliador utilizou JSON Schema. O mesmo teste
+  conferiu a ausência ou presença de `web_search` de acordo com o toggle. Um
+  teste confirmou que HTTP 400 encerra a tentativa. O smoke de LiteLLM e os 42
+  testes do repositório passaram.
+- **Instalação Test:** o launcher `0.13.8.12` foi aberto com assinatura local
+  verificada. O motor ativo reportou o SHA-256 de manifesto
+  `6db2c75821a1e862518774176302c44a536949f1e1d05d1b77276ba8a436c7ea`.
+  A instalação preservou o estado e guardou o launcher anterior para rollback.
+  O aceite com inferência de uma conta real da OpenAI está pendente.
+
+Referências: [migração do GPT‑6.2 para Responses](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.2-sol#migration-quickstart),
+[funções](https://developers.openai.com/api/docs/guides/function-calling),
+[estado da conversa](https://developers.openai.com/api/docs/guides/conversation-state) e
+[SDK oficial para Node.js](https://github.com/openai/openai-node).

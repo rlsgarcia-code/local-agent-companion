@@ -15,6 +15,13 @@ import { rejectedToolTurn } from "./tool-protocol-output";
 
 const evidenceRequirement = z.enum(["none", "workspace_read", "command_success", "live_preview"]).default("none");
 
+// LangChain client tools have a name, while hosted OpenAI web search has a type.
+export function researchToolName(tool: { name?: unknown; type?: unknown }): string | undefined {
+  if (typeof tool.name === "string") return tool.name;
+  if (tool.type === "web_search") return tool.type;
+  return undefined;
+}
+
 export const taskContractSchema = z.object({
   outcome: z.enum(["answer", "plan", "workspace_change", "game_project_change", "game_delivery", "execution", "uncertain"]),
   objective: z.string().min(1).max(1_000),
@@ -135,7 +142,11 @@ export function createTaskCompletionMiddleware(options: {
     stateSchema: gateStateSchema,
     wrapModelCall: (request, handler) => {
       if (!inspectionOnly(request.state.taskContract)) return handler(request);
-      return handler({ ...request, tools: request.tools.filter(tool => "name" in tool && typeof tool.name === "string" && options.workspaceInspectionTools!.has(tool.name)) });
+      const allowed = options.workspaceInspectionTools!;
+      return handler({ ...request, tools: request.tools.filter(tool => {
+        const name = researchToolName(tool);
+        return name !== undefined && allowed.has(name);
+      }) });
     },
     wrapToolCall: (request, handler) => {
       const call = request.toolCall;

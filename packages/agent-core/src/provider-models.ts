@@ -1,4 +1,4 @@
-import {ContextualChatCompletions,ContextualChatResponses} from './model-context';
+import {ContextualChatCompletions,ContextualChatResponses,StatelessChatResponses} from './model-context';
 import { withOfflineTokenCounting } from "./offline-token-count";
 import type { Registration, RunSpec } from "../../contracts/src/index";
 import { embeddingsBaseUrl, embeddingsUrl } from "./litellm";
@@ -57,10 +57,12 @@ export function validateProvider(
 // Match the pinned SDK's request deadline instead of Undici's shorter default
 // header/body inactivity limits. Per-call SDK/run aborts remain authoritative.
 const MODEL_REQUEST_TIMEOUT_MS = 10 * 60_000;
+// Direct OpenAI documents Responses for function tools on these exact families.
+const DESKTOP_OPENAI_RESPONSES_MODELS = /^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d{2}-\d{2})?$/i;
 
 export class ProviderModels {
   private readonly dispatchers = new Map<number, UndiciAgent>();
-  constructor(private readonly provider: ProviderSpec,private readonly credential:string|undefined,private readonly signal:AbortSignal) {
+  constructor(private readonly provider: ProviderSpec,private readonly credential:string|undefined,private readonly signal:AbortSignal, private readonly surface?: "desktop") {
     if(provider.corporateCa?.length) {
       if(provider.kind!=="litellm")throw new AgentError(errors.forbidden,"Corporate CA configuration belongs only to the configured LiteLLM provider.");
     }
@@ -86,14 +88,23 @@ export class ProviderModels {
     if(role==="vision" && profile.capabilities && !profile.capabilities.vision)
       throw new AgentError(errors.invalid,"Vision is not declared for the selected model alias.");
     const connection={endpoint:provider.endpoint,model:provider.roles[role]||provider.roles.executor,apiKey:this.credential||"ollama-local",authHeader:provider.authHeader};
-    const responses=provider.kind==="openai"&&options.webSearch===true || provider.kind==="litellm"&&resolveLiteLlmModelApi(connection.model,profile,connection.endpoint)==="responses";
+    const desktopResponses = this.surface === "desktop" && provider.kind === "openai"
+      && DESKTOP_OPENAI_RESPONSES_MODELS.test(alias);
+    const responses=desktopResponses || provider.kind==="openai"&&options.webSearch===true || provider.kind==="litellm"&&resolveLiteLlmModelApi(connection.model,profile,connection.endpoint)==="responses";
     const timeout = options.timeout ?? MODEL_REQUEST_TIMEOUT_MS;
     const dispatcher = this.dispatcher(timeout);
     const common={model:connection.model,apiKey:connection.apiKey,streaming,disableStreaming:!streaming,maxRetries:options.maxRetries ?? 0,timeout,
       configuration:{baseURL:responses?responsesBaseUrl(connection,connection.model):chatCompletionsBaseUrl(connection),
         ...(this.credential&&provider.authHeader!=="authorization"?{defaultHeaders:{[provider.authHeader]:this.credential}}:{}),
         fetch:gatewayFetch(responses?responsesUrl(connection,connection.model):chatCompletionsUrl(connection),provider.authHeader!=="authorization",dispatcher,this.signal)}};
-    return withOfflineTokenCounting(responses?new ContextualChatResponses(common,profile.contextWindow):new ContextualChatCompletions({...common,...chatCompletionsModelOptions(profile)},profile.contextWindow),connection.model);
+    if (desktopResponses) {
+      return withOfflineTokenCounting(new StatelessChatResponses({
+        ...common, zdrEnabled: true, modelKwargs: { include: ["reasoning.encrypted_content"] },
+      }, profile.contextWindow), alias);
+    }
+    if (responses)
+      return withOfflineTokenCounting(new ContextualChatResponses(common, profile.contextWindow), alias);
+    return withOfflineTokenCounting(new ContextualChatCompletions({ ...common, ...chatCompletionsModelOptions(profile) }, profile.contextWindow), alias);
   }
   embeddingOptions(model: string, endpoint?: string) {
     validateProvider({ providers: [this.provider.kind] } as Registration, { ...this.provider, endpoint: endpoint || this.provider.endpoint });

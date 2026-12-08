@@ -411,7 +411,7 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.doesNotMatch(main, /new OllamaRecommendationEngine/);
   assert.match(runtime, /providerModels\.model\("executor", true, \{ webSearch:/);
   assert.match(runtime, /providerModels\.model\("evaluator", false\)/);
-  assert.match(runtime, /availableTools:[\s\S]+webResearchTools\.map\(tool => tool\.name\)\.filter/);
+  assert.match(runtime, /availableTools: \[\s*[\s\S]+?\.\.\.webResearchNames/);
   assert.match(runtime, /options\.agentRuntime === "deep" && options\.modelRoles\.planner/);
   assert.doesNotMatch(runtime, /AbortSignal\.timeout\(90_000\)/);
   const models = await readFile(path.join(process.cwd(), "packages", "agent-core", "src", "ollama-models.ts"), "utf8");
@@ -653,6 +653,17 @@ test("desktop retries one failed model call through LangChain middleware and rep
   assert.equal(resets, 1);
   assert.deepEqual(activities.map((value) => value.status), ["active", "failed", "active", "complete"]);
   assert.notEqual(activities[0]?.id, activities[2]?.id);
+});
+
+test("desktop stops after a deterministic HTTP 400 from the model", async () => {
+  const retry = createDesktopModelRetry();
+  const error = Object.assign(new Error("Unsupported model request"), { status: 400 });
+  let calls = 0;
+  await assert.rejects(async () => retry.wrapModelCall!({} as never, (async () => {
+    calls += 1;
+    throw error;
+  }) as never), (actual) => actual === error);
+  assert.equal(calls, 1);
 });
 
 test("desktop failed messages preserve partial work and expose a redacted reason", () => {
