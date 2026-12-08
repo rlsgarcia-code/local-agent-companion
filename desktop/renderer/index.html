@@ -119,6 +119,7 @@
               <button class="active" data-inspector-mode="activity">EXECUÇÃO</button>
               <button data-inspector-mode="context">WEB <span id="context-count">0</span></button>
               <button data-inspector-mode="files">ARQUIVOS</button>
+              <button data-inspector-mode="memory">MEMÓRIA</button>
               <button class="hidden" data-inspector-mode="preview" id="preview-mode-button">PREVIEW <span id="preview-count">0</span></button>
               <button class="hidden" data-inspector-mode="changes" id="changes-mode-button">ALTERAÇÕES <span id="surface-changes-count">0</span></button>
               <button class="hidden" data-inspector-mode="commands" id="commands-mode-button">COMANDOS <span id="commands-count">0</span></button>
@@ -192,6 +193,22 @@
           <div class="workspace-tree" id="workspace-tree" role="tree" aria-label="Estrutura de pastas e arquivos"></div>
           <p class="workspace-tree-note">Clique para expandir pastas · clique duas vezes para abrir arquivos</p>
         </section>
+        <section class="workspace-memory-view hidden" id="workspace-memory-view" aria-label="Memória do workspace">
+          <header class="memory-controls">
+            <div class="memory-kinds" role="group" aria-label="Tipo de registro">
+              <button type="button" data-memory-kind="file" aria-pressed="true">Leituras de arquivos</button>
+              <button type="button" data-memory-kind="web" aria-pressed="false">Pesquisa web</button>
+            </div>
+            <div class="memory-filter">
+              <input id="memory-search" type="search" maxlength="500" placeholder="Filtrar memória" aria-label="Filtrar por arquivo, pergunta ou consulta">
+              <button type="button" id="memory-refresh" aria-label="Atualizar memória" title="Atualizar memória">↻</button>
+            </div>
+          </header>
+          <div class="memory-scroll">
+            <div id="memory-tree" aria-live="polite"></div>
+            <button id="memory-more" type="button" hidden>Carregar mais</button>
+          </div>
+        </section>
         <section class="surface-list hidden" id="surface-changes-view" aria-label="Arquivos alterados">
           <header><span class="section-label">RESULTADO LOCAL</span><h3>Arquivos alterados</h3><p>Arquivos observados na execução selecionada.</p></header>
           <div class="surface-list-body" id="surface-change-list"></div>
@@ -204,6 +221,21 @@
       </aside>
     </div>
 
+    <dialog id="memory-entry" class="memory-dialog" aria-labelledby="memory-entry-title">
+      <header>
+        <div><p id="memory-entry-meta"></p><h2 id="memory-entry-title"></h2></div>
+        <form method="dialog"><button type="submit" aria-label="Fechar registro" autofocus>×</button></form>
+      </header>
+      <section class="memory-entry-body">
+        <h3>Pergunta</h3>
+        <p id="memory-entry-question"></p>
+        <p id="memory-entry-query"></p>
+        <h3>Resposta da rodada</h3>
+        <div id="memory-entry-answer" class="message-markdown"></div>
+        <h3 id="memory-entry-source-label">Trecho lido</h3>
+        <pre id="memory-entry-excerpt"></pre>
+      </section>
+    </dialog>
     <div class="context-launcher hidden" id="context-launcher" role="menu" aria-label="Abrir painel lateral">
       <button type="button" data-context-destination="context" role="menuitem">
         <span class="launcher-icon launcher-web" aria-hidden="true"></span>
@@ -212,6 +244,10 @@
       <button type="button" data-context-destination="files" role="menuitem">
         <span class="launcher-icon launcher-files" aria-hidden="true"></span>
         <span><strong>Arquivos</strong><small>Pastas do workspace atual</small></span>
+      </button>
+      <button type="button" data-context-destination="memory" role="menuitem">
+        <span class="launcher-icon launcher-files" aria-hidden="true"></span>
+        <span><strong>Memória</strong><small>Leituras e pesquisas anteriores</small></span>
       </button>
     </div>
 

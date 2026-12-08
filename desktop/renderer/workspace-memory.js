@@ -1,0 +1,170 @@
+import { updateMarkdownContent } from "./message-markdown.ts";
+
+export function workspaceMemoryPanel(openLink) {
+  const panel = document.getElementById("workspace-memory-view");
+  const tree = document.getElementById("memory-tree");
+  const search = document.getElementById("memory-search");
+  const more = document.getElementById("memory-more");
+  const dialog = document.getElementById("memory-entry");
+  const switches = Array.from(panel.querySelectorAll("[data-memory-kind]"));
+  const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  let workspace = null;
+  let visible = false;
+  let kind = "file";
+  let items = [];
+  let cursor = null;
+  let generation = 0;
+  let timer;
+  let entryRequest = 0;
+  const expanded = new Set();
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function branch(parent, label, key, count) {
+    const details = element("details", "", "memory-branch");
+    details.open = expanded.has(key);
+    const summary = element("summary");
+    summary.append(element("span", label));
+    if (count !== undefined) summary.append(element("small", String(count)));
+    details.append(summary);
+    details.addEventListener("toggle", () => details.open ? expanded.add(key) : expanded.delete(key));
+    parent.append(details);
+    return details;
+  }
+
+  function render() {
+    tree.replaceChildren();
+    more.hidden = cursor === null;
+    if (!items.length) {
+      tree.append(element("p", search.value.trim() ? "Nenhum registro encontrado."
+        : kind === "file" ? "As leituras do agente aparecerão aqui." : "As pesquisas do agente aparecerão aqui.", "workspace-tree-message"));
+      return;
+    }
+    const groups = Map.groupBy(items, item => kind === "file" ? item.path : item.question);
+    const directories = new Map();
+    for (const [key, records] of Array.from(groups).sort(([a], [b]) => String(a).localeCompare(String(b), "pt-BR"))) {
+      if (kind === "web") {
+        const section = branch(tree, key, `web:${key}`, records.length);
+        section.append(...records.map(item => row(item, item.query || item.source)));
+        continue;
+      }
+      let parent = tree;
+      const parts = key.split("/");
+      const filename = parts.pop();
+      let directory = "";
+      for (const part of parts) {
+        directory += `/${part}`;
+        if (!directories.has(directory)) directories.set(directory, branch(parent, part, `folder:${directory}`));
+        parent = directories.get(directory);
+      }
+      const file = branch(parent, filename, `file:${key}`, records.length);
+      const questions = Map.groupBy(records, item => item.question);
+      for (const [question, readings] of questions) {
+        if (readings.length === 1) file.append(row(readings[0], question));
+        else {
+          const section = branch(file, question, `question:${key}:${question}`, readings.length);
+          section.append(...readings.map(item => row(item, item.query || item.source)));
+        }
+      }
+    }
+  }
+
+  function row(item, label) {
+    const button = element("button", "", "memory-reading");
+    button.type = "button";
+    button.title = label;
+    button.append(element("span", label), element("small", date.format(item.createdAt)));
+    button.addEventListener("click", async () => {
+      const requestedWorkspace = workspace;
+      const request = ++entryRequest;
+      try {
+        const entry = await window.companion.readWorkspaceMemory(item.id);
+        if (!entry || request !== entryRequest || !visible || requestedWorkspace !== workspace) return;
+        document.getElementById("memory-entry-title").textContent = entry.path || "Consulta web";
+        document.getElementById("memory-entry-meta").textContent = `${date.format(entry.createdAt)} · ${entry.source}`;
+        document.getElementById("memory-entry-question").textContent = entry.question;
+        document.getElementById("memory-entry-query").textContent = entry.query || "";
+        document.getElementById("memory-entry-source-label").textContent = entry.kind === "file" ? "Trecho lido" : "Fontes retornadas";
+        const excerpt = document.getElementById("memory-entry-excerpt");
+        excerpt.textContent = entry.excerpt || (entry.kind === "file" ? "Arquivo vazio." : "O provedor não retornou fontes para esta consulta.");
+        if (entry.truncated) excerpt.textContent += "\n\n[Trecho limitado para a memória]";
+        const answer = document.getElementById("memory-entry-answer");
+        if (entry.answer) updateMarkdownContent(answer, entry.answer);
+        else answer.textContent = "Nenhuma resposta foi registrada.";
+        if (!dialog.open) dialog.showModal();
+      } catch (error) {
+        if (requestedWorkspace === workspace) tree.prepend(element("p", error.message, "workspace-tree-message error"));
+      }
+    });
+    return button;
+  }
+
+  async function load(append = false) {
+    const request = ++generation;
+    more.disabled = true;
+    if (!append) tree.replaceChildren(element("p", "Carregando memória…", "workspace-tree-message"));
+    try {
+      if (!workspace) {
+        tree.replaceChildren(element("p", "Escolha um workspace para consultar a memória.", "workspace-tree-message"));
+        more.hidden = true;
+        return;
+      }
+      const page = await window.companion.listWorkspaceMemory({
+        kind, query: search.value, ...(append ? { before: cursor } : {}),
+      });
+      if (request !== generation) return;
+      items = append ? [...items, ...page.items] : page.items;
+      cursor = page.next;
+      render();
+    } catch (error) {
+      if (request !== generation) return;
+      more.hidden = true;
+      tree.replaceChildren(element("p", error.message, "workspace-tree-message error"));
+    } finally {
+      if (request === generation) more.disabled = false;
+    }
+  }
+
+  dialog.addEventListener("click", event => {
+    const link = event.target.closest("button.message-link");
+    if (!link) return;
+    dialog.close();
+    openLink(link);
+  });
+  for (const button of switches) button.addEventListener("click", () => {
+    kind = button.dataset.memoryKind;
+    for (const choice of switches) choice.setAttribute("aria-pressed", String(choice === button));
+    void load();
+  });
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (visible) void load(); }, 160);
+  });
+  more.addEventListener("click", () => { if (cursor !== null) void load(true); });
+  panel.querySelector("#memory-refresh").addEventListener("click", () => void load());
+
+  return {
+    show(nextVisible, nextWorkspace) {
+      panel.classList.toggle("hidden", !nextVisible);
+      if (workspace !== nextWorkspace) {
+        items = [];
+        cursor = null;
+        search.value = "";
+        expanded.clear();
+        if (dialog.open) dialog.close();
+        generation++;
+        entryRequest++;
+      }
+      const refresh = nextVisible && (!visible || workspace !== nextWorkspace);
+      workspace = nextWorkspace;
+      visible = nextVisible;
+      if (refresh) void load();
+    },
+    refresh() { if (visible) void load(); },
+  };
+}

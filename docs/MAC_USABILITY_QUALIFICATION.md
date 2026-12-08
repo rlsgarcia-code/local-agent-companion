@@ -259,3 +259,31 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
   A assinatura local do launcher Test `0.13.8.15` e o manifesto ativo do motor
   foram verificados. SHA-256
   `b5e426b8f05b7aa5746cef8bc5ef2f362f9c36fe2f890df8eb944a50a23f1103`.
+
+### Memória de leituras e pesquisas do workspace
+
+- **Objetivo e fonte:** bloco `companion-macos`, com motor e SDK compartilhados.
+  Branch `fix/macos-usability`, base `8712aa6`. A aba **Memória** organiza as
+  leituras por pasta, arquivo e pergunta, e as consultas Web por pergunta.
+- **Contrato:** `workspace.memory.list` filtra por tipo, caminho e palavras
+  e pagina por cursor. `workspace.memory.get` abre um registro. O serviço
+  delimita ambos pelo registro autenticado do workspace. A interface usa
+  IPC restrito à janela principal. As rotas são aditivas e exclusivas do Mac.
+- **Registro:** leituras de texto bem-sucedidas de `read_file` no Padrão e no
+  workspace do Deep, resultados SearXNG e consultas/fontes que a OpenAI
+  disponibiliza são gravados no SQLite local. A resposta concluída da rodada
+  é associada aos seus registros. O armazenamento deduplica por rodada e
+  chamada, limita os trechos a 24.000 unidades UTF-16 e a resposta a 64.000.
+  Arquivos reconhecidos como sensíveis são excluídos da memória. O histórico
+  começa na versão instalada e não reconstrói consultas antigas.
+- **Recuperação:** a ferramenta `recall_workspace_context` lista registros
+  e recupera detalhes por ID. O contexto da rodada recebe seis referências
+  recentes, com caminho ou consulta, pergunta e data. Os registros são
+  históricos, e o agente continua podendo ler e pesquisar com as permissões
+  existentes. A busca local não exige embeddings nem outra chamada ao provedor.
+- **Verificação:** testes do motor cobrem captura, associação da resposta,
+  reinício, deduplicação, paginação, isolamento e pesquisa web hospedada.
+  O ensaio Electron conferiu árvore, pesquisa, filtro e modal.
+- **Instalação Test:** `0.13.8.16` aberta e com assinatura local verificada.
+  SHA-256 do manifesto ativo
+  `44c17502be9a7c8c08fe72ae35b0808c747bc02f3964aacaa8be9e574bbeac52`.

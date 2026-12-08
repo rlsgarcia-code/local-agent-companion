@@ -3,6 +3,7 @@ import type {BaseChatModel} from '@langchain/core/language_models/chat_models';
 import type {ChatModelStreamEvent} from '@langchain/core/language_models/event';
 import type {OpenAI} from 'openai';
 import {modelContextWindow} from '../../contracts/src/model-context';
+import type {HostedWebObservation} from './workspace-memory';
 const declarations=new WeakMap<object,number>();
 export const declaredModelContextWindow=(model:BaseChatModel):number|undefined=>declarations.get(model);
 /** Override only the integration's public profiling getter. Calls, streams,
@@ -12,8 +13,31 @@ export class ContextualChatCompletions extends ChatOpenAICompletions{
  override get profile(){const window=declarations.get(this);return window===undefined?super.profile:{...super.profile,maxInputTokens:window};}
 }
 export class ContextualChatResponses extends ChatOpenAIResponses{
- constructor(fields:ConstructorParameters<typeof ChatOpenAIResponses>[0],window?:number){super(fields);if(window!==undefined)declarations.set(this,modelContextWindow.parse(window));}
+ constructor(fields:ConstructorParameters<typeof ChatOpenAIResponses>[0],window?:number,
+  private readonly onWebSearch?: (observation: HostedWebObservation) => void) {
+   super(fields);
+   if (window !== undefined) declarations.set(this, modelContextWindow.parse(window));
+ }
  override get profile(){const window=declarations.get(this);return window===undefined?super.profile:{...super.profile,maxInputTokens:window};}
+
+ override async *_streamChatModelEvents(
+   ...args: Parameters<ChatOpenAIResponses["_streamChatModelEvents"]>
+ ): AsyncGenerator<ChatModelStreamEvent> {
+   for await (const event of super._streamChatModelEvents(...args)) {
+     if (this.onWebSearch && event.event === "provider" && event.name === "response.output_item.done") {
+       const { item } = event.payload as OpenAI.Responses.ResponseOutputItemDoneEvent;
+       if (item.type === "web_search_call" && item.status === "completed") {
+         const action = item.action;
+         const queries = action.type === "search" ? action.queries ?? (action.query ? [action.query] : [])
+           : action.type === "find_in_page" ? [action.pattern] : [];
+         const sources = action.type === "search" ? action.sources?.map(source => source.url) ?? []
+           : action.url ? [action.url] : [];
+         this.onWebSearch({ id: item.id, queries, sources });
+       }
+     }
+     yield event;
+   }
+ }
 }
 
 /** The pinned LangChain v3 stream exposes encrypted reasoning as provider events.

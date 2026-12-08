@@ -1,3 +1,4 @@
+import { workspaceMemoryPanel } from "./workspace-memory.js";
 import { updateMarkdownContent } from "./message-markdown.ts";
 
 const appState = {
@@ -73,6 +74,7 @@ const el = Object.fromEntries([
   "approval-modal", "approval-title", "approval-detail", "approval-guidance", "approval-auto-note", "deny-approval", "approve-for-me", "allow-approval", "toast"
 ].map((id) => [id, document.getElementById(id)]));
 
+const memoryPanel = workspaceMemoryPanel(openMessageLink);
 initialize().catch(showError);
 document.getElementById("open-game-studio").addEventListener("click",async(event)=>{const button=event.currentTarget;button.disabled=true;try{await window.companion.openGameStudio();}catch(error){showError(error);}finally{button.disabled=false;}});
 
@@ -186,6 +188,7 @@ function handleEvent(event) {
   }
   if (event.type === "run-done") {
     appState.snapshot.running = false;
+    memoryPanel.refresh();
     readerAnchorLocked = false;
     appState.approvalQueue = [];
     if (appState.approval) {
@@ -269,6 +272,7 @@ function render(conversationEffect = null) {
     context: activeContext?.title || "Páginas e pesquisa",
     preview: activeContext?.title || "Preview local",
     files: snapshot.workspacePath ? basename(snapshot.workspacePath) : "Arquivos do workspace",
+    memory: "Memória do workspace",
     changes: `${appState.selectedOutputs?.changeCount ?? appState.changes.length} arquivo${(appState.selectedOutputs?.changeCount ?? appState.changes.length) === 1 ? "" : "s"}`,
     commands: "Auditoria de comandos"
   };
@@ -1218,9 +1222,11 @@ function renderContext() {
   const active = context.tabs.find((tab) => tab.id === context.activeTabId);
   const browserVisible = appState.inspectorOpen && ["context", "preview"].includes(appState.inspectorMode);
   const filesVisible = appState.inspectorOpen && appState.inspectorMode === "files";
+  const memoryVisible = appState.inspectorOpen && appState.inspectorMode === "memory";
+  memoryPanel.show(memoryVisible, appState.snapshot.workspacePath);
   const shell = document.querySelector(".app-shell");
   shell.classList.toggle("context-mode", browserVisible || filesVisible);
-  shell.classList.toggle("surface-wide", browserVisible || filesVisible);
+  shell.classList.toggle("surface-wide", browserVisible || filesVisible || memoryVisible);
   document.querySelector(".inspector").classList.toggle("preview-mode", appState.inspectorMode === "preview");
   document.querySelectorAll("[data-inspector-mode]").forEach((button) => {
     button.classList.toggle("active", button.dataset.inspectorMode === appState.inspectorMode);
@@ -1230,11 +1236,11 @@ function renderContext() {
   el["workspace-files-view"].classList.toggle("hidden", !filesVisible);
   el["surface-changes-view"].classList.toggle("hidden", appState.inspectorMode !== "changes");
   el["commands-view"].classList.toggle("hidden", appState.inspectorMode !== "commands");
-  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files"].includes(appState.inspectorMode)));
+  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files", "memory"].includes(appState.inspectorMode)));
   el["context-button"].setAttribute("aria-expanded", String(appState.contextLauncherOpen));
   el["context-launcher"].classList.toggle("hidden", !appState.contextLauncherOpen);
-  el["privacy-title"].textContent = filesVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
-  el["privacy-copy"].textContent = filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
+  el["privacy-title"].textContent = filesVisible || memoryVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
+  el["privacy-copy"].textContent = memoryVisible ? "Leituras e pesquisas deste workspace." : filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
     ? "O contexto usado na resposta é enviado à OpenAI."
     : "Projeto e conversas permanecem neste Mac.";
   el["context-count"].textContent = String(context.tabs.length);
@@ -1596,7 +1602,7 @@ function applyUiPreferences() {
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(savedWidth)}px`);
   }
   const savedMode = localStorage.getItem("companion.inspectorMode");
-  if (["activity", "context", "preview", "files", "changes", "commands"].includes(savedMode)) appState.inspectorMode = savedMode;
+  if (["activity", "context", "preview", "files", "memory", "changes", "commands"].includes(savedMode)) appState.inspectorMode = savedMode;
   document.querySelectorAll("[data-theme]").forEach((button) => button.classList.toggle("active", button.dataset.theme === theme));
 }
 
@@ -1782,7 +1788,10 @@ el["context-close"].addEventListener("click", () => { appState.inspectorOpen = f
 document.querySelectorAll("[data-inspector-mode]").forEach((button) => button.addEventListener("click", () => setInspectorMode(button.dataset.inspectorMode, appState.selectedOutputs)));
 el.conversation.addEventListener("click", (event) => {
   const link = event.target.closest("button.message-link");
-  if (!link) return;
+  if (link) openMessageLink(link);
+});
+
+function openMessageLink(link) {
   const { linkKind, linkTarget } = link.dataset;
   if (linkKind === "web") {
     void openInspectorSurface("context", linkTarget).catch(showError);
@@ -1794,7 +1803,7 @@ el.conversation.addEventListener("click", (event) => {
   } else {
     showError("Selecione o workspace desta conversa para abrir o arquivo.");
   }
-});
+}
 el["context-open-form"].addEventListener("submit", (event) => {
   event.preventDefault();
   const value = el["context-input"].value.trim();

@@ -9,7 +9,7 @@ import type {
   DesktopSnapshot,
   DesktopModelSettingsInput,
   PullProgress,
-  SendRequest
+  SendRequest, WorkspaceMemoryEntry, WorkspaceMemoryPage, WorkspaceMemoryQuery
 } from "./contracts";
 import type { DesktopWorkspaceDirectory } from "./workspace-browser";
 
@@ -23,6 +23,10 @@ const api = {
   chooseTextSources: (threadId: string): Promise<Array<{ name: string; text: string }>> =>
     ipcRenderer.invoke("companion:choose-text-sources", threadId),
   listWorkspaceDirectory: (relativePath = ""): Promise<DesktopWorkspaceDirectory> => ipcRenderer.invoke("companion:workspace-list", relativePath),
+  listWorkspaceMemory: (query: WorkspaceMemoryQuery): Promise<WorkspaceMemoryPage> =>
+    ipcRenderer.invoke("companion:workspace-memory-list", query),
+  readWorkspaceMemory: (id: string): Promise<WorkspaceMemoryEntry | null> =>
+    ipcRenderer.invoke("companion:workspace-memory-get", { id }),
   openWorkspaceFile: (relativePath: string): Promise<void> => ipcRenderer.invoke("companion:workspace-open-file", relativePath),
   setModelContextWindow:(alias:string,tokens:number|null):Promise<DesktopSnapshot>=>ipcRenderer.invoke("companion:set-model-context-window",alias,tokens),
   setModel: (model: string): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-model", model),

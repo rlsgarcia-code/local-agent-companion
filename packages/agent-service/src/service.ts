@@ -1,3 +1,8 @@
+import { WorkspaceMemory } from "./workspace-memory";
+import { workspaceMemoryQuery, workspaceMemoryRead } from "../../contracts/src/workspace-memory";
+import { redactSensitiveText } from "../../agent-core/src/redaction";
+import { isSensitiveWorkspacePath } from "../../adapter-workspace/src/sensitive-files";
+import { resolveReadablePath } from "../../adapter-workspace/src/workspace";
 import {contextWorkingBudget,type ModelContextWindows} from '../../contracts/src/model-context';
 import { createHash, randomUUID } from "node:crypto";
 import type { InstalledAdapter, InstalledToolInvocation, InstalledToolReconciliation } from "../../agent-core/src/installed-adapter";
@@ -5,6 +10,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { contentHash, canonical } from "../../contracts/src/identity";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import { mkdirSync, chmodSync, existsSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import {
@@ -109,6 +115,7 @@ export class AgentService {
   private readonly transfers: Transfers;
   private readonly goals: Goals;
   private readonly memory: ProductMemory;
+  private readonly workspaceMemory: WorkspaceMemory;
   private readonly models: Models;
   private readonly games: GameProjects;
   private readonly gameProduction: GameProduction;
@@ -139,6 +146,7 @@ export class AgentService {
     this.transfers = new Transfers(store);
     this.goals = new Goals(store);
     this.memory = new ProductMemory(store);
+    this.workspaceMemory = new WorkspaceMemory(store);
     this.models = new Models(store, directory);
     this.games = new GameProjects(store, (reg, file) => {
       const transfer = this.transfers.get(reg, file.transferId);
@@ -1194,6 +1202,13 @@ export class AgentService {
           remaining ? "awaiting_reconciliation" : "awaiting_host",
         );
       }
+      case "workspace.memory.list":
+      case "workspace.memory.get":
+        if (reg.product !== "companion-mac")
+          throw new AgentError(errors.forbidden, "Workspace reading memory belongs to the desktop product.");
+        return method === "workspace.memory.list"
+          ? this.workspaceMemory.list(reg, workspaceMemoryQuery.parse(p))
+          : this.workspaceMemory.get(reg, workspaceMemoryRead.parse(p).id);
       case "memory.list":
         z.object({}).strict().parse(p);
         return this.memory.list(reg);
@@ -1264,12 +1279,32 @@ export class AgentService {
     const resumes = Object.fromEntries(this.humanInputs(reg, run.id, "answered").flatMap((input) =>
       input.response ? [[input.interruptId, input.response]] : []));
     const requireCheckpoint = Boolean(this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND (status IN ('started','completed','reconciled','interrupted_read') OR id LIKE 'input:%') LIMIT 1").get(run.id));
+    const question = "profile" in spec ? spec.spec.userQuestion ?? spec.spec.request.split("\n\nUser-selected sources.", 1)[0]! : "";
+    const cleanMemoryText = (value: string) => redactSensitiveText(value, this.secrets(reg));
+    const recordMemory = (key: string, record: Parameters<WorkspaceMemory["record"]>[3]) => {
+      if (this.closed || controller.signal.aborted) return;
+      try {
+        this.workspaceMemory.record(reg, run.id, key, {
+          ...record, question: cleanMemoryText(question),
+          excerpt: cleanMemoryText(record.excerpt),
+          ...(record.query ? { query: cleanMemoryText(record.query) } : {}),
+        });
+      } catch { /* Optional history cannot turn a completed read into an execution failure. */ }
+    };
     let execute: Promise<unknown>;
     try { execute = "profile" in spec
       ? this.desktop(reg).run({
           ...spec.spec,
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
+          ...(reg.workspace ? { workspaceMemory: {
+            list: (query: Parameters<WorkspaceMemory["list"]>[1]) => this.workspaceMemory.list(reg, query),
+            get: (id: string) => this.workspaceMemory.get(reg, id),
+            recordHostedSearch: ({ id, queries, sources }: import("../../agent-core/src/workspace-memory").HostedWebObservation) => {
+              recordMemory(`hosted-web:${id}`, { kind: "web", source: "OpenAI Web Search", question,
+                query: queries.join("\n"), excerpt: sources.join("\n") });
+            },
+          } } : {}),
           completedReadReceipts: () => (this.store.db.prepare(`SELECT i.tool,r.value FROM receipts r
             JOIN operation_identities i ON i.id=r.id WHERE r.namespace=? AND r.run=? AND r.status='completed'
             AND i.tool IN (?, ?, ?) ORDER BY r.rowid DESC LIMIT 64`)
@@ -1282,8 +1317,46 @@ export class AgentService {
             reconciliations,
             resumes,
             requireCheckpoint,
-            operation: (id, tool, args, perform) => gameAgentDefinition(tool) ? perform() :
-              this.operation(reg, run, id, tool, args, perform, "note", isDesktopWorkspaceRead(reg, spec, tool)),
+            operation: async (id, tool, args, perform) => {
+              if (gameAgentDefinition(tool)) return perform();
+              const result = await this.operation(reg, run, id, tool, args, perform, "note", isDesktopWorkspaceRead(reg, spec, tool));
+              const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string } } });
+              const reply = data?.value?.data;
+              if (data?.kind !== "tool-message" || reply?.status === "error") return result;
+              const blocks: unknown[] = Array.isArray(reply?.content) ? reply.content : [];
+              const text = typeof reply?.content === "string" ? reply.content : blocks.flatMap(block => {
+                const part = block as { type?: unknown; text?: unknown } | null;
+                return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
+              }).join("\n");
+              if (!text && typeof reply?.content !== "string") return result;
+              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; start?: unknown; offset?: unknown };
+              if (tool === "read_file" && reg.workspace) {
+                const deepPath = input?.file_path ?? input?.path;
+                const requested = spec.spec.agentRuntime === "deep"
+                  ? typeof deepPath === "string" && deepPath.startsWith("/workspace/") && deepPath.slice(11)
+                  : input?.filePath;
+                if (typeof requested === "string" && requested && isSensitiveWorkspacePath(requested)) {
+                  this.store.saveReceipt(reg, run.id, `private:${run.id}:memory-sensitive-read`, "configuration", true);
+                } else if (typeof requested === "string" && requested) {
+                  const paths = await Promise.all([realpath(reg.workspace), resolveReadablePath(reg.workspace, requested)]).catch(() => undefined);
+                  if (paths) {
+                    const [root, resolved] = paths;
+                    const relative = path.relative(root, resolved).split(path.sep).join("/");
+                    if (isSensitiveWorkspacePath(relative)) {
+                      this.store.saveReceipt(reg, run.id, `private:${run.id}:memory-sensitive-read`, "configuration", true);
+                    } else if (relative && !relative.startsWith("../") && !path.isAbsolute(relative)) {
+                      const offset = spec.spec.agentRuntime === "deep" ? input.offset : input.start;
+                      const unit = spec.spec.agentRuntime === "deep" ? "linhas" : "UTF-16";
+                      recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
+                        ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
+                    }
+                  }
+                }
+              } else if (tool === "web_search" && typeof input?.query === "string") {
+                recordMemory(id, { kind: "web", question, query: input.query, source: "SearXNG", excerpt: text });
+              }
+              return result;
+            },
           },
           gameProduction: spec.spec.capabilityProfile === "game-production"
             ? this.gamePort(reg, run, spec.spec.mode)
@@ -1398,6 +1471,14 @@ export class AgentService {
                 reason: "The executor did not return a goal evidence evaluation. Saved work requires explicit continuation.",
               });
               this.goals.evaluate(reg, spec.goalId, run.id, evaluation);
+            }
+            if ("profile" in spec) {
+              const response = (result as { message?: { text?: string; status?: string } })?.message;
+              if (response?.status === "complete" && typeof response.text === "string" &&
+                  !this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`)) {
+                try { this.workspaceMemory.complete(reg, run.id, cleanMemoryText(response.text)); }
+                catch { /* Keep the run result available if memory recording fails. */ }
+              }
             }
             this.store.updateRun(reg, run.id, "completed", {
               result: Buffer.byteLength(JSON.stringify(result)) > 512 * 1024

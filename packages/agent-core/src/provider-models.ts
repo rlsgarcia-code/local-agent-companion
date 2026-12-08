@@ -1,3 +1,4 @@
+import type { HostedWebObservation } from "./workspace-memory";
 import {ContextualChatCompletions,ContextualChatResponses,StatelessChatResponses} from './model-context';
 import { withOfflineTokenCounting } from "./offline-token-count";
 import type { Registration, RunSpec } from "../../contracts/src/index";
@@ -78,7 +79,7 @@ export class ProviderModels {
     }
     return dispatcher;
   }
-  model(role:"executor"|"planner"|"evaluator"|"advisor"|"vision"="executor",streaming=role==="executor", options: { timeout?: number; maxRetries?: number; requiresTools?: boolean; webSearch?: boolean } = {}) {
+  model(role:"executor"|"planner"|"evaluator"|"advisor"|"vision"="executor",streaming=role==="executor", options: { timeout?: number; maxRetries?: number; requiresTools?: boolean; webSearch?: boolean; onWebSearch?: (observation: HostedWebObservation) => void } = {}) {
     const provider=this.provider;
     const alias=provider.roles[role]||provider.roles.executor;
     const profile=provider.modelProfiles?.[alias] ?? (alias===provider.roles.executor ? provider.profile??{} : {});
@@ -97,13 +98,16 @@ export class ProviderModels {
       configuration:{baseURL:responses?responsesBaseUrl(connection,connection.model):chatCompletionsBaseUrl(connection),
         ...(this.credential&&provider.authHeader!=="authorization"?{defaultHeaders:{[provider.authHeader]:this.credential}}:{}),
         fetch:gatewayFetch(responses?responsesUrl(connection,connection.model):chatCompletionsUrl(connection),provider.authHeader!=="authorization",dispatcher,this.signal)}};
+    const includeSearchSources = options.webSearch && options.onWebSearch ? ["web_search_call.action.sources"] : [];
     if (desktopResponses) {
       return withOfflineTokenCounting(new StatelessChatResponses({
-        ...common, zdrEnabled: true, modelKwargs: { include: ["reasoning.encrypted_content"] },
-      }, profile.contextWindow), alias);
+        ...common, zdrEnabled: true, modelKwargs: { include: ["reasoning.encrypted_content", ...includeSearchSources] },
+      }, profile.contextWindow, options.onWebSearch), alias);
     }
     if (responses)
-      return withOfflineTokenCounting(new ContextualChatResponses(common, profile.contextWindow), alias);
+      return withOfflineTokenCounting(new ContextualChatResponses({
+        ...common, ...(includeSearchSources.length ? { modelKwargs: { include: includeSearchSources } } : {}),
+      }, profile.contextWindow, options.onWebSearch), alias);
     return withOfflineTokenCounting(new ContextualChatCompletions({ ...common, ...chatCompletionsModelOptions(profile) }, profile.contextWindow), alias);
   }
   embeddingOptions(model: string, endpoint?: string) {

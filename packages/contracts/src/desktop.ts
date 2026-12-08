@@ -51,6 +51,7 @@ export const desktopRunSpec = z
       })
       .passthrough(),
     request: z.string().min(1).max(1_000_000),
+    userQuestion: z.string().min(1).max(1_000_000).optional(),
     workspacePath: z.string().max(4096),
     modelRoles,
     provider: providerSpec.optional(),
@@ -435,6 +436,7 @@ export type DesktopRuntimeRunOptions = {
   capabilityProfile?: DesktopCapabilityProfile;
   thread: DesktopThread;
   request: string;
+  userQuestion?: string;
   workspacePath: string;
   modelRoles: OllamaRoleConfiguration;
   provider?: ProviderSpec;
@@ -468,3 +470,5 @@ export type DesktopRuntimeRunResult = {
   message: DesktopMessage;
   changes: DesktopChange[];
 };
+
+export * from "./workspace-memory";

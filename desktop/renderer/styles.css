@@ -651,3 +651,32 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 #model-context-form select { grid-column: 1 / -1; }
 #model-context-form :disabled { opacity: .55; cursor: default; }
 #model-context-status { font-size: 12px; line-height: 1.5; margin: 0; }
+
+.workspace-memory-view { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; background: var(--surface); }
+.memory-controls { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.memory-kinds, .memory-filter { display: flex; gap: 6px; align-items: center; }
+.memory-kinds button, .memory-filter button, #memory-more { padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+.memory-kinds button[aria-pressed="true"] { color: var(--text); background: var(--accent-soft); border-color: var(--accent-line); }
+.memory-filter { margin-top: 10px; }
+.memory-filter input { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 11px; }
+.memory-scroll { overflow: auto; padding: 8px 12px 16px; }
+.memory-branch > summary { display: list-item; padding: 7px 5px; border-radius: 6px; cursor: pointer; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+.memory-branch > summary:hover, .memory-reading:hover { background: var(--hover-fill); }
+.memory-branch > summary small { margin-left: 8px; color: var(--quiet); }
+.memory-branch > :not(summary) { margin-left: 12px; }
+.memory-reading { width: calc(100% - 12px); display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 7px 6px; border: 0; border-radius: 6px; text-align: left; background: transparent; color: var(--text); font-size: 11px; cursor: pointer; }
+.memory-reading span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-reading small { flex: none; color: var(--muted); }
+#memory-more { margin: 12px 5px 0; }
+.memory-dialog { width: min(760px, calc(100vw - 48px)); max-height: 82vh; padding: 0; color: var(--text); border: 1px solid var(--line-strong); border-radius: 15px; background: var(--surface); box-shadow: 0 24px 80px var(--shadow); }
+.memory-dialog::backdrop { background: rgba(0, 0, 0, .48); }
+.memory-dialog header { position: sticky; top: 0; display: flex; justify-content: space-between; gap: 12px; align-items: start; padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.memory-dialog header h2 { margin: 5px 0 0; font-size: 17px; overflow-wrap: anywhere; }
+.memory-dialog header p { margin: 0; font-size: 11px; color: var(--muted); }
+.memory-dialog header button { border: 0; border-radius: 6px; background: var(--surface-2); color: var(--text); cursor: pointer; font-size: 16px; }
+.memory-entry-body { padding: 16px 20px 22px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.memory-entry-body h3 { margin: 16px 0 6px; font-size: 12px; }
+.memory-entry-body h3:first-child { margin-top: 0; }
+.memory-entry-body p { margin: 0; white-space: pre-wrap; }
+.memory-entry-body pre { background: var(--bg); padding: 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+#memory-entry-query { color: var(--muted); }

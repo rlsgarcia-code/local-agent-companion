@@ -89,10 +89,14 @@ for (const webEnabled of [false, true]) {
       { type: "response.completed", response: responseBody("read", [reasoning, call]) },
     ), sse);
 
+    const search = { id: "ws_fixture", type: "web_search_call", status: "completed", action: {
+      type: "search", queries: ["fixture topic"], sources: [{ type: "url", url: "https://example.org/fixture" }],
+    } };
     const answer = "O ponto de entrada é src/application.ts.";
     const message = outputMessage("answer", answer);
     reply(eventStream(
       { type: "response.created", response: responseBody("answer", []) },
+      ...(webEnabled ? [{ type: "response.output_item.done", output_index: 1, item: search }] : []),
       { type: "response.output_item.added", output_index: 0, item: { ...message, content: [], status: "in_progress" } },
       { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: message.id, delta: answer },
       { type: "response.output_item.done", output_index: 0, item: message },
@@ -105,11 +109,16 @@ for (const webEnabled of [false, true]) {
     try {
       const deltas: string[] = [];
       const modelActivities: string[] = [];
+      const webObservations: unknown[] = [];
       const result = await runtime.run({
         thread: { id: "fixture", title: "Arquitetura", messages: [], createdAt: 1, updatedAt: 1 },
         request: "Explique a arquitetura deste projeto e indique por onde começar.",
         workspacePath: directory, modelRoles: provider.roles, provider, credential: "fixture-key",
         webResearch: webResearchConfiguration.parse({ enabled: webEnabled, allowedDomains: ["example.org"] }),
+        workspaceMemory: {
+          list: () => ({ items: [], next: null }), get: () => null,
+          recordHostedSearch: (observation) => webObservations.push(observation),
+        },
         dockerSandboxEnabled: false, mode: "plan", agentRuntime: "standard",
         assistantMessageId: "answer", contextPages: [], openPreview: async () => assert.fail("No preview"),
         callbacks: { approval: async () => assert.fail("No approval"), activity: ({ title, detail }) => {
@@ -125,10 +134,14 @@ for (const webEnabled of [false, true]) {
       agent.assertNoPendingInterceptors();
       assert.equal(requests.length, 4);
       assert.deepEqual(requests.map(request => request.stream), [false, true, true, false]);
+      assert.deepEqual(webObservations, webEnabled ? [
+        { id: "ws_fixture", queries: ["fixture topic"], sources: ["https://example.org/fixture"] },
+      ] : []);
       for (const request of requests) {
         assert.equal(request.model, model);
         assert.equal(request.store, false);
-        assert.deepEqual(request.include, ["reasoning.encrypted_content"]);
+        assert.deepEqual(request.include, ["reasoning.encrypted_content",
+          ...(webEnabled && request.stream ? ["web_search_call.action.sources"] : [])]);
         for (const field of ["temperature", "top_p", "reasoning_effort", "previous_response_id"])
           assert.equal(field in request, false, field);
       }
@@ -138,6 +151,7 @@ for (const webEnabled of [false, true]) {
         }, { type: "json_schema", name });
       const tools = requests[1]?.tools ?? [];
       assert.ok(tools.some(tool => tool.type === "function" && tool.name === "read_file"));
+      assert.ok(tools.some(tool => tool.type === "function" && tool.name === "recall_workspace_context"));
       const web = tools.find(tool => tool.type === "web_search");
       assert.deepEqual(web, webEnabled ? {
         type: "web_search", search_context_size: "medium", filters: { allowed_domains: ["example.org"] },
@@ -204,7 +218,7 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     await before.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
     const run = await before.dispatch(reg, "desktop.start", { sessionId, key: "exact-run", spec: {
       thread: { id: "fixture", title: "Read", messages: [], createdAt: 1, updatedAt: 1 },
-      request: "Read the README.", workspacePath: directory, modelRoles: provider.roles, provider: providerWithLease,
+      request: "Read the README with private source attachments.", userQuestion: "Read the README.", workspacePath: directory, modelRoles: provider.roles, provider: providerWithLease,
       dockerSandboxEnabled: false, mode: "review", agentRuntime: "standard",
       assistantMessageId: "answer", contextPages: [],
     } }, "fixture") as import("../packages/contracts/src/index").Run;
@@ -251,6 +265,16 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
       item.call_id === call.call_id && item.output?.includes(fileContent)));
     assert.equal(reopened.runs(reg, sessionId).length, 1);
     assert.equal(reopened.workspaceStatus(reg.workspace).busy, false);
+    const records = await after.dispatch(reg, "workspace.memory.list", { kind: "file", path: "README.md" }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryPage;
+    assert.equal(records.items.length, 1);
+    const entry = await after.dispatch(reg, "workspace.memory.get", { id: records.items[0]!.id }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryEntry;
+    assert.equal(entry.question, "Read the README.");
+    assert.equal(entry.excerpt, fileContent);
+    assert.equal(entry.answer, answer);
+    const foreign = { ...reg, workspace: path.join(directory, "other") };
+    assert.equal(await after.dispatch(foreign, "workspace.memory.get", { id: entry.id }, "fixture"), null);
+    await assert.rejects(after.dispatch({ ...reg, product: "companion-vscode" },
+      "workspace.memory.list", {}, "fixture"), /belongs to the desktop product/);
     agent.assertNoPendingInterceptors();
   } finally {
     await before.close();
