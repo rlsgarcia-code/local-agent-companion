@@ -39,7 +39,7 @@ if (explicitOutput) await mkdir(output);
 else await rm(output, { recursive: true, force: true });
 await mkdir(path.join(output, "renderer"), { recursive: true });
 
-const [mainBuild] = await Promise.all([
+const [mainBuild, rendererBuild] = await Promise.all([
   esbuild.build({
     entryPoints: ["desktop/main.ts"],
     outfile: path.join(output, "main.cjs"),
@@ -52,6 +52,16 @@ const [mainBuild] = await Promise.all([
     metafile: true,
     plugins: [installedSdkPlugin],
     logLevel: "info"
+  }),
+  esbuild.build({
+    entryPoints: ["desktop/renderer/renderer.js"],
+    outfile: path.join(output, "renderer", "renderer.js"),
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    sourcemap: true,
+    metafile: true,
+    logLevel: "info",
   }),
   esbuild.build({
     entryPoints: ["desktop/preload.ts"],
@@ -77,13 +87,14 @@ if (inputs.some((name) => /packages\/(?:client-ts|contracts)\/src/.test(name))) 
 if (inputs.some((name) => /node_modules\/(?:langchain|deepagents|@langchain)\//.test(name))) {
   throw new Error("The Mac client contains an agent runtime. Keep execution inside the shared engine.");
 }
-await writeFile(path.join(output, "dependencies.json"), JSON.stringify({ inputs }, null, 2) + "\n");
-await generateThirdPartyNotices({ metafile: mainBuild.metafile,additionalPackages:["playwright-core"], outputDirectory: path.join(output, "licenses") });
+await writeFile(path.join(output, "dependencies.json"), JSON.stringify({ inputs, rendererInputs: Object.keys(rendererBuild.metafile.inputs) }, null, 2) + "\n");
+await generateThirdPartyNotices({ metafile: { inputs: { ...mainBuild.metafile.inputs, ...rendererBuild.metafile.inputs } }, additionalPackages:["playwright-core"], outputDirectory: path.join(output, "licenses") });
 await cp("node_modules/playwright-core",path.join(output,"node_modules/playwright-core"),{recursive:true,filter:(source)=>!source.split(path.sep).includes("types")&&!source.split(path.sep).includes("bin")});
 await cp("packages/game-studio-ui",path.join(output,"game-studio"),{recursive:true});
 await copyGameModelRuntime(path.join(output,"game-model-runtime"));
 
-await cp("desktop/renderer", path.join(output, "renderer"), { recursive: true });
+for (const file of ["index.html", "styles.css"])
+  await copyFile(path.join("desktop", "renderer", file), path.join(output, "renderer", file));
 await cp("ops/searxng", path.join(output, "ops", "searxng"), { recursive: true });
 await copyFile("desktop/assets/icon.png", path.join(output, "icon.png"));
 await copyFile("LICENSE", path.join(output, "LICENSE"));

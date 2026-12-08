@@ -1,3 +1,5 @@
+import { updateMarkdownContent } from "./message-markdown.ts";
+
 const appState = {
   snapshot: null,
   activities: [],
@@ -37,6 +39,8 @@ let conversationPinnedToBottom = true;
 let readerAnchorLocked = false;
 let unseenConversationUpdates = 0;
 const countedUnseenMessages = new Set();
+const renderedMessageText = new WeakMap();
+let pendingStreamFrame = 0;
 
 const el = Object.fromEntries([
   "thread-list", "thread-search", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
@@ -132,7 +136,8 @@ function handleEvent(event) {
     draft.id = event.messageId;
     draft.text += event.delta;
     appState.draftMessages.set(event.threadId, draft);
-    conversationEffect = { type: "stream", messageId: event.messageId };
+    scheduleStreamRender();
+    return;
   }
   if (event.type === "assistant-step") {
     const draft = appState.draftMessages.get(event.threadId);
@@ -189,6 +194,25 @@ function handleEvent(event) {
     }
   }
   render(conversationEffect);
+}
+
+function scheduleStreamRender() {
+  if (pendingStreamFrame) return;
+  pendingStreamFrame = requestAnimationFrame(() => {
+    pendingStreamFrame = 0;
+    const thread = appState.snapshot.threads.find((candidate) => candidate.id === appState.snapshot.activeThreadId);
+    const draft = thread && appState.draftMessages.get(thread.id);
+    if (!draft) return;
+    const effect = { type: "stream", messageId: draft.id };
+    const article = el.conversation.querySelector(`.message[data-message-id="${CSS.escape(draft.id)}"]`);
+    if (article) {
+      updateMessageElement(article, draft);
+      applyConversationEffect(effect);
+    } else {
+      renderConversation(thread, effect);
+    }
+    renderComposerStatus();
+  });
 }
 
 function render(conversationEffect = null) {
@@ -713,7 +737,12 @@ function updateMessageElement(article, message) {
   const nextLabel = message.role === "user" ? "VOCÊ" : message.status === "streaming" ? "COMPANION · RESPONDENDO" : "COMPANION";
   const nextText = message.text || (message.status === "streaming" ? "Pensando…" : "");
   if (label.textContent !== nextLabel) label.textContent = nextLabel;
-  if (content.textContent !== nextText) content.textContent = nextText;
+  const formatted = message.role === "assistant" && Boolean(message.text);
+  if (renderedMessageText.get(content) === nextText && content.classList.contains("message-markdown") === formatted) return;
+  renderedMessageText.set(content, nextText);
+  content.classList.toggle("message-markdown", formatted);
+  if (formatted) updateMarkdownContent(content, nextText);
+  else content.textContent = nextText;
 }
 
 function conversationIsNearBottom() {
@@ -759,7 +788,7 @@ function applyConversationEffect(effect) {
     });
     return;
   }
-  if (effect.type === "stream") {
+  if (effect.type === "stream" || effect.type === "complete") {
     if (conversationPinnedToBottom && !readerAnchorLocked) {
       requestAnimationFrame(() => { el.conversation.scrollTop = el.conversation.scrollHeight; });
     } else if (!countedUnseenMessages.has(effect.messageId)) {
@@ -1736,6 +1765,21 @@ document.addEventListener("keydown", (event) => {
 });
 el["context-close"].addEventListener("click", () => { appState.inspectorOpen = false; appState.contextLauncherOpen = false; render(); });
 document.querySelectorAll("[data-inspector-mode]").forEach((button) => button.addEventListener("click", () => setInspectorMode(button.dataset.inspectorMode, appState.selectedOutputs)));
+el.conversation.addEventListener("click", (event) => {
+  const link = event.target.closest("button.message-link");
+  if (!link) return;
+  const { linkKind, linkTarget } = link.dataset;
+  if (linkKind === "web") {
+    void openInspectorSurface("context", linkTarget).catch(showError);
+    return;
+  }
+  const thread = appState.snapshot.threads.find((candidate) => candidate.id === appState.snapshot.activeThreadId);
+  if (linkKind === "workspace" && thread?.workspacePath && thread.workspacePath === appState.snapshot.workspacePath) {
+    void openWorkspaceFile(linkTarget);
+  } else {
+    showError("Selecione o workspace desta conversa para abrir o arquivo.");
+  }
+});
 el["context-open-form"].addEventListener("submit", (event) => {
   event.preventDefault();
   const value = el["context-input"].value.trim();

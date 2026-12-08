@@ -566,6 +566,7 @@
     "esbuild": "0.25.12",
     "js-tiktoken": "1.0.21",
     "langchain": "^1.5.16",
+    "marked": "18.1.1",
     "openai": "7.33.0",
     "playwright-core": "^1.58.2",
     "pngjs": "7.0.0",

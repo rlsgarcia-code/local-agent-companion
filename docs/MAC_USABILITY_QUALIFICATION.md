@@ -190,3 +190,23 @@ Referências: [migração do GPT‑6.2 para Responses](https://developers.openai
 [funções](https://developers.openai.com/api/docs/guides/function-calling),
 [estado da conversa](https://developers.openai.com/api/docs/guides/conversation-state) e
 [SDK oficial para Node.js](https://github.com/openai/openai-node).
+
+### Formatação da resposta em streaming
+
+- **Objetivo e bloco:** renderizar Markdown durante a geração e nas respostas
+  salvas do Companion macOS. Base `0e19122` em `fix/macos-usability`.
+- **Apresentação:** títulos, listas, tabelas, ênfase e código usam o mesmo
+  estilo durante e após a geração. A atualização de texto é agrupada por quadro
+  e reaproveita os blocos já exibidos. As tabelas largas rolam dentro da resposta.
+- **Fronteira:** apresentação em `desktop/renderer/`. O build inclui o parser e
+  sua licença MIT. HTML do modelo é exibido como texto e imagens do modelo
+  não carregam recursos. Links exigem clique e usam os fluxos existentes de
+  Arquivos e Web. O motor e os contratos de execução usam o mesmo artefato.
+- **Verificação:** testes do parser cobrem tabela, código incompleto, HTML
+  e destinos de links. O ensaio Electron com eventos simulados conferiu o
+  Markdown enquanto o indicador de resposta estava ativo, a transição para
+  a resposta final, links e leitura em modo escuro e na janela estreita em
+  modo claro.
+- **Instalação Test:** o launcher `0.13.8.13` foi instalado e aberto, com
+  assinatura local verificada. O processo do motor permaneceu ativo e a
+  execução que aguardava reconciliação foi preservada.

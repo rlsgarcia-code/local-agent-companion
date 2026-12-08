@@ -11,6 +11,7 @@
   --muted: #aeaeb2;
   --quiet: #7d7d83;
   --accent: #0a84ff;
+  --message-link: #77baff;
   --accent-ink: #ffffff;
   --accent-soft: rgba(10, 132, 255, .14);
   --accent-line: rgba(10, 132, 255, .48);
@@ -41,6 +42,7 @@ html[data-theme="light"] {
   --muted: #6e6e73;
   --quiet: #8e8e93;
   --accent: #007aff;
+  --message-link: #005dc3;
   --accent-ink: #ffffff;
   --accent-soft: rgba(0, 122, 255, .11);
   --accent-line: rgba(0, 122, 255, .42);
@@ -199,7 +201,36 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .message.user { margin-left: auto; max-width: 680px; }
 .message.user .message-content { background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; }
 .message.assistant { padding-left: 18px; border-left: 2px solid var(--accent); }
-.message.assistant.streaming .message-content::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: -.15em; background: var(--accent); animation: blink 1s step-end infinite; }
+.message-markdown { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.message-markdown > * { margin: 0 0 .85em; }
+.message-markdown > :last-child { margin-bottom: 0; }
+.message-markdown :is(h1, h2, h3, h4, h5, h6) { line-height: 1.3; font-weight: 650; letter-spacing: -.024em; }
+.message-markdown h1 { font-size: 1.45em; }
+.message-markdown h2 { font-size: 1.25em; }
+.message-markdown h3 { font-size: 1.1em; }
+.message-markdown :is(h4, h5, h6) { font-size: 1em; }
+.message-markdown :is(ul, ol) { padding-inline-start: 1.55em; }
+.message-markdown li + li { margin-top: .25em; }
+.message-markdown li > p { margin: 0; }
+.message-markdown li > :is(ul, ol) { margin-top: .3em; }
+.message-markdown blockquote { border-inline-start: 2px solid var(--line-strong); color: var(--muted); padding-inline-start: 12px; }
+.message-markdown blockquote > :last-child { margin-bottom: 0; }
+.message-markdown hr { border: 0; border-top: 1px solid var(--line-strong); }
+.message-markdown strong { font-weight: 650; }
+.message-markdown code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; border-radius: 4px; background: var(--surface-2); padding: 2px 4px; }
+.message-markdown pre { padding: 11px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); overflow: auto; }
+.message-markdown pre code { padding: 0; background: transparent; line-height: 1.55; overflow-wrap: normal; }
+.message-link { display: inline; background: none; color: var(--message-link); border: 0; padding: 0; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 60%, transparent); text-underline-offset: .16em; overflow-wrap: anywhere; cursor: pointer; }
+.message-link:hover { text-decoration-color: currentColor; }
+.message-table { max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.message-table table { width: 100%; min-width: 28ch; border-collapse: collapse; font-size: .92em; line-height: 1.5; }
+.message-table th, .message-table td { padding: 8px 10px; vertical-align: top; }
+.message-table :is(th, td):not([align]) { text-align: start; }
+.message-table th { overflow-wrap: normal; background: var(--surface-2); font-weight: 620; }
+.message-table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--line); }
+.message-table tbody tr { border-top: 1px solid var(--line); }
+.message.assistant.streaming .message-content:not(:has(> :is(p, h1, h2, h3, h4, h5, h6):last-child))::after,
+.message.assistant.streaming .message-markdown > :is(p, h1, h2, h3, h4, h5, h6):last-child::after { content: ""; display: inline-block; width: 2px; height: .92em; margin-left: 3px; vertical-align: -.12em; border-radius: 1px; background: var(--accent); animation: blink 1s step-end infinite; }
 .message.failed { border-left-color: var(--danger); }
 .message-outputs { display: flex; flex-wrap: wrap; gap: 7px; max-width: 790px; margin: -18px auto 30px; padding-left: 20px; }
 .message-outputs button { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
