@@ -209,6 +209,8 @@
               <input id="memory-search" type="search" maxlength="500" placeholder="Filtrar memória" aria-label="Filtrar por arquivo, pergunta ou consulta">
               <button type="button" id="memory-refresh" aria-label="Atualizar memória" title="Atualizar memória">↻</button>
             </div>
+            <button type="button" class="memory-clear" id="memory-clear" disabled>Limpar memória…</button>
+            <p class="memory-status hidden" id="memory-status" role="status"></p>
           </header>
           <div class="memory-scroll">
             <div id="memory-tree" aria-live="polite"></div>
@@ -252,6 +254,10 @@
           <pre id="memory-entry-excerpt"></pre>
         </details>
       </section>
+      <footer class="memory-entry-actions">
+        <p id="memory-entry-error" class="memory-status hidden" role="alert"></p>
+        <button type="button" id="memory-delete">Apagar registro…</button>
+      </footer>
     </dialog>
     <div class="context-launcher hidden" id="context-launcher" role="menu" aria-label="Abrir painel lateral">
       <button type="button" data-context-destination="context" role="menuitem">

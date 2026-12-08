@@ -409,3 +409,26 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
   `b6096f38d39a7319fab4a731da1a99d92bb791770f03c2eb1c3957ce787d23c9`.
 
 Referência: [modelos e recuperação de conexão no LangChain](https://docs.langchain.com/oss/javascript/langchain/models#connection-resilience).
+
+### Gestão da memória do workspace
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `da45502`. A árvore mostra a pergunta de cada
+  leitura com data e hora. A posição do trecho continua nos detalhes da fonte.
+- **Operações.** `workspace.memory.delete` apaga um registro pelo ID e
+  `workspace.memory.clear` limpa leituras e pesquisas web do workspace
+  autenticado. O motor remove as respostas específicas associadas e mantém
+  a síntese de uma rodada enquanto algum registro dessa rodada ainda existir.
+  As operações usam transação, recusam workspaces ocupados e preservam
+  conversas, arquivos do projeto e recibos de execução.
+- **Interface.** A janela principal pede confirmação nativa e confere o
+  workspace escolhido antes da ação. **Apagar registro** fica no modal.
+  **Limpar memória** vale para os dois tipos de memória e todos os registros,
+  mesmo com filtro ou paginação. A ferramenta do agente continua só de leitura.
+- **Verificação.** O teste do motor cobriu isolamento, remoção de respostas,
+  limpeza idempotente e proteção de rodadas ativas. O Electron verificou
+  dois registros com a mesma pergunta, cancelamento, exclusão individual
+  e limpeza das duas categorias com filtro ativo, usando registros simulados.
+- **Instalação Test.** `0.13.8.22` aberta e assinada localmente. Motor
+  ativo com SHA-256 de manifesto
+  `f2085480460af878cec212c880b276ea94ebf8f96f00a4ed9f275acc6baf6fb9`.

@@ -69,6 +69,22 @@ export class WorkspaceMemory {
       ON CONFLICT(run) DO NOTHING`).run(run, answer.slice(0, 64_000), namespace(reg), run);
   }
 
+  remove(reg: Registration, id?: string): { deleted: number } {
+    if (!reg.workspace || reg.product !== "companion-mac") return { deleted: 0 };
+    const scope = namespace(reg);
+    const target = id === undefined ? "namespace=?" : "namespace=? AND id=?";
+    const args = id === undefined ? [scope] : [scope, id];
+    return this.store.db.transaction(() => {
+      this.store.db.prepare(`DELETE FROM workspace_memory_source_answers
+        WHERE id IN (SELECT id FROM workspace_memory WHERE ${target})`).run(...args);
+      const { changes } = this.store.db.prepare(`DELETE FROM workspace_memory WHERE ${target}`).run(...args);
+      this.store.db.prepare(`DELETE FROM workspace_memory_answers AS a
+        WHERE a.run IN (SELECT id FROM runs WHERE namespace=?)
+        AND NOT EXISTS (SELECT 1 FROM workspace_memory m WHERE m.run=a.run)`).run(scope);
+      return { deleted: changes };
+    })();
+  }
+
   list(reg: Registration, query: WorkspaceMemoryQuery): WorkspaceMemoryPage {
     if (!reg.workspace || reg.product !== "companion-mac") return { items: [], next: null };
     const clauses = ["namespace = ?"];

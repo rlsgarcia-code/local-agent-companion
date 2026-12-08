@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { AgentService } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
 import { WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
 import { analyzeFileMemory, createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
+import type { WorkspaceMemoryPage } from "../packages/contracts/src/workspace-memory";
 import type { Registration } from "../packages/contracts/src/index";
 
 test("workspace memory indexes captured reads and research once, supports paging and keeps history workspace-scoped", async () => {
@@ -87,4 +92,51 @@ test("file memory analyzes each receipt in isolation and persists an answer per 
     assert.deepEqual(memory.unansweredFileReads(reg, run.id), []);
     assert.equal(memory.get(reg, id)?.answer, "Shared architecture");
   } finally { store.close(); }
+});
+
+test("memory deletion removes associated answers, preserves other workspaces and protects active runs", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "companion-memory-delete-"));
+  const store = new Store(path.join(directory, "metadata.sqlite"));
+  const service = new AgentService(store, directory);
+  try {
+    const reg: Registration = { id: "fixture", product: "companion-mac", profile: "default",
+      workspace: path.join(directory, "project"), providers: ["ollama"], hostTools: [] };
+    const other = { ...reg, id: "other", workspace: path.join(directory, "other") };
+    const session = store.createSession(reg, "Save memory");
+    const { run } = store.start(reg, session.id, "one", {});
+    const secondSession = store.createSession(other, "Other workspace");
+    const otherRun = store.start(other, secondSession.id, "one", {}).run;
+    const memory = new WorkspaceMemory(store);
+    const reading = { kind: "file" as const, path: "docs/README.md", question: "Onde começa?", source: "read_file", excerpt: "Start here." };
+    memory.record(reg, run.id, "file", reading);
+    memory.record(reg, run.id, "web", { kind: "web", question: "Qual a documentação?",
+      query: "example", source: "SearXNG", excerpt: "https://example.org" });
+    memory.record(other, otherRun.id, "file", reading);
+    const list = await service.dispatch(reg, "workspace.memory.list", { kind: "file" }, "fixture") as WorkspaceMemoryPage;
+    const id = list.items[0]!.id;
+    assert.equal(memory.claimFileRead(reg, run.id, id), true);
+    memory.completeFileRead(reg, run.id, id, "Comece pela introdução.");
+    memory.complete(reg, run.id, "Resposta conjunta.");
+    memory.complete(other, otherRun.id, "Resposta em outra pasta.");
+    await assert.rejects(service.dispatch(reg, "workspace.memory.clear", {}, "fixture"), /Conclua ou cancele/);
+    store.updateRun(reg, run.id, "completed");
+    store.updateRun(other, otherRun.id, "completed");
+    assert.deepEqual(await service.dispatch(other, "workspace.memory.delete", { id }, "fixture"), { deleted: 0 });
+    await assert.rejects(service.dispatch({ ...reg, product: "companion-vscode" }, "workspace.memory.clear", {}, "fixture"), /desktop workspace/);
+    assert.deepEqual(await service.dispatch(reg, "workspace.memory.delete", { id }, "fixture"), { deleted: 1 });
+    assert.equal(memory.get(reg, id), null);
+    assert.equal(memory.claimFileRead(reg, run.id, id), false);
+    assert.equal(store.db.prepare("SELECT 1 FROM workspace_memory_source_answers WHERE id=?").get(id), undefined);
+    const [remaining] = memory.list(reg, {}).items;
+    assert.equal(memory.get(reg, remaining!.id)?.answer, "Resposta conjunta.");
+    assert.deepEqual(await service.dispatch(reg, "workspace.memory.clear", {}, "fixture"), { deleted: 1 });
+    assert.deepEqual(await service.dispatch(reg, "workspace.memory.clear", {}, "fixture"), { deleted: 0 });
+    assert.deepEqual(memory.list(reg, {}), { items: [], next: null });
+    assert.equal(store.db.prepare("SELECT 1 FROM workspace_memory_answers WHERE run=?").get(run.id), undefined);
+    assert.equal(memory.list(other, {}).items.length, 1);
+    assert.equal(store.run(reg, run.id).state, "completed");
+  } finally {
+    await service.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

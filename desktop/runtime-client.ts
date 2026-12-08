@@ -201,7 +201,7 @@ export class OllamaDesktopRuntime {
     ]);
     return { ...status, version: info.version };
   }
-  async workspaceMemory(workspace: string, method: "list" | "get", input: unknown) {
+  async workspaceMemory(workspace: string, method: "list" | "get" | "delete" | "clear", input: unknown) {
     return (await this.connect(workspace)).call(`workspace.memory.${method}`, input);
   }
   async workspaceStatus(workspace = ""): Promise<DesktopWorkspaceRunStatus> {

@@ -28,6 +28,8 @@ const api = {
     ipcRenderer.invoke("companion:workspace-memory-list", query),
   readWorkspaceMemory: (id: string): Promise<WorkspaceMemoryEntry | null> =>
     ipcRenderer.invoke("companion:workspace-memory-get", { id }),
+  removeWorkspaceMemory: (selection: { id: string } | "workspace"): Promise<{ deleted: number } | null> =>
+    ipcRenderer.invoke("companion:workspace-memory-remove", selection),
   openWorkspaceFile: (relativePath: string): Promise<void> => ipcRenderer.invoke("companion:workspace-open-file", relativePath),
   setModelContextWindow:(alias:string,tokens:number|null):Promise<DesktopSnapshot>=>ipcRenderer.invoke("companion:set-model-context-window",alias,tokens),
   setModel: (model: string): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:set-model", model),

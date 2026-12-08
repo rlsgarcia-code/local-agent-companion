@@ -1,3 +1,4 @@
+import { workspaceMemoryRead } from "./contracts";
 import {modelContextWindow} from '@companion/client-sdk/contracts';
 import { needsDesktopRecovery } from "./recovery";
 import { randomUUID } from "node:crypto";
@@ -355,6 +356,29 @@ function registerIpc(): void {
       return result;
     });
   }
+  ipcMain.handle("companion:workspace-memory-remove", async (event, input: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("Janela não autorizada.");
+    const id = input === "workspace" ? undefined : workspaceMemoryRead.parse(input).id;
+    const workspace = store.snapshot().workspacePath;
+    if (!workspace) throw new Error("Escolha um workspace.");
+    if (runtime.running || acceptingRequest) throw new Error("Aguarde o fim da execução para apagar a memória.");
+
+    const result = await dialog.showMessageBox(window!, {
+      type: "warning",
+      title: id ? "Apagar registro da memória" : "Limpar memória do workspace",
+      message: id ? "Apagar este registro da memória?" : "Apagar toda a memória deste workspace?",
+      detail: id
+        ? path.basename(workspace)
+        : `Workspace: ${workspace}
+Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas. A escolha vale para todos os registros, inclusive os que estão fora do filtro.`,
+      buttons: ["Cancelar", id ? "Apagar registro" : "Limpar memória"],
+      defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (result.response !== 1 || store.snapshot().workspacePath !== workspace) return null;
+    if (runtime.running || acceptingRequest) throw new Error("Aguarde o fim da execução para apagar a memória.");
+    return runtime.workspaceMemory(workspace, id ? "delete" : "clear", id ? { id } : {});
+  });
   ipcMain.handle("companion:workspace-open-file", async (event, relativePath: unknown) => {
     if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("Janela não autorizada.");
     const filePath = await resolveDesktopWorkspaceFile(store.snapshot().workspacePath, relativePath);

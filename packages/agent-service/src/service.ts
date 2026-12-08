@@ -1209,6 +1209,17 @@ export class AgentService {
         return method === "workspace.memory.list"
           ? this.workspaceMemory.list(reg, workspaceMemoryQuery.parse(p))
           : this.workspaceMemory.get(reg, workspaceMemoryRead.parse(p).id);
+      case "workspace.memory.delete":
+      case "workspace.memory.clear": {
+        if (reg.product !== "companion-mac" || !reg.workspace)
+          throw new AgentError(errors.forbidden, "Workspace reading memory belongs to the desktop workspace.");
+        if (this.store.workspaceStatus(reg.workspace).busy)
+          throw new AgentError(errors.conflict, "Conclua ou cancele a execução deste workspace antes de apagar a memória.");
+        if (method === "workspace.memory.delete")
+          return this.workspaceMemory.remove(reg, workspaceMemoryRead.parse(p).id);
+        z.object({}).strict().parse(p);
+        return this.workspaceMemory.remove(reg);
+      }
       case "memory.list":
         z.object({}).strict().parse(p);
         return this.memory.list(reg);

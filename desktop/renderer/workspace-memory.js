@@ -8,6 +8,10 @@ export function workspaceMemoryPanel(openLink) {
   const dialog = document.getElementById("memory-entry");
   const roundDetails = document.getElementById("memory-entry-round");
   const sourceDetails = document.getElementById("memory-entry-source-details");
+  const clearButton = document.getElementById("memory-clear");
+  const deleteButton = document.getElementById("memory-delete");
+  const status = document.getElementById("memory-status");
+  const entryError = document.getElementById("memory-entry-error");
   const switches = Array.from(panel.querySelectorAll("[data-memory-kind]"));
   const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
   let workspace = null;
@@ -18,6 +22,8 @@ export function workspaceMemoryPanel(openLink) {
   let generation = 0;
   let timer;
   let entryRequest = 0;
+  let currentEntry = null;
+  let deleting = false;
   const expanded = new Set();
 
   function element(tag, text, className) {
@@ -65,14 +71,7 @@ export function workspaceMemoryPanel(openLink) {
         parent = directories.get(directory);
       }
       const file = branch(parent, filename, `file:${key}`, records.length);
-      const questions = Map.groupBy(records, item => item.question);
-      for (const [question, readings] of questions) {
-        if (readings.length === 1) file.append(row(readings[0], question));
-        else {
-          const section = branch(file, question, `question:${key}:${question}`, readings.length);
-          section.append(...readings.map(item => row(item, item.query || item.source)));
-        }
-      }
+      file.append(...records.map(item => row(item, item.question.trim() || "Leitura do arquivo")));
     }
   }
 
@@ -87,6 +86,8 @@ export function workspaceMemoryPanel(openLink) {
       try {
         const entry = await window.companion.readWorkspaceMemory(item.id);
         if (!entry || request !== entryRequest || !visible || requestedWorkspace !== workspace) return;
+        currentEntry = entry.id;
+        entryError.classList.add("hidden");
         const fileReading = entry.kind === "file";
         roundDetails.open = false;
         sourceDetails.open = !fileReading;
@@ -143,6 +144,46 @@ export function workspaceMemoryPanel(openLink) {
     }
   }
 
+  async function removeMemory(selection) {
+    if (!workspace || deleting) return;
+    const requestedWorkspace = workspace;
+    const clearing = selection === "workspace";
+    const feedback = clearing ? status : entryError;
+    feedback.classList.add("hidden");
+    deleting = true;
+    clearButton.disabled = true;
+    deleteButton.disabled = true;
+    try {
+      const result = await window.companion.removeWorkspaceMemory(selection);
+      if (!result || workspace !== requestedWorkspace) return;
+      entryRequest++;
+      if (dialog.open) dialog.close();
+      if (clearing) {
+        expanded.clear();
+        search.value = "";
+      }
+      status.textContent = clearing
+        ? (result.deleted ? "Memória do workspace limpa." : "A memória deste workspace já está vazia.")
+        : (result.deleted ? "Registro apagado." : "Este registro já foi apagado.");
+      status.classList.remove("hidden");
+      if (visible) await load();
+    } catch (error) {
+      if (workspace === requestedWorkspace) {
+        feedback.textContent = error.message;
+        feedback.classList.remove("hidden");
+      }
+    } finally {
+      deleting = false;
+      clearButton.disabled = !workspace;
+      deleteButton.disabled = false;
+    }
+  }
+
+  clearButton.addEventListener("click", () => void removeMemory("workspace"));
+  deleteButton.addEventListener("click", () => {
+    if (currentEntry) void removeMemory({ id: currentEntry });
+  });
+
   dialog.addEventListener("click", event => {
     const link = event.target.closest("button.message-link");
     if (!link) return;
@@ -169,6 +210,8 @@ export function workspaceMemoryPanel(openLink) {
         cursor = null;
         search.value = "";
         expanded.clear();
+        status.classList.add("hidden");
+        currentEntry = null;
         if (dialog.open) dialog.close();
         generation++;
         entryRequest++;
@@ -176,6 +219,7 @@ export function workspaceMemoryPanel(openLink) {
       const refresh = nextVisible && (!visible || workspace !== nextWorkspace);
       workspace = nextWorkspace;
       visible = nextVisible;
+      clearButton.disabled = !workspace || deleting;
       if (refresh) void load();
     },
     refresh() { if (visible) void load(); },
