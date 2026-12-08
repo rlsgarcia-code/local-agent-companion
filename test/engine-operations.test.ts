@@ -81,3 +81,23 @@ test("a product backend interrupted after its effect resumes from its receipt", 
     assert.equal(await readFile(path.join(directory, "effect.txt"), "utf8"), "one");
   } finally { saver.db.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("a rejected parallel desktop tool output is observed before its slower sibling finishes", async () => {
+  const { consumeToolCallActivities } = await import("../packages/agent-core/src/desktop-runtime");
+  let resolve!: (value: string) => void;
+  const slowOutput = new Promise<string>(done => { resolve = done; });
+  const rejection = new Error("fixture parallel tool failure");
+  const activities: string[] = [];
+  const calls = (async function* () {
+    yield { name: "list_workspace", callId: "slow", input: {}, output: slowOutput,
+      status: slowOutput.then(() => "finished" as const), error: Promise.resolve(undefined) };
+    yield { name: "read_file", callId: "parallel", input: {}, output: Promise.reject(rejection),
+      status: Promise.resolve("error" as const), error: Promise.resolve(rejection.message) };
+  })();
+  const draining = consumeToolCallActivities(calls, activity => activities.push(`${activity.id}:${activity.status}`));
+  await new Promise<void>(done => setImmediate(done));
+  assert.deepEqual(activities, ["slow:active", "parallel:active", "parallel:failed"]);
+  resolve("fixture result");
+  await draining;
+  assert.equal(activities.at(-1), "slow:complete");
+});

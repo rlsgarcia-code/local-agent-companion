@@ -208,7 +208,7 @@ export type Run = {
   result?: unknown;
   resultAvailable?: boolean;
   error?: string;
-  waitingFor?: "protected-inference";
+  waitingFor?: "protected-inference" | "desktop-reconnect";
 };
 export type EngineEvent = {
   id: string;

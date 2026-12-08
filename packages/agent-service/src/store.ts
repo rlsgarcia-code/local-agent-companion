@@ -22,6 +22,16 @@ import {
 import { canonical } from "../../contracts/src/identity";
 import { enforceSystemProvisioning } from "./provisioning";
 
+// These are the engine-owned Standard desktop tools. Deep read_file can
+// invoke sensitive-read approval, and tools of other products may call hosts.
+export const desktopWorkspaceReadTools = ["list_workspace", "read_file", "search_text"] as const;
+export function isDesktopWorkspaceRead(reg: Registration, spec: unknown, tool: string): boolean {
+  const desktop = spec as { profile?: string; spec?: { agentRuntime?: string } } | undefined;
+  return reg.product === "companion-mac" && desktop?.profile === "desktop" &&
+    desktop.spec?.agentRuntime === "standard" && desktopWorkspaceReadTools.some(name => name === tool);
+}
+
+
 export class Store {
   readonly db: Database.Database;
   encodeEvent: (reg: Registration, data: unknown) => unknown = (_reg, data) => data;
@@ -517,16 +527,39 @@ export class Store {
         for (const row of rows) {
           const run = JSON.parse(row.value) as Run;
           if (run.state === "awaiting_input") continue;
-          const unknown = this.db
-            .prepare("SELECT id FROM receipts WHERE run=? AND status='started'")
-            .get(run.id);
+          const spec = this.receipt(reg, `spec:${run.id}`)?.value;
+          const started = this.db.prepare(`
+            SELECT r.id, r.binding, r.value, i.tool FROM receipts r
+            LEFT JOIN operation_identities i ON r.id = i.id
+            WHERE r.namespace = ? AND r.run = ? AND r.status = 'started'
+          `).all(namespace(reg), run.id) as { id: string; binding: string | null; value: string; tool: string | null }[];
+          const interruptedReads = started.filter(row => {
+            if (!row.binding || !row.tool || !isDesktopWorkspaceRead(reg, spec, row.tool)) return false;
+            try {
+              const saved = JSON.parse(row.value) as { tool?: string; inputHash?: string };
+              return saved?.tool === row.tool && typeof saved.inputHash === "string";
+            } catch { return false; }
+          });
+          for (const read of interruptedReads) {
+            this.db.prepare("UPDATE receipts SET status='interrupted_read' WHERE id=?").run(read.id);
+          }
+          // A reconciliation state without a started receipt can represent a
+          // missing checkpoint or a separate authority. Preserve that state.
+          const unknown = started.length > interruptedReads.length ||
+            (run.state === "awaiting_reconciliation" && started.length === 0);
+          if (run.state === "cancelling" && !unknown && interruptedReads.length) {
+            this.updateRun(reg, run.id, "cancelled");
+            continue;
+          }
           this.updateRun(
             reg,
             run.id,
             unknown ? "awaiting_reconciliation" : "awaiting_host",
             {
-              error:
-                "Service restarted. Reconnect the original client to continue explicitly.",
+              error: "Service restarted. Reconnect the original client to continue explicitly.",
+              ...(!unknown && reg.product === "companion-mac" &&
+                (spec as { profile?: string } | undefined)?.profile === "desktop"
+                ? { waitingFor: "desktop-reconnect" as const } : {}),
             },
           );
         }

@@ -10,6 +10,7 @@ import {
 } from "@langchain/core/messages";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { executePreparedGraph } from "./graph-executor";
+import type { GraphToolStream } from "./graph";
 import { askUserTool } from "./human-input";
 import { gameProductionProfile, type GameAgentPort } from "./game-production-profile";
 import { InferenceBudgetCallback, type InferenceBudgetPort } from "./inference-budget";
@@ -1316,51 +1317,46 @@ export function createDesktopModelActivityMiddleware(
   });
 }
 
-async function consumeToolCallActivities(
-  calls: AsyncIterable<{
-    name: string;
-    callId: string;
-    input: unknown;
-    output: Promise<unknown>;
-    status: Promise<"running" | "finished" | "error">;
-    error: Promise<string | undefined>;
-  }>,
+export async function consumeToolCallActivities(
+  calls: AsyncIterable<GraphToolStream>,
   publish: (activity: DesktopActivity) => void,
 ): Promise<void> {
-  for await (const call of calls) {
-    // LangChain deliberately rejects the tool-call output projection when a
-    // tool fails. The activity UI uses status/error instead of the raw output,
-    // but it must still observe that rejection immediately so Node never
-    // reports it as an unhandled promise.
-    const outputSettled = call.output.then(
-      (value) => ({ value, rejected: false as const }),
-      () => ({ value: undefined, rejected: true as const }),
-    );
-    const descriptor = toolActivityDescriptor(call.name, call.input);
-    const id = call.callId || randomUUID();
-    const started: DesktopActivity = {
-      id,
-      ...descriptor,
-      status: "active",
-      createdAt: Date.now(),
-    };
-    publish(started);
-    const status = await call.status;
-    const settled = await outputSettled;
-    const errorMessage =
-      isToolMessage(settled.value) && settled.value.status === "error"
-        ? toolMessageErrorDetail(settled.value.content)
-        : undefined;
-    const failed =
-      status === "error" || settled.rejected || Boolean(errorMessage);
-    publish({
-      ...started,
-      status: failed ? "failed" : "complete",
-      detail: failed
-        ? (errorMessage ?? boundedToolError(await call.error))
-        : descriptor.detail,
-    });
+  const active = new Set<Promise<void>>();
+  let publishFailure: { error: unknown } | undefined;
+  try {
+    for await (const call of calls) {
+      // The provider can dispatch or reject several tools at once. Observe
+      // every handle before waiting for its siblings' outputs.
+      const outcome = Promise.allSettled([call.output, call.status, call.error] as const);
+      const descriptor = toolActivityDescriptor(call.name, call.input);
+      const started: DesktopActivity = {
+        id: call.callId || randomUUID(),
+        ...descriptor,
+        status: "active",
+        createdAt: Date.now(),
+      };
+      try { publish(started); } catch (error) { publishFailure ??= { error }; }
+      const task = outcome.then(([output, status, error]) => {
+        const value = output.status === "fulfilled" ? output.value : undefined;
+        const errorMessage = isToolMessage(value) && value.status === "error"
+          ? toolMessageErrorDetail(value.content)
+          : undefined;
+        const failed = status.status === "rejected" || status.value === "error" ||
+          output.status === "rejected" || Boolean(errorMessage);
+        publish({
+          ...started,
+          status: failed ? "failed" : "complete",
+          detail: failed ? errorMessage ?? boundedToolError(error.status === "fulfilled" ? error.value : undefined)
+            : descriptor.detail,
+        });
+      }).catch(error => { publishFailure ??= { error }; });
+      active.add(task);
+      void task.then(() => active.delete(task));
+    }
+  } finally {
+    await Promise.all(active);
   }
+  if (publishFailure) throw publishFailure.error;
 }
 
 function toolActivityDescriptor(

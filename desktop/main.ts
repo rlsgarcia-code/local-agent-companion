@@ -23,7 +23,7 @@ import type {
   OllamaModel
 } from "./contracts";
 import { redactSensitiveText } from "../src/redaction";
-import { OllamaDesktopRuntime } from "./runtime-client";
+import { DesktopRunPaused, OllamaDesktopRuntime } from "./runtime-client";
 import { openDesktopGameStudio } from "./game-studio";
 import { PreparedEngineUpdateError } from "@companion/client-sdk/bootstrap";
 import { formatDesktopRunFailure } from "./run-failure";
@@ -148,7 +148,7 @@ function publishRecoveryError(error: unknown): void {
     message: error instanceof Error ? error.message : "Não foi possível recuperar a execução. Abra o aplicativo novamente para tentar reconectar." });
 }
 
-async function recoverDesktopRuns(): Promise<void> {
+async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
   if (runtime.running) return;
   const initial = store.snapshot();
   const status = await runtime.workspaceStatus(initial.workspacePath);
@@ -202,7 +202,7 @@ async function recoverDesktopRuns(): Promise<void> {
         await publishSnapshot();
       },
     };
-  });
+  }, resumeRunId);
 }
 
 function createWindow(): void {
@@ -428,7 +428,7 @@ function registerIpc(): void {
       if (!key) throw new Error("A chave OpenAI não está disponível no Keychain.");
       await runtime.leaseCredential(OPENAI_CREDENTIAL_REFERENCE, key, state.workspacePath);
     }
-    void recoverDesktopRuns().catch(publishRecoveryError);
+    void recoverDesktopRuns(status.runId).catch(publishRecoveryError);
     return publishSnapshot();
   });
   ipcMain.handle("companion:cancel-workspace-run", async () => {
@@ -963,6 +963,15 @@ async function send(request: SendRequest): Promise<void> {
     await store.appendMessage(request.threadId, completedMessage);
     publish({ type: "assistant-complete", threadId: request.threadId, message: completedMessage, changes: result.changes });
   } catch (error) {
+    if (error instanceof DesktopRunPaused) {
+      const preserved: DesktopMessage = {
+        id: assistantMessageId, role: "assistant", status: "streaming",
+        text: partialAssistantText, createdAt: Date.now(), executionSteps,
+      };
+      await store.replaceMessage(request.threadId, preserved);
+      publish({ type: "assistant-complete", threadId: request.threadId, message: preserved, changes: [] });
+      return;
+    }
     const rawMessage = error instanceof Error ? error.message : "A execução falhou.";
     const message = cancellationRequested
       ? "A execução foi interrompida."

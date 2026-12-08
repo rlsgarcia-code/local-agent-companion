@@ -185,3 +185,38 @@ test("the Mac client rejects an engine that is missing a required SDK capability
   await assert.rejects(runtime.engineStatus(), /requer uma atualização do Companion/);
   assert.equal(closed, true);
 });
+
+test("reconnection preserves a restarted run and skips automatic inference until explicit Retomar", async () => {
+  const parked = { ...run, state: "awaiting_host" as const, waitingFor: "desktop-reconnect" as const };
+  const calls: string[] = [];
+  let admissions = 0;
+  let observations = 0;
+  const { runtime, options } = fixture({
+    call: async (method: string) => {
+      calls.push(method);
+      if (method === "sessions.list") return [session];
+      if (method === "runs.list") return [parked];
+      if (method === "runs.get") return parked;
+      if (method === "runs.describe")
+        return { profile: "desktop", run: parked, threadId: "thread", assistantMessageId: "assistant" };
+      return {};
+    },
+    startRun: async () => { admissions++; return run; },
+    waitForRun: async () => {
+      if (++observations === 1) throw new AgentError(errors.unavailable, "fixture disconnected");
+      return { ...run, state: "completed", result: { message: { id: "assistant", text: "Resumed" }, changes: [] } };
+    },
+  });
+  await assert.rejects(runtime.run(options), /pedido foi preservado/);
+  assert.equal(admissions, 1);
+  await runtime.recover("/fixture", () => assert.fail("Startup cannot resume a preserved run"));
+  assert.ok(!calls.includes("runs.resume"));
+  const completed: string[] = [];
+  await runtime.recover("/fixture", () => ({
+    callbacks: options.callbacks, openPreview: options.openPreview,
+    complete: async ({ message }) => { completed.push(message.text); },
+  }), run.id);
+  assert.equal(calls.filter(method => method === "runs.resume").length, 1);
+  assert.deepEqual(completed, ["Resumed"]);
+  assert.equal(admissions, 1);
+});

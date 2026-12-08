@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -621,4 +621,48 @@ test("a host callback failure after an effect is not automatically invoked again
     assert.equal(effects, 1);
     assert.equal(await readFile(path.join(directory, "effect.txt"), "utf8"), "one");
   } finally { controller.abort(); client.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("restarting the service reopens verified Standard desktop reads and preserves mixed or unknown effects", async () => {
+  const f = await fixture();
+  try {
+    const mac = { ...registration, workspace: f.dir };
+    const { contentHash } = await import("../packages/contracts/src/identity");
+    const rows = [
+      { runtime: "standard", tools: ["read_file", "list_workspace", "search_text"], state: "awaiting_host" },
+      { runtime: "standard", tools: ["read_file", "write_file"], state: "awaiting_reconciliation" },
+      { runtime: "deep", tools: ["read_file"], state: "awaiting_reconciliation" },
+      { runtime: "standard", tools: ["read_file"], noIdentity: true, state: "awaiting_reconciliation" },
+      { runtime: "standard", tools: [], state: "awaiting_reconciliation" },
+      { runtime: "standard", tools: ["read_file"], cancelling: true, state: "cancelled" },
+    ];
+    const saved: { reg: Registration; id: string; state: string }[] = [];
+    for (const [index, row] of rows.entries()) {
+      const registered = { ...mac, id: `mac-${index}`, workspace: path.join(f.dir, `fixture-${index}`) };
+      await mkdir(registered.workspace);
+      f.store.register(await createClientCredential(f.dir, registered));
+      const session = f.store.createSession(registered, "Interrupted fixture");
+      const { run } = f.store.start(registered, session.id, "request", { profile: "desktop", spec: { agentRuntime: row.runtime } });
+      f.store.updateRun(registered, run.id, row.cancelling ? "cancelling" : "awaiting_reconciliation");
+      for (const tool of row.tools) {
+        const id = `${run.id}:${tool}`, inputHash = contentHash({});
+        f.store.saveReceipt(registered, run.id, id, "started", { tool, inputHash }, contentHash({ tool, input: {}, workspace: registered.workspace }));
+        if (!row.noIdentity) f.store.db.prepare("INSERT INTO operation_identities VALUES(?,?,?)").run(id, "note", tool);
+      }
+      f.store.recover();
+      const recovered = f.store.run(registered, run.id);
+      saved.push({ reg: registered, id: run.id, state: row.state });
+      assert.equal(recovered.state, row.state);
+      assert.equal(recovered.waitingFor, row.state === "awaiting_host" ? "desktop-reconnect" : undefined);
+      for (const tool of row.tools) {
+        const receipt = f.store.receipt(registered, `${run.id}:${tool}`);
+        assert.equal(receipt?.status, row.runtime === "standard" && !row.noIdentity && tool !== "write_file" ? "interrupted_read" : "started");
+        assert.equal(f.store.workspaceStatus(registered.workspace).busy, !row.cancelling);
+      }
+    }
+    // A second restart must preserve both a replayable-only run and the
+    // unresolved mixed run with its write still fenced.
+    f.store.recover();
+    for (const { reg, id, state } of saved) assert.equal(f.store.run(reg, id).state, state);
+  } finally { await f.close(); }
 });

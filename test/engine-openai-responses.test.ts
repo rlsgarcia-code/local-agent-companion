@@ -150,3 +150,107 @@ for (const webEnabled of [false, true]) {
     }
   });
 }
+
+test("Mac resumes an interrupted workspace read from its SQLite checkpoint after restart", async (t) => {
+  const { AgentService } = await import("../packages/agent-service/src/service");
+  const { Store } = await import("../packages/agent-service/src/store");
+  const directory = await mkdtemp(path.join(tmpdir(), "desktop-read-restart-"));
+  const database = path.join(directory, "metadata.sqlite");
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  t.mock.method(ProviderModels.prototype as unknown as { dispatcher: () => MockAgent }, "dispatcher", () => agent);
+  const pool = agent.get(origin);
+  const json = { headers: { "content-type": "application/json" } };
+  const sse = { headers: { "content-type": "text/event-stream" } };
+  const reg = { id: "restart-fixture", product: "companion-mac" as const, profile: "default",
+    workspace: directory, providers: ["openai" as const], hostTools: [] };
+  const store = new Store(database);
+  store.register({ registration: reg, token: "fixture" });
+  const before = new AgentService(store, directory);
+  let after: InstanceType<typeof AgentService> | undefined;
+  let interrupted = false;
+  let finish = Promise.resolve();
+  const fileContent = "Read recovered after reopening the exact checkpoint.";
+  const savedReceipt = store.saveReceipt.bind(store);
+  store.saveReceipt = (...args) => {
+    savedReceipt(...args);
+    if (args[3] === "started" && (args[4] as { tool?: string })?.tool === "read_file" && !interrupted) {
+      interrupted = true;
+      queueMicrotask(() => { finish = before.close(); });
+    }
+  };
+
+  try {
+    await writeFile(path.join(directory, "README.md"), fileContent);
+    pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("restart_contract", [outputMessage("restart_contract", JSON.stringify({
+      outcome: "answer", objective: "Read the README", reason: "Read file", requiredEvidence: "workspace_read", acceptanceCriteria: [],
+    }))]), json);
+    const call = { type: "function_call", id: "fc_restart", call_id: "call_restart", name: "read_file",
+      arguments: JSON.stringify({ filePath: "README.md", start: 0 }), status: "completed" };
+    pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, eventStream(
+      { type: "response.created", response: responseBody("restart_read", []) },
+      { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } },
+      { type: "response.function_call_arguments.delta", output_index: 0, item_id: call.id, delta: call.arguments },
+      { type: "response.output_item.done", output_index: 0, item: call },
+      { type: "response.completed", response: responseBody("restart_read", [call]) },
+    ), sse);
+    const { id: sessionId } = await before.dispatch(reg, "sessions.create", { title: "Read-only" }, "fixture") as { id: string };
+    const providerWithLease = { ...provider, credentialRef: "openai-platform" };
+    await before.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
+    const run = await before.dispatch(reg, "desktop.start", { sessionId, key: "exact-run", spec: {
+      thread: { id: "fixture", title: "Read", messages: [], createdAt: 1, updatedAt: 1 },
+      request: "Read the README.", workspacePath: directory, modelRoles: provider.roles, provider: providerWithLease,
+      dockerSandboxEnabled: false, mode: "review", agentRuntime: "standard",
+      assistantMessageId: "answer", contextPages: [],
+    } }, "fixture") as import("../packages/contracts/src/index").Run;
+    for (let i = 0; !interrupted && i < 400; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(interrupted, true);
+    await finish;
+
+    const reopened = new Store(database);
+    after = new AgentService(reopened, directory);
+    const parked = reopened.run(reg, run.id);
+    assert.equal(parked.state, "awaiting_host");
+    assert.equal(parked.waitingFor, "desktop-reconnect");
+    assert.deepEqual(reopened.db.prepare("SELECT status FROM receipts WHERE run=? AND status='interrupted_read'").all(run.id), [
+      { status: "interrupted_read" },
+    ]);
+    assert.equal((await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture") as typeof run).state, "awaiting_credentials");
+
+    const answer = "README lido após a retomada.";
+    const message = outputMessage("restart_answer", answer);
+    let resumedBody: string | undefined;
+    pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, request => {
+      resumedBody = String(request.body);
+      return eventStream(
+        { type: "response.created", response: responseBody("restart_answer", []) },
+        { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: message.id, delta: answer },
+        { type: "response.output_item.done", output_index: 0, item: message },
+        { type: "response.completed", response: responseBody("restart_answer", [message]) },
+      );
+    }, sse);
+    pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("restart_verdict", [outputMessage("restart_verdict", JSON.stringify({
+      verdict: "satisfied", reason: "The read completed.",
+    }))]), json);
+    await after.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
+    await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture");
+    let final = reopened.run(reg, run.id);
+    for (let i = 0; final.state === "running" && i < 500; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      final = reopened.run(reg, run.id);
+    }
+    assert.equal(final.state, "completed", final.error);
+    assert.equal((final.result as { message: { text: string } }).message.text, answer);
+    const resumed = JSON.parse(resumedBody ?? "{}") as { input?: { type: string; call_id?: string; output?: string }[] };
+    assert.ok(resumed.input?.some(item => item.type === "function_call_output" &&
+      item.call_id === call.call_id && item.output?.includes(fileContent)));
+    assert.equal(reopened.runs(reg, sessionId).length, 1);
+    assert.equal(reopened.workspaceStatus(reg.workspace).busy, false);
+    agent.assertNoPendingInterceptors();
+  } finally {
+    await before.close();
+    await after?.close();
+    await agent.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

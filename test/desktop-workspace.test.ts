@@ -700,12 +700,12 @@ test("desktop keeps streaming stable and projects LangChain tool progress", asyn
   assert.match(renderer, /readerAnchorLocked = true/);
   assert.match(renderer, /countedUnseenMessages/);
   assert.match(renderer, /new Map\(\[\.\.\.el\.conversation\.querySelectorAll\("\.message"\)\]/);
-  assert.match(renderer, /updateMessageElement\(article, message\)/);
+  assert.match(renderer, /updateMessageElement\(article, message, appState.snapshot.running\)/);
   assert.match(renderer, /1 nova atualização ↓/);
   assert.match(renderer, /existing >= 0.*splice\(existing, 1/s);
   assert.match(runtime, /tools: \(calls\) => consumeToolCallActivities\(calls, publishActivity\)/);
-  assert.match(runtime, /const outputSettled = call\.output\.then/);
-  assert.match(runtime, /isToolMessage\(settled\.value\)/);
+  assert.match(runtime, /Promise.allSettled\(\[call\.output, call\.status, call\.error\]/);
+  assert.match(runtime, /isToolMessage\(value\)/);
   assert.match(runtime, /status: "active"/);
   assert.match(runtime, /status: failed \? "failed" : "complete"/);
   assert.match(runtime, /createDesktopModelRetry\(signal\)/);

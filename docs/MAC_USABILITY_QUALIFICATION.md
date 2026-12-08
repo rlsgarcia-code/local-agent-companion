@@ -210,3 +210,35 @@ Referências: [migração do GPT‑6.2 para Responses](https://developers.openai
 - **Instalação Test:** o launcher `0.13.8.13` foi instalado e aberto, com
   assinatura local verificada. O processo do motor permaneceu ativo e a
   execução que aguardava reconciliação foi preservada.
+
+### Reconexão do motor durante leitura do workspace
+
+- **Objetivo e fonte:** corrigir, em `companion-macos`, `engine` e
+  `contracts-sdk`, a recuperação após perda do processo. Branch
+  `fix/macos-usability`, base `71830b5`.
+- **Diagnóstico:** o SDK perdeu a conexão local durante a rodada. Após reiniciar,
+  o motor encontrou dois recibos iniciados de `read_file` e um de
+  `list_workspace` e os tratou como efeitos incertos. Os registros consultados
+  não identificaram o motivo pelo qual o processo anterior parou.
+- **Fronteira:** o motor reconhece as leituras locais verificadas pelo perfil Mac
+  Padrão e guarda seus recibos como `interrupted_read`. O replay exige o
+  checkpoint, os mesmos argumentos e o mesmo workspace. Escritas, comandos,
+  ferramentas de outros perfis e recibos sem identidade continuam exigindo
+  reconciliação quando o resultado é incerto. A retomada explícita reutiliza a
+  rodada, incluindo a seleção original de provedor. O cliente não inicia nova
+  inferência ao reabrir uma rodada que aguarda o usuário. Os observadores do
+  painel acompanham todos os resultados das ferramentas paralelas.
+- **Verificação:** o teste com SDK OpenAI simulado fechou o serviço depois de
+  gravar o recibo iniciado, reabriu o SQLite e retomou a mesma rodada. Verificou
+  a concessão de credencial em memória após reinício, a entrega ao modelo do
+  resultado vinculado à chamada original e a liberação do workspace. Os testes
+  também cobrem lote misto de leitura/escrita, cancelamento e falha de ferramenta
+  paralela enquanto outra segue ativa.
+- **Instalação Test:** `0.13.8.14` com assinatura local verificada e motor
+  ativo de SHA-256
+  `5612ad6c29dd801e0551e61d0ab0b30cece174ae5078a048fe12a1b700d2cda6`.
+  O banco do app mostra a rodada original em `awaiting_host`,
+  à espera de Retomar. Não houve nova inferência na conta do usuário durante
+  a instalação.
+
+Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.com/oss/javascript/langgraph/persistence).

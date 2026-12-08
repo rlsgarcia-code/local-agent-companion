@@ -442,7 +442,7 @@ function renderConversation(thread, effect) {
     }
     let article = existing.get(message.id);
     if (!article) article = createMessageElement(message);
-    updateMessageElement(article, message);
+    updateMessageElement(article, message, appState.snapshot.running);
     if (article !== position) el.conversation.insertBefore(article, position);
     position = article.nextSibling;
     let decision = existingDecisionGroups.get(message.id);
@@ -730,12 +730,13 @@ function createMessageElement(message) {
   return article;
 }
 
-function updateMessageElement(article, message) {
-  article.className = `message ${message.role}${message.status === "streaming" ? " streaming" : ""}${message.status === "failed" ? " failed" : ""}`;
+function updateMessageElement(article, message, running = true) {
+  const streaming = message.status === "streaming" && running;
+  article.className = `message ${message.role}${streaming ? " streaming" : ""}${message.status === "failed" ? " failed" : ""}`;
   const label = article.querySelector(".message-label");
   const content = article.querySelector(".message-content");
-  const nextLabel = message.role === "user" ? "VOCÊ" : message.status === "streaming" ? "COMPANION · RESPONDENDO" : "COMPANION";
-  const nextText = message.text || (message.status === "streaming" ? "Pensando…" : "");
+  const nextLabel = message.role === "user" ? "VOCÊ" : streaming ? "COMPANION · RESPONDENDO" : "COMPANION";
+  const nextText = message.text || (streaming ? "Pensando…" : message.status === "streaming" ? "Resposta pausada." : "");
   if (label.textContent !== nextLabel) label.textContent = nextLabel;
   const formatted = message.role === "assistant" && Boolean(message.text);
   if (renderedMessageText.get(content) === nextText && content.classList.contains("message-markdown") === formatted) return;

@@ -484,7 +484,7 @@ export class AgentClient {
     signal?: AbortSignal,
     replay: { cursor?: number; onCursor?: (cursor: number) => void; hostResponses?: HostResponses; onState?: (state: RunState) => void;
       humanInput?: (request: PendingHumanInput) => Promise<HumanInputResponse>; humanInputResponses?: HumanInputResponses;
-      returnOnReconciliation?: boolean } = {},
+      returnOnReconciliation?: boolean; returnOnCredentials?: boolean } = {},
   ): Promise<Run> {
     let cursor = replay.cursor ?? 0;
     const handled = new Set<string>();
@@ -550,7 +550,9 @@ export class AgentClient {
           await this.respondHumanInput(id, request.interruptId, await response);
         }
       }
-      if ((terminalStates.has(run.state) || replay.returnOnReconciliation && run.state === "awaiting_reconciliation") && events.length === 0) {
+      const paused = replay.returnOnReconciliation && run.state === "awaiting_reconciliation" ||
+        replay.returnOnCredentials && run.state === "awaiting_credentials";
+      if ((terminalStates.has(run.state) || paused) && events.length === 0) {
         const result = run.result as { kind?: string; id?: string } | undefined;
         if (result?.kind === "agent-result-transfer" && result.id)
           run.result = JSON.parse((await this.download(result.id)).toString("utf8"));

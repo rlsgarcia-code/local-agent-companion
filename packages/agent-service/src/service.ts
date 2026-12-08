@@ -40,7 +40,7 @@ import {
   type PendingHumanInput,
 } from "../../contracts/src/index";
 import { namespace } from "./security";
-import { Store } from "./store";
+import { Store, desktopWorkspaceReadTools, isDesktopWorkspaceRead } from "./store";
 import { Transfers } from "./transfers";
 import { Goals } from "./goals";
 import { workspaceToolResult } from "../../contracts/src/workspace-receipts";
@@ -1263,7 +1263,7 @@ export class AgentService {
     );
     const resumes = Object.fromEntries(this.humanInputs(reg, run.id, "answered").flatMap((input) =>
       input.response ? [[input.interruptId, input.response]] : []));
-    const requireCheckpoint = Boolean(this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND (status IN ('started','completed','reconciled') OR id LIKE 'input:%') LIMIT 1").get(run.id));
+    const requireCheckpoint = Boolean(this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND (status IN ('started','completed','reconciled','interrupted_read') OR id LIKE 'input:%') LIMIT 1").get(run.id));
     let execute: Promise<unknown>;
     try { execute = "profile" in spec
       ? this.desktop(reg).run({
@@ -1272,8 +1272,8 @@ export class AgentService {
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
           completedReadReceipts: () => (this.store.db.prepare(`SELECT i.tool,r.value FROM receipts r
             JOIN operation_identities i ON i.id=r.id WHERE r.namespace=? AND r.run=? AND r.status='completed'
-            AND i.tool IN ('list_workspace','read_file','search_text') ORDER BY r.rowid DESC LIMIT 64`)
-            .all(namespace(reg), run.id) as { tool: string; value: string }[])
+            AND i.tool IN (?, ?, ?) ORDER BY r.rowid DESC LIMIT 64`)
+            .all(namespace(reg), run.id, ...desktopWorkspaceReadTools) as { tool: string; value: string }[])
             .map(({tool, value}) => ({ tool, value: JSON.parse(value) })),
           ...(provider ? { provider, credential } : {}),
           execution: {
@@ -1282,7 +1282,8 @@ export class AgentService {
             reconciliations,
             resumes,
             requireCheckpoint,
-            operation: (id, tool, args, perform) => gameAgentDefinition(tool) ? perform() : this.operation(reg, run, id, tool, args, perform),
+            operation: (id, tool, args, perform) => gameAgentDefinition(tool) ? perform() :
+              this.operation(reg, run, id, tool, args, perform, "note", isDesktopWorkspaceRead(reg, spec, tool)),
           },
           gameProduction: spec.spec.capabilityProfile === "game-production"
             ? this.gamePort(reg, run, spec.spec.mode)
@@ -1657,6 +1658,7 @@ export class AgentService {
     reg: Registration, run: Run, callId: string, tool: string, input: unknown,
     perform: () => Promise<unknown>,
     evidenceKind: NonNullable<ToolSpec["evidenceKind"]> = "note",
+    replayableRead = false,
   ): Promise<unknown> {
     this.assertToolArguments(reg, input);
     const id = `${run.id}:${callId}`;
@@ -1665,12 +1667,14 @@ export class AgentService {
     if (prior && prior.binding !== binding)
       throw new AgentError(errors.conflict, "Operation identifier was used for different tool arguments or resource.");
     if (prior?.status === "completed" || prior?.status === "reconciled") return prior.value;
-    if (prior?.status === "started") {
+    if (prior?.status === "started" || prior?.status === "interrupted_read" && !replayableRead) {
       this.store.updateRun(reg, run.id, "awaiting_reconciliation");
       throw new AgentError(errors.reconciliation, "Tool may have executed; reconcile its result before continuing.");
     }
-    this.store.saveReceipt(reg, run.id, id, "started", { tool, inputHash: contentHash(input) }, binding);
-    this.store.db.prepare("INSERT INTO operation_identities VALUES(?,?,?) ON CONFLICT(id) DO NOTHING").run(id, evidenceKind, tool);
+    this.store.db.transaction(() => {
+      this.store.saveReceipt(reg, run.id, id, "started", { tool, inputHash: contentHash(input) }, binding);
+      this.store.db.prepare("INSERT INTO operation_identities VALUES(?,?,?) ON CONFLICT(id) DO NOTHING").run(id, evidenceKind, tool);
+    })();
     try {
       const result = await this.operationScope.run(id, perform);
       const safe = this.protect(reg, result);
@@ -1679,6 +1683,10 @@ export class AgentService {
       return safe;
     } catch (error) {
       if (!this.closed && this.store.receipt(reg, id)?.status === "started") {
+        if (replayableRead) {
+          this.store.saveReceipt(reg, run.id, id, "interrupted_read", { tool, inputHash: contentHash(input) }, binding);
+          throw error;
+        }
         try { this.store.updateRun(reg, run.id, "awaiting_reconciliation"); } catch { /* The durable started receipt still forbids repetition. */ }
         throw new AgentError(errors.reconciliation, "A tool stopped without an acknowledged result. Reconcile its effect before continuing.");
       }

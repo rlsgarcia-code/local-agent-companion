@@ -35,6 +35,15 @@ import type {
 } from "./contracts";
 
 type RuntimeOptions = DesktopRuntimeRunOptions;
+
+export class DesktopRunPaused extends Error {
+  constructor(readonly state: RunState) {
+    super(state === "awaiting_reconciliation"
+      ? "A execução foi preservada para verificar uma operação."
+      : "O pedido foi preservado. Use Retomar para continuar do ponto salvo.");
+  }
+}
+
 export type RecoverableDesktopRun = {
   run: Run;
   profile: "desktop";
@@ -104,17 +113,26 @@ export class OllamaDesktopRuntime {
     const requestedActivation = activation === "idle" && this.updateDeferred ? "defer" : activation;
     if (activation !== "idle") this.clients.delete(workspace);
     let pending = this.clients.get(workspace);
+    if (pending) {
+      const existing = await pending;
+      if (!existing.connected && this.clients.get(workspace) === pending) this.clients.delete(workspace);
+      pending = this.clients.get(workspace);
+    }
     if (!pending) {
       pending = this.connectRegisteredClient(workspace, requestedActivation);
       this.clients.set(workspace, pending);
-      pending.catch(() => this.clients.delete(workspace));
+      const opened = pending;
+      void opened.catch(() => {
+        if (this.clients.get(workspace) === opened) this.clients.delete(workspace);
+      });
     }
-    this.client = await pending;
-    if (!this.client.connected) {
-      this.clients.delete(workspace);
-      return this.connect(workspace, requestedActivation);
+    const client = await pending;
+    if (!client.connected) {
+      if (this.clients.get(workspace) === pending) this.clients.delete(workspace);
+      throw new AgentError(errors.unavailable, "A conexão com o motor local foi interrompida.");
     }
-    return this.client;
+    this.client = client;
+    return client;
   }
   private async connectRegisteredClient(workspace: string, activation: "idle" | "stop-managed" | "defer"): Promise<AgentClient> {
     try {
@@ -242,7 +260,7 @@ export class OllamaDesktopRuntime {
   dispose(): void {
     this.detached = true;
     for (const client of this.clients.values())
-      void client.then((c) => c.close());
+      void client.then((c) => c.close(), () => {});
     this.clients.clear();
   }
   async ollamaStatus(): Promise<DesktopOllamaStatus> {
@@ -398,6 +416,8 @@ export class OllamaDesktopRuntime {
       this.active = { id: run.id, client };
       if (this.cancelRequested) await client.call("runs.cancel", { id: run.id });
       const result = await this.observe(client, run, session.id, callbacks, openPreview, browserAction);
+      if (["awaiting_host", "awaiting_credentials", "awaiting_reconciliation"].includes(result.state))
+        throw new DesktopRunPaused(result.state);
       if (result.state !== "completed")
         throw new Error(result.error || "Execution did not complete.");
       return result.result as {
@@ -424,8 +444,18 @@ export class OllamaDesktopRuntime {
     let cursor = 0;
     const hostResponses: HostResponses = new Map();
     const humanInputResponses: HumanInputResponses = new Map();
+    let reconnect = false;
     for (let attempt = 0; ; attempt++) {
-      try { return await client.waitForRun(
+      try {
+        if (reconnect) {
+          client = await this.connect(client.options.credential.registration.workspace);
+          this.active = { id: run.id, client };
+          const current = await client.call<Run>("runs.get", { id: run.id });
+          if (current.waitingFor === "desktop-reconnect") return current;
+          if (current.state === "awaiting_host" || current.state === "awaiting_approval")
+            await client.call("runs.resume", { id: run.id });
+        }
+        return await client.waitForRun(
       run.id,
       sessionId,
         (event) => {
@@ -473,16 +503,14 @@ export class OllamaDesktopRuntime {
         undefined,
         { cursor, onCursor: (value) => { cursor = value; }, hostResponses, humanInputResponses,
           ...(callbacks.humanInput ? { humanInput: callbacks.humanInput } : {}), onState: (state) => this.setState(state),
-          returnOnReconciliation: true },
+          returnOnReconciliation: true, returnOnCredentials: true },
       );
       } catch (error) {
-        if (this.detached || attempt >= 2 || !(error instanceof AgentError) || error.code !== errors.unavailable) throw error;
+        const disconnected = !client.connected || error instanceof AgentError && error.code === errors.unavailable;
+        if (this.detached || !disconnected) throw error;
+        if (attempt >= 2) throw new DesktopRunPaused("awaiting_host");
         this.setState("awaiting_host");
-        client = await this.connect(client.options.credential.registration.workspace);
-        this.active = { id: run.id, client };
-        const current = await client.call<Run>("runs.get", { id: run.id });
-        if (current.state === "awaiting_host" || current.state === "awaiting_approval")
-          await client.call("runs.resume", { id: run.id });
+        reconnect = true;
       }
     }
   }
@@ -490,6 +518,7 @@ export class OllamaDesktopRuntime {
   async recover(
     workspace: string,
     handler: (run: RecoverableDesktopRun) => DesktopRecoveryHandler | undefined,
+    resumeRunId?: string,
   ): Promise<void> {
     if (this.running) return;
     this.preparing = true;
@@ -503,7 +532,8 @@ export class OllamaDesktopRuntime {
           // An unknown effect requires an explicit user decision. Merely
           // reopening the app must not invent a result or overwrite the local
           // projection with another generic failure.
-          if (run.state === "awaiting_reconciliation") continue;
+          if (run.state === "awaiting_reconciliation" ||
+            (run.waitingFor === "desktop-reconnect" || run.state === "awaiting_credentials") && run.id !== resumeRunId) continue;
           const description = await client.call<RecoverableDesktopRun | { profile: "generic" }>("runs.describe", { id: run.id });
           if (description.profile !== "desktop") continue;
           const projection = handler(description);
@@ -514,7 +544,7 @@ export class OllamaDesktopRuntime {
           const result = await this.observe(client, run, session.id, projection.callbacks, projection.openPreview, projection.browserAction);
           if (result.state === "completed")
             await projection.complete(result.result as { message: DesktopMessage; changes: DesktopChange[] });
-          else await projection.complete({ message: {
+          else if (terminalStates.has(result.state)) await projection.complete({ message: {
             id: description.assistantMessageId, role: "assistant", text: result.error || "A execução foi interrompida.",
             createdAt: result.updatedAt, status: "failed",
           }, changes: [] });
