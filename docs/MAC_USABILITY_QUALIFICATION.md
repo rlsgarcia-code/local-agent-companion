@@ -332,3 +332,32 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
 - **Instalação Test.** `0.13.8.18` aberta, assinatura local verificada e
   motor ativo com SHA-256 de manifesto
   `f6d91f6bcd521f645930ba8f4bc92e9ad22080842d76b3d161dd077606f518c5`.
+
+### Resposta específica por trecho lido
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `f8112aa`. Depois de verificar uma rodada,
+  o runtime gera uma resposta para cada leitura de arquivo elegível. A
+  invocação LangChain recebe a pergunta original e um único trecho salvo
+  com até 16.000 unidades UTF-16. Usa o provedor e o avaliador configurados,
+  sem ferramentas, histórico, outros documentos ou síntese da rodada.
+- **Execução e armazenamento.** As análises opcionais usam a contabilidade
+  da rodada sem pedir renovação de orçamento. Há até duas análises simultâneas
+  e um prazo total de 60 s. O SQLite reserva o ID da leitura antes de
+  invocar o modelo para evitar repetições automáticas após interrupção. A
+  resposta específica usa uma tabela aditiva e isolamento por workspace.
+  Leituras antigas, sem evidência ou cuja análise não termina conservam o
+  trecho e exibem a ausência de resposta específica.
+- **Interface e contrato.** O modal de leitura abre em **Resposta sobre o
+  trecho**. Os controles **Contexto da rodada** e **Trecho lido** revelam
+  respectivamente a síntese compartilhada e a fonte bruta. O campo aditivo
+  `sourceAnswer` separa as duas respostas. A ferramenta
+  `recall_workspace_context` usa `source_answer` por padrão para arquivos.
+  As outras vistas e o comportamento de consultas Web são preservados.
+- **Verificação.** Testes de armazenamento e motor confirmam uma invocação
+  isolada por trecho, persistência sem duplicação e recuperação de uma leitura
+  interrompida com o provedor simulado. O Electron confirmou duas respostas
+  distintas e controles recolhidos ao abrir o modal.
+- **Instalação Test.** `0.13.8.19` aberta, assinatura local verificada e motor
+  ativo com SHA-256 de manifesto
+  `2d5f4c5f9e4ad35c88ff9db3ef0ee421326af784b0cd09ebaab84d5c9cae12f6`.

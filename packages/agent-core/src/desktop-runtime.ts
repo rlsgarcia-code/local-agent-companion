@@ -1,4 +1,4 @@
-import { createWorkspaceMemoryTool, type WorkspaceMemoryPort } from "./workspace-memory";
+import { analyzeFileMemory, createWorkspaceMemoryTool, type FileMemoryAnalysisPort, type WorkspaceMemoryPort } from "./workspace-memory";
 import type {ModelContextWindows} from '../../contracts/src/model-context';
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
@@ -144,6 +144,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     gameProduction?: GameAgentPort;
     inferenceBudget?: InferenceBudgetPort;
     workspaceMemory?: WorkspaceMemoryPort;
+    fileMemoryAnalysis?: FileMemoryAnalysisPort & { inferenceBudget: InferenceBudgetPort };
     completedReadReceipts?: () => readonly { tool: string; value: unknown }[];
   }): Promise<DesktopRuntimeRunResult> {
     if (this.running) throw new Error("A run or configuration is already active.");
@@ -590,6 +591,27 @@ export class OllamaDesktopRuntime extends OllamaModels {
         );
       }
       if (!answer) throw new Error("O agente terminou sem uma resposta final.");
+      if (gate.completionOutcome === "complete" && options.fileMemoryAnalysis) {
+        const memory = options.fileMemoryAnalysis;
+        try {
+          const analysisSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+          const analysisModel = providerModels.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
+          const analysisBudget = new InferenceBudgetCallback(memory.inferenceBudget);
+          const title = "Analisando trechos para a memória";
+          let analysisActivity: string | undefined;
+          try {
+            await analyzeFileMemory(memory, async messages => {
+              analysisActivity ??= activity("thinking", title, providerName, "active");
+              const response = await analysisModel.invoke(messages, { signal: analysisSignal, callbacks: [analysisBudget] });
+              return stripProviderProtocolMarkers(response.text);
+            }, analysisSignal);
+          } finally {
+            if (analysisActivity) updateActivity(analysisActivity, "thinking", title, providerName);
+          }
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
       this.hydratedThreads.add(runtimeThreadId);
       return {
         message: {

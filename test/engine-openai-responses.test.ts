@@ -251,6 +251,12 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("restart_verdict", [outputMessage("restart_verdict", JSON.stringify({
       verdict: "satisfied", reason: "The read completed.",
     }))]), json);
+    const sourceAnswer = "The excerpt confirms that the saved read was recovered.";
+    let isolatedBody: string | undefined;
+    pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, request => {
+      isolatedBody = String(request.body);
+      return responseBody("source_answer", [outputMessage("source_answer", sourceAnswer)]);
+    }, json);
     await after.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
     await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture");
     let final = reopened.run(reg, run.id);
@@ -271,6 +277,14 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     assert.equal(entry.question, "Read the README.");
     assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);
+    assert.equal(entry.sourceAnswer, sourceAnswer);
+    assert.ok(isolatedBody?.includes(fileContent));
+    assert.ok(isolatedBody?.includes("Read the README."));
+    assert.ok(!isolatedBody?.includes(answer));
+    const analysisRequest = JSON.parse(isolatedBody!) as { tools?: unknown[]; input: unknown[]; previous_response_id?: string };
+    assert.equal(analysisRequest.input.length, 2);
+    assert.equal(analysisRequest.tools?.length ?? 0, 0);
+    assert.equal(analysisRequest.previous_response_id, undefined);
     const foreign = { ...reg, workspace: path.join(directory, "other") };
     assert.equal(await after.dispatch(foreign, "workspace.memory.get", { id: entry.id }, "fixture"), null);
     await assert.rejects(after.dispatch({ ...reg, product: "companion-vscode" },

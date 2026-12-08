@@ -7,6 +7,7 @@ export function workspaceMemoryPanel(openLink) {
   const more = document.getElementById("memory-more");
   const dialog = document.getElementById("memory-entry");
   const roundDetails = document.getElementById("memory-entry-round");
+  const sourceDetails = document.getElementById("memory-entry-source-details");
   const switches = Array.from(panel.querySelectorAll("[data-memory-kind]"));
   const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
   let workspace = null;
@@ -86,7 +87,14 @@ export function workspaceMemoryPanel(openLink) {
       try {
         const entry = await window.companion.readWorkspaceMemory(item.id);
         if (!entry || request !== entryRequest || !visible || requestedWorkspace !== workspace) return;
+        const fileReading = entry.kind === "file";
         roundDetails.open = false;
+        sourceDetails.open = !fileReading;
+        document.getElementById("memory-source-answer").classList.toggle("hidden", !fileReading);
+        document.getElementById("memory-source-question").textContent = entry.question;
+        const sourceAnswer = document.getElementById("memory-entry-source-answer");
+        if (entry.sourceAnswer) updateMarkdownContent(sourceAnswer, entry.sourceAnswer);
+        else sourceAnswer.textContent = "Esta leitura ainda não tem uma resposta específica salva.";
         dialog.scrollTop = 0;
         document.getElementById("memory-entry-title").textContent = entry.path || "Consulta web";
         document.getElementById("memory-entry-meta").textContent = `${date.format(entry.createdAt)} · ${entry.source}`;

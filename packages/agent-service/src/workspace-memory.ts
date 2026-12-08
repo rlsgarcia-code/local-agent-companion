@@ -18,6 +18,9 @@ export class WorkspaceMemory {
       );
       CREATE INDEX IF NOT EXISTS workspace_memory_recent ON workspace_memory(namespace, kind);
       CREATE INDEX IF NOT EXISTS workspace_memory_path ON workspace_memory(namespace, path);
+      CREATE TABLE IF NOT EXISTS workspace_memory_source_answers (
+        id TEXT PRIMARY KEY REFERENCES workspace_memory(id), answer TEXT
+      );
       CREATE TABLE IF NOT EXISTS workspace_memory_answers (
         run TEXT PRIMARY KEY REFERENCES runs(id), answer TEXT NOT NULL
       );
@@ -35,6 +38,29 @@ export class WorkspaceMemory {
       .run(contentHash({ scope, run, key }), scope, run, record.kind, record.path ?? null,
         record.question.slice(0, 8000), record.query?.slice(0, 2048) ?? null, record.source, Date.now(),
         record.excerpt.slice(0, 24_000), Number(record.excerpt.length > 24_000));
+  }
+
+  unansweredFileReads(reg: Registration, run: string): Pick<WorkspaceMemoryEntry, "id" | "question" | "excerpt" | "truncated">[] {
+    return this.store.db.prepare(`SELECT id, question, excerpt, truncated
+      FROM workspace_memory m WHERE namespace=? AND run=? AND kind='file' AND length(trim(excerpt))>0
+      AND NOT EXISTS(SELECT 1 FROM workspace_memory_source_answers a WHERE a.id=m.id) ORDER BY m.rowid`)
+      .all(namespace(reg), run).map(row => {
+        const { truncated, ...entry } = row as { id: string; question: string; excerpt: string; truncated: number };
+        return { ...entry, truncated: Boolean(truncated) };
+      });
+  }
+
+  claimFileRead(reg: Registration, run: string, id: string): boolean {
+    // An interrupted call may have already reached the provider.
+    return this.store.db.prepare(`INSERT INTO workspace_memory_source_answers (id)
+      SELECT id FROM workspace_memory WHERE namespace=? AND run=? AND id=? AND kind='file'
+      ON CONFLICT(id) DO NOTHING`).run(namespace(reg), run, id).changes === 1;
+  }
+
+  completeFileRead(reg: Registration, run: string, id: string, answer: string): void {
+    this.store.db.prepare(`UPDATE workspace_memory_source_answers SET answer=? WHERE id=?
+      AND answer IS NULL AND EXISTS(SELECT 1 FROM workspace_memory WHERE namespace=? AND run=? AND id=?)`)
+      .run(answer.slice(0, 6000), id, namespace(reg), run, id);
   }
 
   complete(reg: Registration, run: string, answer: string): void {
@@ -68,7 +94,8 @@ export class WorkspaceMemory {
   get(reg: Registration, id: string): WorkspaceMemoryEntry | null {
     if (!reg.workspace || reg.product !== "companion-mac") return null;
     const record = this.store.db.prepare(`SELECT ${fields}, excerpt, truncated,
-      (SELECT answer FROM workspace_memory_answers a WHERE a.run = workspace_memory.run) AS answer
+      (SELECT answer FROM workspace_memory_answers a WHERE a.run = workspace_memory.run) AS answer,
+      (SELECT answer FROM workspace_memory_source_answers a WHERE a.id = workspace_memory.id) AS sourceAnswer
       FROM workspace_memory WHERE namespace=? AND id=?`)
       .get(namespace(reg), id) as (Omit<WorkspaceMemoryEntry, "truncated"> & { truncated: number }) | undefined;
     return record ? { ...record, truncated: Boolean(record.truncated) } : null;

@@ -152,7 +152,7 @@ test("workspace memory returns only the selected portion of a historical reading
   };
   const record = {
     ...metadata, question: "Explain the architecture.", query: "Offset 42 · UTF-16",
-    excerpt: "Only this document.", answer: "Combined findings across documents.", truncated: false,
+    excerpt: "Only this document.", sourceAnswer: "This file defines the main entry point.", answer: "Combined findings across documents.", truncated: false,
   };
   const recall = createWorkspaceMemoryTool({
     list: () => ({ items: [], next: null }),
@@ -161,7 +161,8 @@ test("workspace memory returns only the selected portion of a historical reading
   });
   const reference = { ...metadata, historical: true };
   const source = { ...reference, excerpt: record.excerpt, truncated: false };
-  assert.deepEqual(await recall.invoke({ id: record.id }), source);
+  assert.deepEqual(await recall.invoke({ id: record.id }), { ...reference, answer: record.sourceAnswer });
+  assert.deepEqual(await recall.invoke({ id: record.id, view: "source_answer" }), { ...reference, answer: record.sourceAnswer });
   assert.deepEqual(await recall.invoke({ id: record.id, view: "source" }), source);
   assert.deepEqual(await recall.invoke({ id: record.id, view: "round_context" }), {
     ...reference, question: record.question, query: record.query,
@@ -172,7 +173,7 @@ test("workspace memory returns only the selected portion of a historical reading
 
   record.truncated = true;
   record.excerpt = "x".repeat(11_000);
-  assert.deepEqual(await recall.invoke({ id: record.id }), {
+  assert.deepEqual(await recall.invoke({ id: record.id, view: "source" }), {
     ...reference, excerpt: "x".repeat(10_000), truncated: true,
   });
   assert.deepEqual(await recall.invoke({ id: record.id, view: "round_answer" }), {

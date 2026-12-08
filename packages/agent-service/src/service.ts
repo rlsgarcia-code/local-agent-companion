@@ -1305,6 +1305,15 @@ export class AgentService {
                 query: queries.join("\n"), excerpt: sources.join("\n") });
             },
           } } : {}),
+          ...(reg.product === "companion-mac" && reg.workspace ? { fileMemoryAnalysis: {
+            pending: () => this.workspaceMemory.unansweredFileReads(reg, run.id),
+            claim: (id: string) => !this.closed && this.workspaceMemory.claimFileRead(reg, run.id, id),
+            save: (id: string, answer: string) => {
+              if (!this.closed && !controller.signal.aborted)
+                this.workspaceMemory.completeFileRead(reg, run.id, id, cleanMemoryText(answer));
+            },
+            inferenceBudget: this.inferencePort(reg, run, controller.signal, false),
+          } } : {}),
           completedReadReceipts: () => (this.store.db.prepare(`SELECT i.tool,r.value FROM receipts r
             JOIN operation_identities i ON i.id=r.id WHERE r.namespace=? AND r.run=? AND r.status='completed'
             AND i.tool IN (?, ?, ?) ORDER BY r.rowid DESC LIMIT 64`)
@@ -1577,7 +1586,7 @@ export class AgentService {
     if(reg.product!=="kidos"||!this.options.adapter?.hasPendingInference)return false;
     try{return this.options.adapter.hasPendingInference(reg,this.installedInferenceContext(reg,run))!==false;}catch{return true;}
   }
-  private inferencePort(reg: Registration, run: Run, signal: AbortSignal): InferenceBudgetPort {
+  private inferencePort(reg: Registration, run: Run, signal: AbortSignal, allowContinuation = true): InferenceBudgetPort {
     const starts = new Map<string, {minimum:number;pending:Promise<void>}>();
     const decisions = new Map<string, Promise<unknown>>();
     const begin = async (callId: string,minimumReservationTokens?:number) => {
@@ -1585,6 +1594,7 @@ export class AgentService {
           signal.throwIfAborted();
           const state = this.inferenceBudgets.begin(reg, run.id, callId, this.inferenceScopes(reg, run.sessionId),minimumReservationTokens);
           if (!state) return;
+          if (!allowContinuation) throw new AgentError(errors.forbidden, "No inference allowance remains for an optional memory answer.");
           const blocked = state.budgets.filter((value) => value.exhausted);
           if (blocked.some((value) => !value.canContinue)) throw new AgentError(errors.forbidden, minimumReservationTokens===undefined?"The installed inference budget is exhausted. Progress is saved; administrative policy review is required.":
             'The installed inference budget is exhausted for this model request. Its estimated reservation exceeds the remaining allocation. Progress is saved; administrative policy review is required.');
