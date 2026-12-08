@@ -182,6 +182,46 @@ test("workspace memory returns only the selected portion of a historical reading
   assert.deepEqual(await recall.invoke({ id: "b".repeat(64), view: "round_context" }), { found: false });
 });
 
+test("archives and restores history within the workspace, and removes only the chosen conversation", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "companion-history-"));
+  try {
+    const file = path.join(directory, "state.json");
+    const workspace = path.join(directory, "project");
+    const other = path.join(directory, "other");
+    const store = await DesktopStateStore.open(file);
+    await store.selectWorkspace(workspace);
+    const id = store.activeThread().id;
+    await store.appendMessage(id, { id: "greeting", text: "Keep this while archived", role: "user", createdAt: 1 });
+    await store.toggleThreadPinned(id);
+    await store.setThreadArchived(id, true);
+    assert.notEqual(store.activeThread().id, id);
+    assert.equal(store.thread(id).archived, true);
+
+    const reopened = await DesktopStateStore.open(file);
+    assert.notEqual(reopened.activeThread().id, id);
+    assert.equal(reopened.thread(id).archived, true);
+    await reopened.selectWorkspace(other);
+    await assert.rejects(reopened.setThreadArchived(id, false), /Troque de workspace/);
+    await assert.rejects(reopened.deleteThread(id), /Troque de workspace/);
+    const otherId = reopened.activeThread().id;
+    await reopened.selectWorkspace(workspace);
+    assert.notEqual(reopened.activeThread().id, id);
+    await reopened.selectThread(id);
+    assert.equal(reopened.activeThread().messages[0]?.text, "Keep this while archived");
+    await reopened.setThreadArchived(id, false);
+    assert.equal(reopened.activeThread().id, id);
+    assert.equal(reopened.thread(id).archived, undefined);
+    assert.equal(reopened.thread(id).pinned, true);
+    await reopened.deleteThread(id);
+    assert.notEqual(reopened.activeThread().id, id);
+
+    const afterDeletion = await DesktopStateStore.open(file);
+    assert.ok(!afterDeletion.snapshot().threads.some(thread => thread.id === id));
+    assert.equal(afterDeletion.thread(otherId).workspacePath, other);
+    assert.equal(afterDeletion.activeThread().workspacePath, workspace);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("workspace switching scopes messages, pinned history and search data, while retaining old conversations", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "companion-conversation-binding-"));
   try {

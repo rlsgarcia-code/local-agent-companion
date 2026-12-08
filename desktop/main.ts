@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import * as path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { DesktopContextBrowser } from "./context-browser";
 import type {
   ApprovalRequest,
@@ -246,6 +246,7 @@ function registerIpc(): void {
   ipcMain.handle("companion:game-studio-open",async(event)=>{
     if(event.sender!==window?.webContents||event.senderFrame!==event.sender.mainFrame)throw new Error("Janela não autorizada.");
     const snapshot=store.snapshot(),thread=store.thread(snapshot.activeThreadId);
+    if (thread.archived) throw new Error("Restaure a conversa antes de abrir o Game Studio.");
     if (!thread.workspacePath || thread.workspacePath !== snapshot.workspacePath) throw new Error("Vincule esta conversa ao projeto antes de abrir o Game Studio.");
     await openDesktopGameStudio({runtime,workspace:snapshot.workspacePath,thread,canWrite:()=>store.snapshot().mode!=="plan"});
   });
@@ -300,7 +301,7 @@ function registerIpc(): void {
       throw new Error("Janela não autorizada.");
     if (runtime.running || acceptingRequest) throw new Error("Aguarde a execução atual.");
     const before = store.snapshot();
-    if (store.activeThread().workspacePath) return snapshot();
+    if (store.activeThread().archived || store.activeThread().workspacePath) return snapshot();
     const result = await dialog.showOpenDialog(window!, {
       title: "Vincular esta conversa à pasta escolhida",
       properties: ["openDirectory"]
@@ -481,6 +482,39 @@ function registerIpc(): void {
     if (typeof threadId !== "string") throw new Error("Invalid conversation.");
     await store.toggleThreadPinned(threadId);
     return publishSnapshot();
+  });
+  ipcMain.handle("companion:thread-menu", async (event, threadId: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("Janela não autorizada.");
+    if (typeof threadId !== "string") throw new Error("Conversa inválida.");
+    const thread = store.workspaceThread(threadId);
+    const workspace = store.snapshot().workspacePath;
+    const action = await new Promise<"pin" | "archive" | "restore" | "delete" | undefined>(resolve => {
+      const menu = Menu.buildFromTemplate([
+        ...(thread.archived ? [] : [{
+          label: thread.pinned ? "Desafixar conversa" : "Fixar conversa",
+          click: () => resolve("pin"),
+        }]),
+        thread.archived
+          ? { label: "Restaurar conversa", click: () => resolve("restore") }
+          : { label: "Arquivar conversa", click: () => resolve("archive") },
+        { type: "separator" },
+        { label: "Excluir do histórico…", click: () => resolve("delete") },
+      ]);
+      menu.popup({ window, callback: () => setImmediate(() => resolve(undefined)) });
+    });
+    if (!action || store.snapshot().workspacePath !== workspace) return snapshot();
+    if (action === "pin") {
+      await store.toggleThreadPinned(threadId);
+      return snapshot();
+    }
+    return changeThreadHistory(threadId, action);
+  });
+  ipcMain.handle("companion:restore-thread", async (event, threadId: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("Janela não autorizada.");
+    if (typeof threadId !== "string") throw new Error("Conversa inválida.");
+    return changeThreadHistory(threadId, "restore");
   });
   ipcMain.handle("companion:set-model-context-window",async(_event,alias:unknown,tokens:unknown)=>{
     if(typeof alias!=="string"||!alias||alias.trim()!==alias||alias.length>200||["__proto__","constructor","prototype"].includes(alias))throw Error("Modelo inválido.");
@@ -681,6 +715,38 @@ function registerIpc(): void {
   });
 }
 
+async function changeThreadHistory(threadId: string, action: "archive" | "restore" | "delete"): Promise<DesktopSnapshot> {
+  const thread = store.workspaceThread(threadId);
+  const { workspacePath } = store.snapshot();
+  if (action === "delete") {
+    const result = await dialog.showMessageBox(window!, {
+      type: "warning",
+      title: "Excluir conversa do histórico",
+      message: `Excluir “${thread.title}”?`,
+      detail: "A conversa e suas mensagens serão removidas do histórico do Companion neste Mac. Os registros de execução do motor e a memória do workspace são mantidos.",
+      buttons: ["Cancelar", "Excluir conversa"],
+      defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (result.response !== 1) return snapshot();
+  }
+  if (workspacePath !== store.snapshot().workspacePath) return snapshot();
+  if (acceptingRequest || runtime.running)
+    throw new Error("Aguarde ou interrompa a execução antes de reorganizar conversas.");
+  if (action !== "restore" && workspacePath) {
+    const status = await runtime.workspaceStatus(workspacePath);
+    if (status.busy && status.threadId === threadId)
+      throw new Error("Conclua ou cancele a execução desta conversa antes de arquivar ou excluir.");
+  }
+  const current = store.snapshot();
+  if (current.workspacePath !== workspacePath) return snapshot();
+  if (acceptingRequest || runtime.running)
+    throw new Error("Aguarde ou interrompa a execução antes de reorganizar conversas.");
+  if (action === "delete") await store.deleteThread(threadId);
+  else await store.setThreadArchived(threadId, action === "archive");
+  if (current.activeThreadId !== store.snapshot().activeThreadId) contextBrowser.close();
+  return snapshot();
+}
+
 async function withEngineUpdateRecovery<T>(operation: () => Promise<T>): Promise<T> {
   try { return await operation(); }
   catch (error) {
@@ -867,6 +933,7 @@ async function send(request: SendRequest): Promise<void> {
   await snapshot(true);
   const state = store.snapshot();
   if (!state.workspacePath) throw new Error("Choose a workspace before starting.");
+  if (store.activeThread().archived) throw new Error("Restaure a conversa antes de enviar mensagens.");
   if (request.threadId !== state.activeThreadId || store.thread(request.threadId).workspacePath !== state.workspacePath)
     throw new Error("Vincule a conversa à pasta selecionada antes de enviar.");
   const workspaceRun = await runtime.workspaceStatus(state.workspacePath);

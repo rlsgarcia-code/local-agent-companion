@@ -361,3 +361,26 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
 - **Instalação Test.** `0.13.8.19` aberta, assinatura local verificada e motor
   ativo com SHA-256 de manifesto
   `2d5f4c5f9e4ad35c88ff9db3ef0ee421326af784b0cd09ebaab84d5c9cae12f6`.
+
+### Arquivar, restaurar e excluir conversas no Mac
+
+- **Objetivo e fonte.** Bloco `companion-macos`, branch
+  `fix/macos-usability`, base `4adb4fa`. O menu de cada conversa preserva
+  a opção de fixar e acrescenta arquivamento e exclusão. **Arquivadas** mostra
+  as conversas arquivadas da pasta atual. O usuário pode ler o histórico
+  arquivado e restaurar a conversa para voltar a enviar mensagens.
+- **Persistência e limites.** `desktop/state-store.ts` persiste o estado de
+  arquivo e escolhe outra conversa da mesma pasta ao arquivar ou excluir a
+  ativa. A exclusão exige confirmação nativa e remove a conversa do histórico
+  do desktop. Relatórios de execução, recibos, memória do workspace e dados
+  existentes de migração continuam em seus respectivos repositórios locais.
+  Arquivamento e exclusão preservam a conversa que tem execução pendente.
+  O contrato do desktop ganha um campo opcional. O build do motor é o mesmo.
+- **Verificação.** O teste de persistência cobre reabertura, isolamento entre
+  pastas, restauração, fixação e exclusão. O Electron executou os handlers
+  reais do menu e da persistência com escolhas nativas simuladas e perfil
+  descartável. Verificou leitura arquivada, cancelamento da confirmação e
+  exclusão confirmada sem afetar a conversa de outro workspace.
+- **Instalação Test.** `0.13.8.20` aberta, assinatura local verificada. O
+  mesmo processo do motor permanece ativo com SHA-256 de manifesto
+  `2d5f4c5f9e4ad35c88ff9db3ef0ee421326af784b0cd09ebaab84d5c9cae12f6`.

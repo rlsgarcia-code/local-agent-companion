@@ -35,7 +35,7 @@ export class DesktopStateStore {
     const workspacePath = typeof stored.workspacePath === "string" && path.isAbsolute(stored.workspacePath)
       ? stored.workspacePath : "";
     const threads = normalizeThreads(stored.threads);
-    const active = threads.find(thread => thread.id === stored.activeThreadId && belongsToWorkspace(thread, workspacePath))
+    const active = threads.find(thread => thread.id === stored.activeThreadId && !thread.archived && belongsToWorkspace(thread, workspacePath))
       ?? latestWorkspaceThread(threads, workspacePath) ?? createThread(workspacePath);
     if (!threads.includes(active)) threads.unshift(active);
     return new DesktopStateStore(filePath, {
@@ -74,7 +74,7 @@ export class DesktopStateStore {
     return this.thread(this.state.activeThreadId);
   }
 
-  private workspaceThread(id: string): DesktopThread {
+  public workspaceThread(id: string): DesktopThread {
     const thread = this.thread(id);
     if (!belongsToWorkspace(thread, this.state.workspacePath))
       throw new Error("Troque de workspace para abrir esta conversa.");
@@ -111,6 +111,30 @@ export class DesktopStateStore {
   public async selectThread(id: string): Promise<void> {
     this.workspaceThread(id);
     await this.update({ activeThreadId: id });
+  }
+
+  public async setThreadArchived(id: string, archived: boolean): Promise<void> {
+    const thread = this.workspaceThread(id);
+    if (Boolean(thread.archived) === archived) return;
+    if (archived) thread.archived = true;
+    else delete thread.archived;
+    if (archived) this.replaceActiveThread(id);
+    await this.save();
+  }
+
+  public async deleteThread(id: string): Promise<void> {
+    this.workspaceThread(id);
+    this.state.threads = this.state.threads.filter(thread => thread.id !== id);
+    this.replaceActiveThread(id);
+    await this.save();
+  }
+
+  private replaceActiveThread(id: string): void {
+    if (this.state.activeThreadId !== id) return;
+    const active = latestWorkspaceThread(this.state.threads, this.state.workspacePath)
+      ?? createThread(this.state.workspacePath);
+    if (!this.state.threads.includes(active)) this.state.threads.unshift(active);
+    this.state.activeThreadId = active.id;
   }
 
   public async bindThread(id: string, workspacePath: string): Promise<void> {
@@ -195,7 +219,7 @@ function belongsToWorkspace(thread: DesktopThread, workspacePath: string): boole
 }
 
 function latestWorkspaceThread(threads: DesktopThread[], workspacePath: string): DesktopThread | undefined {
-  return threads.filter(thread => belongsToWorkspace(thread, workspacePath))
+  return threads.filter(thread => !thread.archived && belongsToWorkspace(thread, workspacePath))
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }
 
@@ -230,7 +254,8 @@ function normalizeThreads(value: unknown): DesktopThread[] {
       createdAt: typeof record.createdAt === "number" ? record.createdAt : Date.now(),
       updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : Date.now(),
       ...(typeof record.workspacePath === "string" && path.isAbsolute(record.workspacePath) ? { workspacePath: record.workspacePath } : {}),
-      ...(record.pinned === true ? { pinned: true } : {})
+      ...(record.pinned === true ? { pinned: true } : {}),
+      ...(record.archived === true ? { archived: true } : {})
     }];
   });
 }

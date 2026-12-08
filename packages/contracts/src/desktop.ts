@@ -160,6 +160,7 @@ export type DesktopThread = {
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
+  archived?: boolean;
 };
 
 export type DesktopState = {

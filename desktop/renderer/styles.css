@@ -102,8 +102,9 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .thread-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 11px; }
 .thread-search input::placeholder { color: var(--quiet); }
 .thread-list { overflow: auto; flex: 1; padding: 0 8px; }
-.unbound-history { margin: 4px 12px 8px; padding: 6px 8px; border: 0; background: transparent; color: var(--muted); font-size: 11px; text-align: left; cursor: pointer; }
-.unbound-history:hover:not(:disabled) { color: var(--text); background: var(--hover-fill); }
+.history-shortcut { margin: 4px 12px 8px; padding: 6px 8px; border: 0; background: transparent; color: var(--muted); font-size: 11px; text-align: left; cursor: pointer; }
+.history-shortcut[aria-pressed="true"] { color: var(--accent); }
+.history-shortcut:hover:not(:disabled) { color: var(--text); background: var(--hover-fill); }
 .thread-group-label { margin: 11px 10px 5px; color: var(--quiet); font: 600 8px ui-monospace, monospace; letter-spacing: .14em; }
 .thread-row { display: grid; grid-template-columns: minmax(0, 1fr) 26px; align-items: center; border-radius: 8px; }
 .thread-row:hover { background: var(--hover-fill); }
@@ -111,12 +112,13 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .thread-item { min-width: 0; width: 100%; border: 0; background: transparent; text-align: left; padding: 10px 4px 10px 12px; border-radius: 8px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-row:hover .thread-item, .thread-row.active .thread-item { color: var(--text); }
 .thread-item small { display: block; margin-top: 4px; color: var(--quiet); font-size: 10px; }
-.thread-pin { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--quiet); opacity: 0; cursor: pointer; }
-.thread-row:hover .thread-pin, .thread-row.active .thread-pin, .thread-pin:focus-visible { opacity: 1; }
-.thread-row .thread-pin:hover { color: var(--accent); }
+.thread-menu { font-size: 16px; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--quiet); opacity: 0; cursor: pointer; }
+.thread-row:hover .thread-menu, .thread-row.active .thread-menu, .thread-menu:focus-visible { opacity: 1; }
+.thread-row .thread-menu:hover { color: var(--accent); }
+.thread-item .thread-pinned { margin-right: 5px; color: var(--quiet); font-size: 8px; }
 .thread-empty { margin: 16px 12px; color: var(--quiet); font-size: 10px; }
 .sidebar-collapsed .brand { padding-inline: 20px; }
-.sidebar-collapsed .brand-copy, .sidebar-collapsed .sidebar-collapse, .sidebar-collapsed .thread-search, .sidebar-collapsed .thread-list, .sidebar-collapsed .unbound-history, .sidebar-collapsed .workspace-button > span:not(.workspace-icon):not(.studio-icon), .sidebar-collapsed .ollama-status span { display: none; }
+.sidebar-collapsed .brand-copy, .sidebar-collapsed .sidebar-collapse, .sidebar-collapsed .thread-search, .sidebar-collapsed .thread-list, .sidebar-collapsed .history-shortcut, .sidebar-collapsed .workspace-button > span:not(.workspace-icon):not(.studio-icon), .sidebar-collapsed .ollama-status span { display: none; }
 .sidebar-collapsed .new-thread { width: 42px; height: 42px; margin-inline: 15px; padding: 0; text-align: center; }
 .sidebar-collapsed .new-thread span { margin: 0; font-size: 18px; }
 .sidebar-collapsed .new-thread b { display: none; }

@@ -20,7 +20,8 @@
         <button class="workspace-button" id="open-game-studio" title="Abrir projetos de jogos"><span class="studio-icon">▷</span><span><strong>Game Studio</strong></span></button>
         <label class="thread-search"><span>⌕</span><input id="thread-search" type="search" autocomplete="off" placeholder="Buscar conversas" aria-label="Buscar conversas"></label>
         <nav class="thread-list" id="thread-list" aria-label="Conversas"></nav>
-        <button class="unbound-history hidden" id="open-unbound-history" type="button">Conversas sem pasta</button>
+        <button class="history-shortcut hidden" id="archived-history" type="button" aria-pressed="false">Arquivadas</button>
+        <button class="history-shortcut hidden" id="open-unbound-history" type="button">Conversas sem pasta</button>
         <footer class="sidebar-footer">
           <button class="workspace-button" id="workspace-button" title="Trocar workspace">
             <span class="workspace-icon" aria-hidden="true"></span>
@@ -77,6 +78,10 @@
             <span class="execution-age" id="execution-age" aria-hidden="true"></span>
             <button type="button" id="execution-details">Ver execução</button>
           </div>
+          <div class="workspace-run-recovery hidden" id="thread-archived">
+            <p>Conversa arquivada</p>
+            <button type="button" id="restore-thread">Restaurar conversa</button>
+          </div>
           <div class="workspace-run-recovery hidden" id="thread-workspace-binding">
             <p>Confirme o workspace desta conversa antiga para voltar a enviar mensagens.</p>
             <button id="bind-thread-workspace">Escolher pasta para esta conversa</button>
@@ -92,7 +97,7 @@
               <button class="danger-action" id="cancel-workspace-run">Cancelar</button>
             </div>
           </div>
-          <div class="composer">
+          <div class="composer" id="composer">
             <textarea id="prompt" rows="1" placeholder="Peça uma análise, alteração ou investigação…"></textarea>
             <div id="composer-sources" class="composer-sources" aria-label="Fontes anexadas"></div>
             <div class="composer-footer">

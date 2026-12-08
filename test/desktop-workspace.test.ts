@@ -445,7 +445,7 @@ test("desktop evolves into an adaptive workbench with durable outputs and progre
   assert.match(html, /data-theme="system"/);
   assert.match(renderer, /outputDescriptors/);
   assert.match(renderer, /openInspectorSurface/);
-  assert.match(renderer, /toggleThreadPin/);
+  assert.match(renderer, /openThreadMenu/);
   assert.match(renderer, /companion\.inspectorWidth/);
   assert.match(renderer, /appState\.inspectorOpen = true/);
   assert.match(renderer, /el\["model-popover"\]\.classList\.contains\("hidden"\)/);
@@ -459,7 +459,8 @@ test("desktop evolves into an adaptive workbench with durable outputs and progre
   assert.match(styles, /backdrop-filter: saturate\(180%\) blur\(30px\)/);
   assert.doesNotMatch(styles, /#d7ff47|#89a900/);
   assert.match(styles, /@media \(max-width: 900px\)/);
-  assert.match(preload, /companion:toggle-thread-pin/);
+  assert.match(preload, /companion:thread-menu/);
+  assert.match(preload, /companion:restore-thread/);
   assert.match(main, /toggleThreadPinned/);
   assert.match(contracts, /DesktopRunOutputs/);
   assert.match(stateStore, /normalizeRunOutputs/);

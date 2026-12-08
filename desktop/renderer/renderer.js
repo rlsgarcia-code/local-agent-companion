@@ -25,6 +25,7 @@ const appState = {
   lastProgressAt: 0,
   currentDraftThread: null,
   displayedWorkspace: null,
+  showingArchived: false,
   composerDrafts: new Map(),
   composerSources: new Map(),
   workspaceTree: {
@@ -45,7 +46,7 @@ const renderedMessageText = new WeakMap();
 let pendingStreamFrame = 0;
 
 const el = Object.fromEntries([
-  "thread-list", "thread-search", "open-unbound-history", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
+  "thread-list", "thread-search", "archived-history", "open-game-studio", "composer", "thread-archived", "restore-thread", "open-unbound-history", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
   "thread-title", "refresh-button", "model-button", "model-label", "web-research-toggle", "settings-button", "conversation", "welcome", "prompt",
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
@@ -77,7 +78,7 @@ const el = Object.fromEntries([
 
 const memoryPanel = workspaceMemoryPanel(openMessageLink);
 initialize().catch(showError);
-document.getElementById("open-game-studio").addEventListener("click",async(event)=>{const button=event.currentTarget;button.disabled=true;try{await window.companion.openGameStudio();}catch(error){showError(error);}finally{button.disabled=false;}});
+document.getElementById("open-game-studio").addEventListener("click",async(event)=>{const button=event.currentTarget;button.disabled=true;try{await window.companion.openGameStudio();}catch(error){showError(error);}finally{button.disabled=Boolean(appState.snapshot?.threads.find(thread=>thread.id===appState.snapshot.activeThreadId)?.archived);}});
 
 async function initialize() {
   applyUiPreferences();
@@ -224,6 +225,7 @@ function render(conversationEffect = null) {
   if (!snapshot) return;
   if (appState.displayedWorkspace !== snapshot.workspacePath) {
     appState.displayedWorkspace = snapshot.workspacePath;
+    appState.showingArchived = false;
     appState.activities = [];
     appState.changes = [];
     appState.selectedOutputs = null;
@@ -266,13 +268,18 @@ function render(conversationEffect = null) {
     el.prompt.value = appState.composerDrafts.get(snapshot.activeThreadId) || "";
     resizePrompt();
   }
-  const needsBinding = Boolean(active?.messages.length && !active.workspacePath);
-  el["attach-source"].disabled = snapshot.running || appState.sending || needsBinding;
+  const archived = Boolean(active?.archived);
+  const needsBinding = Boolean(active?.messages.length && !active.workspacePath && !archived);
+  el.composer.classList.toggle("hidden", archived);
+  el["thread-archived"].classList.toggle("hidden", !archived);
+  el["restore-thread"].disabled = snapshot.running || appState.sending;
+  el["open-game-studio"].disabled = archived;
+  el["attach-source"].disabled = snapshot.running || appState.sending || needsBinding || archived;
   renderComposerSources();
   el["thread-workspace-binding"].classList.toggle("hidden", !needsBinding);
   el["bind-thread-workspace"].disabled = snapshot.running || appState.sending;
   el["new-thread"].disabled = snapshot.running || appState.sending;
-  el["send-button"].disabled = snapshot.running || appState.sending || needsBinding || Boolean(snapshot.workspaceRun?.busy);
+  el["send-button"].disabled = snapshot.running || appState.sending || needsBinding || archived || Boolean(snapshot.workspaceRun?.busy);
   renderWorkspaceRunRecovery(snapshot);
   renderModels();
   renderRecommendation();
@@ -383,9 +390,15 @@ function renderWorkspaceRunRecovery(snapshot) {
 function renderThreadList() {
   const { threads, activeThreadId, workspacePath } = appState.snapshot;
   const query = appState.threadQuery.trim().toLocaleLowerCase("pt-BR");
-  const filtered = threads.filter(thread => (thread.workspacePath ?? "") === workspacePath &&
+  const scoped = threads.filter(thread => (thread.workspacePath ?? "") === workspacePath);
+  const hasArchive = scoped.some(thread => thread.archived);
+  if (!hasArchive) appState.showingArchived = false;
+  el["archived-history"].classList.toggle("hidden", !hasArchive);
+  el["archived-history"].setAttribute("aria-pressed", String(appState.showingArchived));
+  el["archived-history"].textContent = appState.showingArchived ? "Voltar às conversas" : "Arquivadas";
+  const filtered = scoped.filter(thread => Boolean(thread.archived) === appState.showingArchived &&
     thread.title.toLocaleLowerCase("pt-BR").includes(query));
-  const groups = [
+  const groups = appState.showingArchived ? [["ARQUIVADAS", filtered]] : [
     ["FIXADAS", filtered.filter(thread => thread.pinned)],
     [workspacePath ? "PROJETO ATUAL" : "SEM PASTA", filtered.filter(thread => !thread.pinned)],
   ];
@@ -405,7 +418,14 @@ function threadButton(thread, activeThreadId) {
   row.className = `thread-row${thread.id === activeThreadId ? " active" : ""}`;
   const button = document.createElement("button");
   button.className = "thread-item";
-  button.textContent = thread.title;
+  if (thread.pinned && !thread.archived) {
+    const marker = document.createElement("span");
+    marker.className = "thread-pinned";
+    marker.textContent = "◆";
+    marker.setAttribute("aria-hidden", "true");
+    button.append(marker);
+  }
+  button.append(thread.title);
   button.title = thread.workspacePath || "Conversa antiga sem pasta confirmada";
   button.disabled = (appState.snapshot.running || appState.sending) && thread.id !== activeThreadId;
   const small = document.createElement("small");
@@ -420,17 +440,49 @@ function threadButton(thread, activeThreadId) {
       render({ type: "reset" });
     } catch (error) { showError(error); }
   });
-  const pin = document.createElement("button");
-  pin.className = "thread-pin";
-  pin.textContent = thread.pinned ? "◆" : "◇";
-  pin.title = thread.pinned ? "Desafixar conversa" : "Fixar conversa";
-  pin.setAttribute("aria-label", pin.title);
-  pin.addEventListener("click", async () => {
-    appState.snapshot = await window.companion.toggleThreadPin(thread.id);
-    render();
-  });
-  row.append(button, pin);
+  const menu = document.createElement("button");
+  menu.type = "button";
+  menu.className = "thread-menu";
+  menu.dataset.threadId = thread.id;
+  menu.textContent = "⋯";
+  menu.title = "Opções da conversa";
+  menu.setAttribute("aria-label", `Opções da conversa: ${thread.title}`);
+  menu.setAttribute("aria-haspopup", "menu");
+  async function openMenu() {
+    try {
+      applyThreadHistorySnapshot(await window.companion.openThreadMenu(thread.id), thread.id);
+      el["thread-list"].querySelector(`.thread-menu[data-thread-id="${CSS.escape(thread.id)}"]`)?.focus();
+    } catch (error) { showError(error); }
+  }
+  menu.addEventListener("click", openMenu);
+  row.addEventListener("contextmenu", event => { event.preventDefault(); void openMenu(); });
+  row.append(button, menu);
   return row;
+}
+
+function applyThreadHistorySnapshot(snapshot, targetId) {
+  const previous = appState.snapshot.activeThreadId;
+  if (snapshot.workspacePath !== appState.snapshot.workspacePath) {
+    appState.snapshot = snapshot;
+    render({ type: "reset" });
+    return;
+  }
+  if (snapshot.activeThreadId !== previous) {
+    const active = snapshot.threads.find(thread => thread.id === snapshot.activeThreadId);
+    appState.showingArchived = Boolean(active?.archived);
+    appState.selectedOutputs = null;
+    appState.activities = [];
+    appState.changes = [];
+  }
+  const currentIds = new Set(snapshot.threads.map(thread => thread.id));
+  if (!currentIds.has(appState.currentDraftThread)) appState.currentDraftThread = null;
+  if (targetId && !currentIds.has(targetId)) {
+    appState.composerDrafts.delete(targetId);
+    appState.composerSources.delete(targetId);
+    appState.draftMessages.delete(targetId);
+  }
+  appState.snapshot = snapshot;
+  render({ type: "reset" });
 }
 
 function renderConversation(thread, effect) {
@@ -1672,6 +1724,7 @@ function setModelPickerOpen(open) {
 
 el["new-thread"].addEventListener("click", async () => {
   try {
+    appState.showingArchived = false;
     appState.snapshot = await window.companion.newThread();
     appState.activities = [];
     appState.changes = [];
@@ -1695,6 +1748,17 @@ el["bind-thread-workspace"].addEventListener("click", async () => {
   catch (error) { showError(error); }
 });
 el["thread-search"].addEventListener("input", () => { appState.threadQuery = el["thread-search"].value; renderThreadList(); });
+el["archived-history"].addEventListener("click", () => {
+  appState.showingArchived = !appState.showingArchived;
+  renderThreadList();
+});
+el["restore-thread"].addEventListener("click", async () => {
+  try {
+    const snapshot = await window.companion.restoreThread(appState.snapshot.activeThreadId);
+    appState.showingArchived = false;
+    applyThreadHistorySnapshot(snapshot);
+  } catch (error) { showError(error); }
+});
 el["open-unbound-history"].addEventListener("click", async () => {
   try { appState.snapshot = await window.companion.openUnboundHistory(); render(); }
   catch (error) { showError(error); }
