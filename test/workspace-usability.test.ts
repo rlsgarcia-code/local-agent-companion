@@ -21,15 +21,49 @@ const malformed = "<function=list_workspace>\n</function>";
 
 class ScriptedModel extends BaseChatModel {
   calls = 0;
+  boundTools: string[] = [];
   constructor(private readonly script: AIMessage[]) { super({}); }
   _llmType() { return "workspace-usability"; }
-  bindTools() { return this; }
+  bindTools(tools: Array<{ name: string }>) {
+    this.boundTools = tools.map(tool => tool.name);
+    return this;
+  }
   async _generate() {
     const message = this.script[this.calls++];
     assert.ok(message, "Unexpected model attempt");
     return { generations: [{ message, text: message.text }] };
   }
 }
+
+test("a workspace inspection exposes only read tools and rejects an unsolicited command", async () => {
+  const executor = new ScriptedModel([
+    new AIMessage({ content: "", tool_calls: [{ name: "run_command", args: {}, id: "command" }] }),
+    new AIMessage({ content: "", tool_calls: [{ name: "read_file", args: {}, id: "read" }] }),
+    new AIMessage("See README.md."),
+  ]);
+  const classifier = { invoke: async (messages: BaseMessage[]) => ({ text: JSON.stringify(messages[0]?.text.startsWith("You are the completion verifier")
+    ? { verdict: "satisfied", reason: "Grounded in project evidence." }
+    : { outcome: "answer", objective: request, requiredEvidence: "none" }) }) } as unknown as BaseChatModel;
+  let read = false;
+  let ran = false;
+  const agent = createAgent({
+    model: executor,
+    tools: [
+      tool(() => { ran = true; return "command"; }, { name: "run_command", description: "Run fixture command", schema: z.object({}) }),
+      tool(() => { read = true; return "README.md"; }, { name: "read_file", description: "Read fixture", schema: z.object({}) }),
+    ],
+    middleware: [createTaskCompletionMiddleware({
+      model: classifier, mode: "review", conversation: [{ role: "user", content: request }],
+      workspaceInspectionTools: new Set(["read_file"]),
+      hasObservedRead: () => read, signal: AbortSignal.timeout(10_000), onRetry: async () => {},
+    })],
+  });
+  const result = await agent.invoke({ messages: [{ role: "user", content: request }] });
+  assert.deepEqual(executor.boundTools, ["read_file"]);
+  assert.equal(ran, false);
+  assert.equal(read, true);
+  assert.equal(completionGateResult(result).completionOutcome, "complete");
+});
 
 test("a textual tool call is repaired through the real graph, and only the structured call reads the workspace", async () => {
   const model = new ScriptedModel([
@@ -96,6 +130,18 @@ test("split streamed protocol is suppressed and fenced or inline examples stay v
   let text = "";
   await consumeAssistantMessageStreams(messages(), async delta => { text += delta; }, async () => {});
   assert.equal(text, `Inspecionando.\n\`\`\`xml\n${malformed}\n\`\`\`\nExemplo: \`<tool_call>\``);
+});
+
+test("a protocol marker appended to a complete answer is suppressed even across chunks", async () => {
+  async function* messages() {
+    yield {
+      text: (async function* () { yield "Veja o README.<too"; yield "l_call>"; })(),
+      output: Promise.resolve(new AIMessage("Veja o README.<tool_call>")),
+    };
+  }
+  let text = "";
+  await consumeAssistantMessageStreams(messages(), async delta => { text += delta; }, async () => {});
+  assert.equal(text, "Veja o README.");
 });
 
 test("workspace changes select their own conversations, and new conversations do not inherit messages", async () => {

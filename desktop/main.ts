@@ -702,6 +702,10 @@ function parseModelRoles(value: unknown): OllamaRecommendationPlan["roles"] {
 
 async function saveModelSettings(input: DesktopModelSettingsInput): Promise<void> {
   if (!input || (input.provider !== "ollama" && input.provider !== "openai")) throw new Error("Escolha Ollama ou OpenAI.");
+  if (acceptingRequest || runtime.running) throw new Error("Conclua ou interrompa a execução antes de trocar a configuração.");
+  const state = store.snapshot();
+  const requestedRoles = input.roles ? parseModelRoles(input.roles)
+    : state.modelProvider === input.provider ? state.modelRoles : undefined;
   const webResearch = webResearchConfiguration.catch(DEFAULT_WEB_RESEARCH_CONFIGURATION).parse(input.webResearch);
   if (input.provider === "ollama" && webResearch.enabled) {
     await configureManagedSearxng({
@@ -710,26 +714,28 @@ async function saveModelSettings(input: DesktopModelSettingsInput): Promise<void
       endpoint: webResearch.searxngEndpoint,
     });
   }
-  let roles = parseModelRoles(input.roles);
+  let roles: OllamaRecommendationPlan["roles"];
   const selectionMode = input.selectionMode === "custom" ? "custom" : "optimized";
   const optimizationProfile = input.optimizationProfile === "quality" || input.optimizationProfile === "speed"
     ? input.optimizationProfile : "balanced";
   if (input.provider === "openai") {
     if (typeof input.openAiKey === "string" && input.openAiKey.trim()) await credentialStore.saveOpenAiKey(input.openAiKey);
     if (!await credentialStore.hasOpenAiKey()) throw new Error("Salve uma chave OpenAI no Keychain antes de ativar este provedor.");
-    cachedProviderCatalog = await loadProviderCatalog("openai", roles);
-    roles = selectionMode === "optimized"
-      ? recommendHostedRoles(cachedProviderCatalog.models, optimizationProfile, roles)
-      : reconcileHostedRoles(cachedProviderCatalog.models, optimizationProfile, roles);
+    cachedProviderCatalog = await loadProviderCatalog("openai", requestedRoles ?? state.modelRoles);
+    const recommended = recommendHostedRoles(cachedProviderCatalog.models, optimizationProfile);
+    roles = selectionMode === "custom" && requestedRoles
+      ? reconcileHostedRoles(cachedProviderCatalog.models, optimizationProfile, requestedRoles)
+      : recommended;
   } else {
     cachedOllama = await runtime.ollamaStatus();
     hasCheckedOllama = true;
     if (!cachedOllama.connected) throw new Error(cachedOllama.error || "Inicie o Ollama antes de ativar este provedor.");
     const installed = new Map(cachedOllama.models.map((model) => [model.name.toLowerCase(), model.name]));
-    const executor = installed.get(roles.executor.toLowerCase())
+    const executor = installed.get(requestedRoles?.executor.toLowerCase() ?? "")
+      ?? installed.get(state.lastRecommendation?.installedAlternative?.roles.executor.toLowerCase() ?? "")
       ?? cachedOllama.models.find((model) => !/embed/i.test(model.name))?.name;
     if (!executor) throw new Error("Instale ao menos um modelo de conversa no Ollama antes de ativar este provedor.");
-    const resolution = resolveInstalledModelRoles({ ...roles, executor }, cachedOllama.models, store.snapshot().lastRecommendation);
+    const resolution = resolveInstalledModelRoles({ ...requestedRoles, executor }, cachedOllama.models, state.lastRecommendation);
     if (!resolution.ready) throw new Error(resolution.notices[0] || "Nenhuma configuração Ollama instalada está pronta.");
     roles = resolution.roles;
   }
@@ -806,7 +812,9 @@ async function configureInterfaceModels(input: InterfaceModelConfiguration): Pro
     selectionMode: input.selectionMode,
     optimizationProfile: input.optimizationProfile,
     webResearch: input.webResearch,
-    roles: { ...state.modelRoles, ...(input.assignments ?? {}) },
+    roles: input.assignments?.executor
+      ? { ...(state.modelProvider === input.provider ? state.modelRoles : undefined), ...input.assignments, executor: input.assignments.executor }
+      : state.modelProvider === input.provider ? state.modelRoles : undefined,
   });
   return interfaceModelConfiguration();
 }
@@ -1081,7 +1089,7 @@ async function requestHumanInput(request: PendingHumanInput, threadId: string): 
 
 async function snapshot(refreshOllama = false): Promise<DesktopSnapshot> {
   const engine = await runtime.engineStatus();
-  if (refreshOllama || !hasCheckedOllama) {
+  if (store.snapshot().modelProvider === "ollama" && (refreshOllama || !hasCheckedOllama)) {
     cachedOllama = await runtime.ollamaStatus();
     hasCheckedOllama = true;
   }

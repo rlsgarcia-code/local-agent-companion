@@ -21,7 +21,7 @@ import { directOpenAiDesktopCatalog, reconcileHostedRoles } from "../desktop/pro
 import { formatDesktopIncompleteResult, formatDesktopRunFailure } from "../desktop/run-failure";
 import { DesktopStateStore } from "../desktop/state-store";
 import { LocalProcessManager } from "../src/process-manager";
-import { readWorkspaceFile, resolveWritablePath, searchWorkspace, workspaceTree, writeWorkspaceFile } from "../desktop/workspace";
+import { listWorkspacePage, readWorkspaceFile, resolveWritablePath, searchWorkspace, workspaceTree, writeWorkspaceFile } from "../desktop/workspace";
 
 test("desktop workspace operations remain inside the selected project", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "local-companion-desktop-"));
@@ -35,6 +35,36 @@ test("desktop workspace operations remain inside the selected project", async ()
     assert.equal(await readFile(path.join(root, "src", "new.ts"), "utf8"), "export {};\n");
     await assert.rejects(resolveWritablePath(root, "../outside.ts"), /escapes/);
     await assert.rejects(resolveWritablePath(root, ".git/config"), /.git directory/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the agent lists one level with bounded pages while the full tree and search still reach nested data", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "companion-workspace-pages-"));
+  try {
+    await mkdir(path.join(root, "nested"));
+    await writeFile(path.join(root, "nested", "data.txt"), "distinctive evidence");
+    const names = Array.from({ length: 90 }, (_, index) => `entry-${String(index).padStart(3, "0")}-${"a".repeat(157)}`);
+    await Promise.all(names.map(name => writeFile(path.join(root, name), "")));
+    const first = await listWorkspacePage(root, ".", 0);
+    assert.equal(first.total, 91);
+    assert.equal(first.entries[0], "d nested");
+    assert.ok(first.next < 64);
+    assert.ok(Buffer.byteLength(first.entries.join("\n")) <= 6_000);
+    const seen = [...first.entries];
+    let next = first.next;
+    while (next < first.total) {
+      const page = await listWorkspacePage(root, ".", next);
+      seen.push(...page.entries);
+      assert.ok(page.next > next);
+      next = page.next;
+    }
+    assert.deepEqual(seen, ["d nested", ...names.map(name => `f ${name}`)]);
+    assert.deepEqual(await listWorkspacePage(root, "nested", 0), { directory: "nested", entries: ["f data.txt"], total: 1, next: 1 });
+    assert.ok((await workspaceTree(root)).includes("f nested/data.txt"));
+    assert.equal((await searchWorkspace(root, "distinctive")).length, 1);
+    await assert.rejects(listWorkspacePage(root, "..", 0), /escapes/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -329,7 +359,8 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.match(html, /Melhor configuração já instalada/);
   assert.match(html, /CONFIGURAÇÃO ATIVA/);
   assert.match(html, /Modelos usados nas próximas execuções/);
-  assert.match(html, /Uma configuração para todas as interfaces/);
+  assert.match(html, /id="active-provider-summary"/);
+  assert.match(html, /<details[^>]+id="provider-advanced"/);
   assert.match(html, /value="openai">OpenAI/);
   assert.match(html, /Alta qualidade/);
   assert.match(html, /Alta velocidade/);
@@ -342,8 +373,8 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.match(renderer, /applyRecommendation\(roles\)/);
   assert.match(renderer, /setRecommendationBusy\(true/);
   assert.match(renderer, /A configuração ideal está pendente/);
-  assert.match(renderer, /Somente modelos instalados entram na configuração ativa/);
-  assert.match(renderer, /Há modelos de outro provedor na configuração ativa/);
+  assert.match(renderer, /Em uso agora/);
+  assert.match(renderer, /roles: sameProvider \? \{ \.\.\.snapshot\.modelRoles \} : \{\}/);
   assert.match(main, /reconcileHostedRoles/);
   assert.match(main, /state\.modelSelectionMode === "optimized"[\s\S]+reconcileHostedRoles/);
   assert.match(renderer, /Boolean\(plan\.requiredPulls\.length\)/);
@@ -648,7 +679,7 @@ test("desktop keeps streaming stable and projects LangChain tool progress", asyn
   assert.match(runtime, /isToolMessage\(settled\.value\)/);
   assert.match(runtime, /status: "active"/);
   assert.match(runtime, /status: failed \? "failed" : "complete"/);
-  assert.match(runtime, /createDesktopModelRetry\(\)/);
+  assert.match(runtime, /createDesktopModelRetry\(signal\)/);
   assert.match(runtime, /createDesktopModelActivityMiddleware/);
   assert.match(runtime, /stripProviderProtocolMarkers\(answer\)/);
   assert.match(renderer, /const nextText = message\.text/);

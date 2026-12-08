@@ -67,7 +67,7 @@ import {
   readWorkspaceFile,
   resolveWritablePath,
   searchWorkspace,
-  workspaceTree,
+  listWorkspacePage,
   writeWorkspaceFile,
 } from "../../adapter-workspace/src/workspace";
 
@@ -296,6 +296,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           : undefined,
         gameProductionAvailable: options.capabilityProfile === "game-production" && options.gameProduction !== undefined,
         workspaceAvailable: true,
+        workspaceInspectionTools: new Set([
+          "ask_user", "list_workspace", "read_file", "search_text", "ls", "glob", "grep",
+          ...webResearchTools.map(tool => tool.name).filter((name): name is string => typeof name === "string"),
+          "browser_inspect",
+        ]),
         availableTools: [
           ...workspaceTools.map(tool => tool.name),
           ...(options.agentRuntime === "deep" ? nativeDeepTools : []),
@@ -344,7 +349,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         },
       });
       const recoverableToolErrors = createRecoverableDockerToolErrors(signal);
-      const modelRetry = createDesktopModelRetry();
+      const modelRetry = createDesktopModelRetry(signal);
       const modelActivity = createDesktopModelActivityMiddleware(
         options.modelRoles.executor,
         publishActivity,
@@ -504,7 +509,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         ...(options.agentRuntime === "deep" && workspaceBackend ? {
           backend: new CompositeBackend(new StateBackend(), { "/workspace/": workspaceBackend }), permissions,
         } : {}),
-        middleware: [modelRetry, modelActivity, ...durable, recoverableToolErrors, completionGate, ...(gameProfile?.middleware ?? []),
+        middleware: [modelRetry, modelActivity, completionGate, ...durable, recoverableToolErrors, ...(gameProfile?.middleware ?? []),
           ...(options.agentRuntime === "standard" ? [{ ...toolErrorMiddleware({
             tools: ["list_workspace", "read_file", "search_text"],
             onError: (error) => signal.aborted ? undefined : boundedToolError(error instanceof Error ? error.message : String(error)),
@@ -614,17 +619,25 @@ function createWorkspaceTools(options: {
 }) {
   const readTools = [
     tool(
-      async ({ directory }) => {
+      async ({ directory, start }) => {
         options.signal.throwIfAborted();
-        const entries = await workspaceTree(options.workspacePath, directory);
+        const page = await listWorkspacePage(options.workspacePath, directory, start);
+        const { entries, total, next } = page;
+        options.signal.throwIfAborted();
         options.onRead();
-        return entries.join("\n") || "The directory is empty.";
+        if (!total) return "The directory is empty.";
+        const listing = entries.length ? `Directory: ${JSON.stringify(page.directory)}\n${entries.join("\n")}` : "";
+        if (!listing) return `No entries at this offset. The directory has ${total} entries; start at 0.`;
+        return next < total ? `${listing}\n\nShowing ${start + 1}–${next} of ${total} entries. For more in this directory call list_workspace with start=${next}.` : listing;
       },
       {
         name: "list_workspace",
         description:
-          "List the selected workspace tree from a directory. Pass directory \".\" for the root.",
-        schema: z.object({ directory: z.string().min(1).max(4096).default(".").describe("Workspace-relative directory. Send \".\" for the root.") }),
+          "List the names of immediate children of a workspace directory. Pass directory \".\" for the root. For a nested file or directory, join its name to the listed directory. Paginate only if needed.",
+        schema: z.object({
+          directory: z.string().min(1).max(4096).default(".").describe("Workspace-relative directory. Send \".\" for the root."),
+          start: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0).describe("Entry offset. Start at 0."),
+        }),
       },
     ),
     tool(
@@ -1113,15 +1126,11 @@ function createNativeProcessTools(options: {
     timeout_ms: z.number().int().min(1_000).max(120_000).optional(),
     nativeFallbackReason: z.string().trim().min(1).max(500).optional(),
   });
-  const requireFallbackReason = (reason?: string): void => {
-    if (options.dockerSandboxEnabled && !reason) {
-      throw new Error("Explain why this command requires the Mac instead of the prepared Docker environment.");
-    }
-  };
+  const fallbackRequired = "This native command was not started. Use Docker or explain why the prepared Docker environment cannot be used.";
   const processId = z.object({ id: z.string().min(1).max(64) });
   return [
     tool(async (input) => {
-      requireFallbackReason(input.nativeFallbackReason);
+      if (options.dockerSandboxEnabled && !input.nativeFallbackReason) return fallbackRequired;
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
       const approved = await options.approve({
@@ -1144,7 +1153,7 @@ function createNativeProcessTools(options: {
       schema: commandInput,
     }),
     tool(async (input) => {
-      requireFallbackReason(input.nativeFallbackReason);
+      if (options.dockerSandboxEnabled && !input.nativeFallbackReason) return fallbackRequired;
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
       if (policy.level === "destructive") throw new Error("Destructive commands cannot run as managed applications.");
@@ -1240,12 +1249,13 @@ export function createRecoverableDockerToolErrors(signal: AbortSignal) {
   });
 }
 
-export function createDesktopModelRetry() {
+export function createDesktopModelRetry(signal?: AbortSignal) {
   return modelRetryMiddleware({
     maxRetries: 1,
     initialDelayMs: 750,
     maxDelayMs: 2_000,
     jitter: true,
+    retryOn: () => !signal?.aborted,
     onFailure: "error",
   });
 }

@@ -1,6 +1,6 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { BaseCallbackHandler } from "@langchain/core/callbacks/base";
-import { AIMessage, HumanMessage, RemoveMessage, SystemMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { createMiddleware } from "langchain";
 import { z } from "zod";
 import type { ChangeTracker } from "../../adapter-workspace/src/change-tracker";
@@ -105,6 +105,8 @@ export function createTaskCompletionMiddleware(options: {
   callbacks?: BaseCallbackHandler[];
   sensitiveValues?: readonly string[];
   hasObservedRead?: (messages?: readonly BaseMessage[]) => boolean;
+  /** Tools available on desktop when the classified deliverable only inspects project evidence. */
+  workspaceInspectionTools?: ReadonlySet<string>;
   approvalWasDenied?: () => boolean;
   executionEvidence?: () => readonly TaskExecutionEvidence[];
   gameEvidence?: () => GameCompletionEvidence;
@@ -118,6 +120,9 @@ export function createTaskCompletionMiddleware(options: {
   const gameProductionAvailable = options.gameProductionAvailable
     ?? (options.currentGameProject !== undefined || options.gameEvidence !== undefined);
   const english = options.responseLanguage === "en";
+  const inspectionOnly = (contract?: TaskContract) =>
+    options.workspaceInspectionTools && contract?.outcome === "answer"
+    && (contract.requiredEvidence === "workspace_read" || contract.requiredEvidence === "none");
   const invokeSchema = async <T extends Record<string, unknown>>(schema: z.ZodType<T>, parse: (text: string) => T,
     name: string, messages: BaseMessage[]): Promise<T> => {
     const config = { signal: options.signal, callbacks: options.callbacks };
@@ -128,6 +133,21 @@ export function createTaskCompletionMiddleware(options: {
   return createMiddleware({
     name: "TaskCompletionGate",
     stateSchema: gateStateSchema,
+    wrapModelCall: (request, handler) => {
+      if (!inspectionOnly(request.state.taskContract)) return handler(request);
+      return handler({ ...request, tools: request.tools.filter(tool => "name" in tool && typeof tool.name === "string" && options.workspaceInspectionTools!.has(tool.name)) });
+    },
+    wrapToolCall: (request, handler) => {
+      const call = request.toolCall;
+      if (!inspectionOnly(request.state.taskContract) || options.workspaceInspectionTools!.has(call.name))
+        return handler(request);
+      return new ToolMessage({
+        name: call.name,
+        tool_call_id: call.id!,
+        status: "error",
+        content: "This request calls for workspace inspection. Use the registered read tools and answer from their results.",
+      });
+    },
     beforeAgent: {
       canJumpTo: ["end"],
       hook: async () => {

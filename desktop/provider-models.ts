@@ -23,7 +23,7 @@ export function directOpenAiDesktopCatalog(models: readonly string[]): string[] 
 export function recommendHostedRoles(
   models: readonly string[],
   profile: HostedModelProfile,
-  current: OllamaRoleConfiguration
+  current?: OllamaRoleConfiguration
 ): OllamaRoleConfiguration {
   const chat = models.filter(isDirectOpenAiChatModel);
   const embeddings = models.filter((model) => EMBEDDING_MODEL.test(model));
@@ -45,13 +45,14 @@ export function recommendHostedRoles(
   };
   const choose = (role: "executor" | "planner" | "evaluator" | "vision") => [...chat]
     .sort((left, right) => score(right, role) - score(left, role) || right.localeCompare(left))[0];
-  const executor = choose("executor") ?? current.executor;
+  const executor = choose("executor") ?? current?.executor;
+  if (!executor) throw new Error("O catálogo da OpenAI não contém um modelo de conversa compatível.");
   return {
     executor,
-    ...(choose("planner") ? { planner: choose("planner") } : current.planner ? { planner: current.planner } : {}),
-    ...(choose("evaluator") ? { evaluator: choose("evaluator") } : current.evaluator ? { evaluator: current.evaluator } : {}),
-    ...(choose("vision") ? { vision: choose("vision") } : current.vision ? { vision: current.vision } : {}),
-    ...(embedding ? { embedding } : current.embedding ? { embedding: current.embedding } : {})
+    ...(choose("planner") ? { planner: choose("planner") } : current?.planner ? { planner: current.planner } : {}),
+    ...(choose("evaluator") ? { evaluator: choose("evaluator") } : current?.evaluator ? { evaluator: current.evaluator } : {}),
+    ...(choose("vision") ? { vision: choose("vision") } : current?.vision ? { vision: current.vision } : {}),
+    ...(embedding ? { embedding } : current?.embedding ? { embedding: current.embedding } : {})
   };
 }
 

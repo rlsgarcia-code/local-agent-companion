@@ -10,6 +10,8 @@ const appState = {
   sidebarCollapsed: localStorage.getItem("companion.sidebarCollapsed") === "true",
   threadQuery: "",
   recommendationBusy: false,
+  settingsDraft: null,
+  settingsBusy: false,
   recommendationNotice: null,
   selectedOutputs: null,
   contextLauncherOpen: false,
@@ -51,6 +53,7 @@ const el = Object.fromEntries([
   "privacy-title", "privacy-copy",
   "model-popover", "model-scrim", "close-models", "model-picker", "close-model-picker", "model-list", "pull-model-input", "pull-model-button", "pull-progress", "manual-pull", "theme-control",
   "active-model-roles", "active-model-status", "engine-status", "engine-detail", "restart-engine",
+  "provider-settings", "provider-advanced", "provider-model-row", "active-provider-summary", "environment-advanced",
   "model-provider", "model-selection-mode", "model-optimization-profile", "openai-key-row", "openai-key", "clear-openai-key",
   "web-research-enabled", "web-research-context", "web-research-domains", "web-research-connector",
   "refresh-model-catalog", "provider-catalog-status", "provider-model-picker", "provider-role-editor", "provider-model-options", "role-executor", "role-planner", "role-evaluator", "role-vision", "role-embedding", "save-model-settings", "model-settings-status", "model-advisor",
@@ -196,10 +199,11 @@ function render(conversationEffect = null) {
   el["workspace-label"].title = snapshot.workspacePath || "";
   el["workspace-button"].disabled = snapshot.running || appState.sending;
   el["files-change-workspace"].disabled = snapshot.running || appState.sending;
-  el["ollama-dot"].classList.toggle("online", snapshot.ollama.connected);
-  el["ollama-label"].textContent = snapshot.ollama.connected
-    ? `Ollama ${snapshot.ollama.version || "conectado"}`
-    : "Ollama desconectado";
+  const hosted = snapshot.modelProvider === "openai";
+  el["ollama-dot"].classList.toggle("online", hosted ? snapshot.openAiKeyStored : snapshot.ollama.connected);
+  el["ollama-label"].textContent = hosted
+    ? snapshot.openAiKeyStored ? "OpenAI · Chave salva" : "OpenAI · Configure a chave"
+    : snapshot.ollama.connected ? `Ollama ${snapshot.ollama.version || "conectado"}` : "Ollama desconectado";
   el["model-label"].textContent = `${snapshot.modelProvider === "openai" ? "OpenAI" : "Ollama"} · ${snapshot.modelRoles?.executor || "Escolher modelo"}`;
   renderWebResearchToggle(snapshot);
   el["runtime-label"].textContent = snapshot.agentRuntime === "deep" ? "Deep Agent" : "Agente padrão";
@@ -898,7 +902,7 @@ function renderRecommendation() {
   }));
   if(!contextWindowEditing&&!contextWindowSaving){
     const alias=el["model-context-alias"].value||snapshot.modelRoles?.executor||"";
-    const aliases=[...new Set([...(snapshot.ollama.models||[]).map(m=>m.name),...Object.values(snapshot.modelRoles||{}),...Object.keys(snapshot.modelContextWindows||{})].filter(Boolean))];
+    const aliases=[...new Set([...activeProviderModels(snapshot),...Object.values(snapshot.modelRoles||{})].filter(Boolean))];
     el["model-context-alias"].replaceChildren(...aliases.map(name=>{const option=document.createElement("option");option.value=name;option.textContent=name;return option;}));
     el["model-context-alias"].value=aliases.includes(alias)?alias:aliases[0]||"";
     el["model-context-tokens"].value=snapshot.modelContextWindows?.[el["model-context-alias"].value]??"";
@@ -913,13 +917,8 @@ function renderRecommendation() {
       !activeCatalogModels.has(model.toLowerCase()) || (role === "embedding" ? !/embedding/i.test(model) : /(embedding|audio|realtime|transcribe|tts|search|image)/i.test(model))
     ))
     : [];
-  el["active-model-status"].textContent = snapshot.modelRoleNotices?.length
-    ? snapshot.modelRoleNotices.join(" ")
-    : incompatibleActiveRoles.length
-      ? "Há modelos de outro provedor na configuração ativa. As sugestões OpenAI já foram preparadas; salve para ativá-las."
-      : snapshot.modelProvider === "openai"
-        ? "Modelos validados contra o catálogo da OpenAI."
-        : "Somente modelos instalados entram na configuração ativa.";
+  el["active-model-status"].textContent = snapshot.modelRoleNotices?.join(" ")
+    || (incompatibleActiveRoles.length ? "Selecione um modelo disponível e salve a configuração." : "");
   el["docker-sandbox-toggle"].checked = Boolean(snapshot.dockerSandboxEnabled);
   el["prepare-docker"].disabled = !snapshot.dockerSandboxEnabled;
   el["docker-sandbox-status"].textContent = snapshot.dockerSandboxEnabled
@@ -998,46 +997,70 @@ function renderRecommendation() {
   }
 }
 
+const modelRoleNames = ["executor", "planner", "evaluator", "vision", "embedding"];
+
+function activeProviderModels(snapshot) {
+  return snapshot.providerCatalog?.provider === snapshot.modelProvider ? snapshot.providerCatalog.models : [];
+}
+
+function settingsDraft(snapshot, provider = snapshot.modelProvider || "ollama") {
+  const sameProvider = provider === snapshot.modelProvider;
+  return {
+    provider,
+    selectionMode: sameProvider ? snapshot.modelSelectionMode || "custom" : "optimized",
+    optimizationProfile: snapshot.modelOptimizationProfile || "balanced",
+    roles: sameProvider ? { ...snapshot.modelRoles } : {},
+    webResearch: { ...snapshot.webResearch, enabled: sameProvider && snapshot.webResearch?.enabled === true },
+  };
+}
+
 function renderModelSettings(snapshot) {
-  el["model-provider"].value = snapshot.modelProvider || "ollama";
-  el["model-selection-mode"].value = snapshot.modelSelectionMode || "custom";
-  el["model-optimization-profile"].value = snapshot.modelOptimizationProfile || "balanced";
-  const hosted = snapshot.modelProvider === "openai";
-  const webResearch = snapshot.webResearch || {};
-  el["web-research-enabled"].checked = webResearch.enabled === true;
-  el["web-research-context"].value = webResearch.contextSize || "medium";
-  el["web-research-domains"].value = (webResearch.allowedDomains || []).join(", ");
-  el["web-research-connector"].textContent = `Conector: ${hosted ? "OpenAI Web Search" : "SearXNG local (iniciado ao salvar)"}`;
-  const custom = snapshot.modelSelectionMode === "custom";
-  const catalog = snapshot.providerCatalog?.provider === snapshot.modelProvider ? snapshot.providerCatalog.models : [];
-  const catalogModels = new Set(catalog.map((model) => model.toLowerCase()));
+  const draft = appState.settingsDraft ?? settingsDraft(snapshot);
+  const hosted = draft.provider === "openai";
+  const changed = draft.provider !== snapshot.modelProvider;
+  const catalog = changed
+    ? hosted ? [] : (snapshot.ollama.models || []).map(model => model.name)
+    : activeProviderModels(snapshot);
+  const chatModels = catalog.filter(model => !/embedding/i.test(model));
+  const custom = draft.selectionMode === "custom";
+  const executor = draft.roles.executor || "";
+  const activeLabel = snapshot.modelProvider === "openai" ? "OpenAI" : "Ollama local";
+
+  el["active-provider-summary"].textContent = changed
+    ? `Em uso agora · ${activeLabel}`
+    : `Em uso · ${activeLabel}${snapshot.modelRoles?.executor ? ` · ${snapshot.modelRoles.executor}` : ""}`;
+  el["model-provider"].value = draft.provider;
+  el["model-selection-mode"].value = draft.selectionMode;
+  el["model-optimization-profile"].value = draft.optimizationProfile;
+  el["web-research-enabled"].checked = draft.webResearch.enabled;
+  el["web-research-context"].value = draft.webResearch.contextSize || "medium";
+  if (document.activeElement !== el["web-research-domains"]) {
+    el["web-research-domains"].value = (draft.webResearch.allowedDomains || []).join(", ");
+  }
+  el["web-research-connector"].textContent = hosted ? "OpenAI Web Search" : "SearXNG local";
   el["openai-key-row"].classList.toggle("hidden", !hosted);
-  el["clear-openai-key"].disabled = !snapshot.openAiKeyStored;
-  el["clear-openai-key"].textContent = snapshot.openAiKeyStored ? "Remover" : "Não salva";
+  el["clear-openai-key"].classList.toggle("hidden", !snapshot.openAiKeyStored);
   el["provider-role-editor"].classList.toggle("read-only", !custom);
-  for (const role of ["executor", "planner", "evaluator", "vision", "embedding"]) {
+  for (const role of modelRoleNames) {
     const input = el[`role-${role}`];
-    const activeModel = snapshot.modelRoles?.[role] || "";
-    const compatible = !hosted || !catalog.length || (catalogModels.has(activeModel.toLowerCase())
-      && (role === "embedding" ? /embedding/i.test(activeModel) : !/(embedding|audio|realtime|transcribe|tts|search|image)/i.test(activeModel)));
-    const displayedModel = compatible ? activeModel : snapshot.providerRecommendation?.[role] || "";
-    if (document.activeElement !== input) input.value = displayedModel;
+    if (document.activeElement !== input) input.value = draft.roles[role] || "";
     input.readOnly = !custom;
   }
-  const pickerOptions = [new Option(catalog.length ? `Escolha entre ${catalog.length} modelos` : "Atualize o catálogo para escolher", "")]
-    .concat(catalog.map((model) => new Option(model, model)));
-  el["provider-model-picker"].replaceChildren(...pickerOptions);
-  el["provider-model-picker"].disabled = !catalog.length;
-  el["provider-model-options"].replaceChildren(...catalog.map((model) => {
-    const option = document.createElement("option"); option.value = model; return option;
-  }));
-  const loaded = snapshot.providerCatalog?.loadedAt
-    ? new Date(snapshot.providerCatalog.loadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const picker = el["provider-model-picker"];
+  picker.replaceChildren(new Option("Seleção automática", ""), ...chatModels.map(model => new Option(model, model)));
+  picker.value = custom && chatModels.includes(executor) ? executor : "";
+  el["provider-model-row"].classList.toggle("hidden", !chatModels.length);
+  el["provider-model-options"].replaceChildren(...catalog.map(model => new Option(model, model)));
   el["provider-catalog-status"].textContent = hosted
-    ? `${snapshot.openAiKeyStored ? "Chave protegida no Keychain" : "Chave ainda não configurada"}${catalog.length ? ` · ${catalog.length} modelos compatíveis com Chat Completions · ${loaded}` : " · atualize para consultar o servidor"}`
-    : `${snapshot.ollama.connected ? `${catalog.length} modelos instalados` : "Ollama desconectado"}${loaded ? ` · ${loaded}` : ""}`;
-  el["refresh-model-catalog"].disabled = false;
-  el["save-model-settings"].textContent = hosted && !catalog.length ? "Salvar e carregar modelos" : "Salvar configuração";
+    ? snapshot.openAiKeyStored
+      ? chatModels.length ? "Chave salva no Keychain." : "Chave salva. Ative o provedor ou atualize para carregar os modelos."
+      : "Informe a chave da API para ativar a OpenAI."
+    : chatModels.length ? "" : "Inicie o Ollama e instale um modelo de conversa.";
+  el["refresh-model-catalog"].classList.toggle("hidden", changed || (hosted && !snapshot.openAiKeyStored));
+  el["refresh-model-catalog"].disabled = appState.settingsBusy;
+  el["model-provider"].disabled = appState.settingsBusy;
+  el["save-model-settings"].disabled = appState.settingsBusy || Boolean(snapshot.running || snapshot.workspaceRun?.busy);
+  el["save-model-settings"].textContent = changed ? hosted ? "Ativar OpenAI" : "Ativar Ollama" : "Salvar configuração";
   el["refresh-button"].classList.toggle("hidden", hosted);
   el["model-advisor"].classList.toggle("hidden", hosted);
 }
@@ -1497,7 +1520,19 @@ function setSidebarCollapsed(collapsed) {
 
 function setSettingsSheetOpen(open) {
   if (appState.recommendationBusy && !open) return;
-  if (open) setModelPickerOpen(false);
+  if (open) {
+    setModelPickerOpen(false);
+    if (el["model-popover"].classList.contains("hidden") && appState.snapshot) {
+      appState.settingsDraft = settingsDraft(appState.snapshot);
+      el["provider-advanced"].open = false;
+      el["environment-advanced"].open = false;
+      el["model-settings-status"].textContent = "";
+      renderModelSettings(appState.snapshot);
+    }
+  } else if (!appState.settingsBusy) {
+    appState.settingsDraft = null;
+    el["openai-key"].value = "";
+  }
   el["model-popover"].classList.toggle("hidden", !open);
   el["model-scrim"].classList.toggle("hidden", !open);
   el["settings-button"].classList.toggle("active", open);
@@ -1570,64 +1605,69 @@ el["refresh-model-catalog"].addEventListener("click", async () => {
   }
 });
 el["model-provider"].addEventListener("change", () => {
-  const hosted = el["model-provider"].value === "openai";
-  el["web-research-connector"].textContent = `Conector: ${hosted ? "OpenAI Web Search" : "SearXNG local (iniciado ao salvar)"}`;
-  const changed = el["model-provider"].value !== appState.snapshot.modelProvider;
-  el["openai-key-row"].classList.toggle("hidden", !hosted);
-  el["refresh-model-catalog"].disabled = changed;
-  el["provider-model-picker"].disabled = true;
-  el["provider-model-picker"].replaceChildren(new Option(changed
-    ? "Salve o provedor para carregar a lista"
-    : "Atualize o catálogo para escolher", ""));
-  el["provider-catalog-status"].textContent = changed
-    ? hosted ? "Salve a chave e o provedor; o Companion carregará os modelos oficiais automaticamente." : "Salve o provedor para carregar os modelos locais."
-    : el["provider-catalog-status"].textContent;
-  el["save-model-settings"].textContent = hosted ? "Salvar e carregar modelos" : "Salvar configuração";
+  const provider = el["model-provider"].value;
+  appState.settingsDraft = settingsDraft(appState.snapshot, provider);
+  el["environment-advanced"].open = false;
+  el["openai-key"].value = "";
+  el["model-settings-status"].textContent = "";
+  renderModelSettings(appState.snapshot);
 });
 el["model-selection-mode"].addEventListener("change", () => {
-  const custom = el["model-selection-mode"].value === "custom";
-  el["provider-role-editor"].classList.toggle("read-only", !custom);
-  el["provider-role-editor"].querySelectorAll("input").forEach((input) => { input.readOnly = !custom; });
+  appState.settingsDraft.selectionMode = el["model-selection-mode"].value;
+  renderModelSettings(appState.snapshot);
 });
+el["model-optimization-profile"].addEventListener("change", () => {
+  appState.settingsDraft.optimizationProfile = el["model-optimization-profile"].value;
+});
+for (const role of modelRoleNames) {
+  el[`role-${role}`].addEventListener("input", () => {
+    appState.settingsDraft.roles[role] = el[`role-${role}`].value;
+  });
+}
 el["provider-model-picker"].addEventListener("change", () => {
   const model = el["provider-model-picker"].value;
-  if (!model) return;
-  el["model-selection-mode"].value = "custom";
-  el["provider-role-editor"].classList.remove("read-only");
-  el["provider-role-editor"].querySelectorAll("input").forEach((input) => { input.readOnly = false; });
-  el["role-executor"].value = model;
+  appState.settingsDraft.selectionMode = model ? "custom" : "optimized";
+  if (model) appState.settingsDraft.roles.executor = model;
+  renderModelSettings(appState.snapshot);
+});
+el["web-research-enabled"].addEventListener("change", () => {
+  appState.settingsDraft.webResearch.enabled = el["web-research-enabled"].checked;
+});
+el["web-research-context"].addEventListener("change", () => {
+  appState.settingsDraft.webResearch.contextSize = el["web-research-context"].value;
+});
+el["web-research-domains"].addEventListener("input", () => {
+  appState.settingsDraft.webResearch.allowedDomains = el["web-research-domains"].value.split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
 });
 el["save-model-settings"].addEventListener("click", async () => {
-  const button = el["save-model-settings"];
-  button.disabled = true;
+  if (appState.settingsBusy || !appState.settingsDraft) return;
+  const draft = appState.settingsDraft;
+  const openAiKey = draft.provider === "openai" ? el["openai-key"].value.trim() : "";
+  if (draft.provider === "openai" && !appState.snapshot.openAiKeyStored && !openAiKey) {
+    el["openai-key"].focus();
+    return;
+  }
+  appState.settingsBusy = true;
   el["model-settings-status"].textContent = "Salvando…";
+  renderModelSettings(appState.snapshot);
   try {
-    const roles = Object.fromEntries(["executor", "planner", "evaluator", "vision", "embedding"]
-      .map((role) => [role, el[`role-${role}`].value.trim()]).filter(([, value]) => value));
+    const roles = Object.fromEntries(Object.entries(draft.roles).map(([role, model]) => [role, model.trim()]).filter(([, model]) => model));
     appState.snapshot = await window.companion.saveModelSettings({
-      provider: el["model-provider"].value,
-      selectionMode: el["model-selection-mode"].value,
-      optimizationProfile: el["model-optimization-profile"].value,
-      webResearch: {
-        enabled: el["web-research-enabled"].checked,
-        contextSize: el["web-research-context"].value,
-        allowedDomains: el["web-research-domains"].value.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean),
-        searxngEndpoint: appState.snapshot.webResearch?.searxngEndpoint || "http://127.0.0.1:8080",
-        language: appState.snapshot.webResearch?.language || "pt-BR",
-        safeSearch: appState.snapshot.webResearch?.safeSearch ?? 1,
-        maxResults: appState.snapshot.webResearch?.maxResults || 8
-      },
-      roles,
-      ...(el["openai-key"].value.trim() ? { openAiKey: el["openai-key"].value.trim() } : {})
+      provider: draft.provider,
+      selectionMode: draft.selectionMode,
+      optimizationProfile: draft.optimizationProfile,
+      webResearch: draft.webResearch,
+      ...(roles.executor ? { roles } : {}),
+      ...(openAiKey ? { openAiKey } : {}),
     });
     el["openai-key"].value = "";
-    render();
-    el["model-settings-status"].textContent = "Configuração ativa e compartilhável.";
+    appState.settingsDraft = settingsDraft(appState.snapshot);
+    el["model-settings-status"].textContent = "Configuração ativa.";
   } catch (error) {
     el["model-settings-status"].textContent = error?.message || String(error);
-    showError(error);
   } finally {
-    button.disabled = false;
+    appState.settingsBusy = false;
+    render();
   }
 });
 el["clear-openai-key"].addEventListener("click", async () => {

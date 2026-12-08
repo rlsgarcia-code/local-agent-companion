@@ -85,3 +85,36 @@ A promoção continua condicionada à latência do fluxo interativo e à
 qualificação integral pelo app, incluindo retomada após fechar a janela e
 verificação de formulário de ponta a ponta. Formulários dos ensaios são
 fictícios; a página externa da captura não participou da validação.
+
+## Latência e configuração de provedor em 8 de dezembro de 2026
+
+O trabalho continua na branch `fix/macos-usability`, base `d936c8c`, nos
+blocos macOS, engine e contratos SDK. O ajuste de listagem e escopo se aplica
+ao agente macOS no motor; o gatilho de inspeção é opcional para outros clientes.
+
+- No `eldoria-minecraft`, a listagem recursiva produziu um recibo de 58.465
+  bytes. O próximo pedido ao Ollama 0.40.21 tinha 27.532 tokens e ficou
+  4 min 50 s processando a entrada até o cancelamento. O teste observou
+  somente tempos, estados e tamanhos do caso original.
+- A listagem do agente agora retorna os filhos imediatos e pagina por 64
+  nomes ou 6 KB. A busca e a árvore do painel mantêm suas entradas separadas.
+  A inspeção classificada como resposta recebe ferramentas de leitura, e
+  um comando nativo recusado antes de iniciar por falta de justificativa
+  retorna um resultado conhecido ao agente.
+- A tela mostra o provedor ativo e mantém as mudanças em edição até salvar.
+  Na troca, os papéis do provedor anterior ficam fora do rascunho e a
+  pesquisa web começa desativada. O teste da tela no Electron usou
+  IPC, chave e catálogo simulados. O ajuste de largura mantém Enviar
+  acessível com o painel aberto na faixa intermediária.
+- No Electron com Qwen real, `scripts/qualify-mac-usability.mjs
+  --architecture-only` concluiu a análise de um workspace descartável com
+  800 arquivos auxiliares em 11,4 s. Houve leitura confirmada de código
+  e resposta visível sem marcas de protocolo. O ensaio mediu essa pasta,
+  cuja escala e fontes diferem do workspace original.
+- O Local Companion Test `0.13.8.9` está instalado, com launcher assinado
+  localmente e motor ativo de SHA-256
+  `0ffa2aebf0323084db340043ce8034ccd40a773686e5489857b89915d4471ccb`.
+- A suíte serial da revisão imediatamente anterior teve 873 testes
+  aprovados, um ignorado e zero falhas. Após o ajuste final de streaming,
+  os 14 testes direcionados passaram, incluindo a marca dividida entre
+  trechos. O smoke local de roteamento e os 42 testes de repositório passaram.

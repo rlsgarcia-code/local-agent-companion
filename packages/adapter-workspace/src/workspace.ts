@@ -10,6 +10,8 @@ import * as path from "node:path";
 
 const MAX_FILE_BYTES = 1_500_000;
 const MAX_TREE_ENTRIES = 800;
+const DIRECTORY_PAGE_ENTRIES = 64;
+const DIRECTORY_PAGE_BYTES = 6_000;
 const MAX_SEARCH_RESULTS = 120;
 const IGNORED_DIRECTORIES = new Set([
   ".git",
@@ -88,6 +90,30 @@ export async function writeWorkspaceFile(
   await writeFile(target, content, "utf8");
 }
 
+export async function listWorkspacePage(workspaceRoot: string, directory: string, start: number) {
+  const root = await realpath(workspaceRoot);
+  const target = await resolveReadablePath(workspaceRoot, directory);
+  const children = await workspaceEntries(target);
+  const relative = path.relative(root, target);
+  const entries: string[] = [];
+  let bytes = 0;
+  for (const entry of children.slice(start, start + DIRECTORY_PAGE_ENTRIES)) {
+    const line = `${entry.isDirectory() ? "d" : "f"} ${entry.name}`;
+    const length = Buffer.byteLength(line) + 1;
+    if (entries.length && bytes + length > DIRECTORY_PAGE_BYTES) break;
+    entries.push(line);
+    bytes += length;
+  }
+  return { directory: relative || ".", entries, total: children.length, next: start + entries.length };
+}
+
+async function workspaceEntries(directory: string) {
+  return (await readdir(directory, { withFileTypes: true }))
+    .filter(entry => (!entry.name.startsWith(".") || entry.name === ".local-agent")
+      && (!entry.isDirectory() || !IGNORED_DIRECTORIES.has(entry.name)))
+    .sort((left, right) => Number(right.isDirectory()) - Number(left.isDirectory()) || left.name.localeCompare(right.name));
+}
+
 export async function workspaceTree(workspaceRoot: string, directory = "."): Promise<string[]> {
   const root = await realpath(workspaceRoot);
   const target = await resolveReadablePath(workspaceRoot, directory);
@@ -97,16 +123,9 @@ export async function workspaceTree(workspaceRoot: string, directory = "."): Pro
 
   async function visit(directory: string, relative: string): Promise<void> {
     if (output.length >= MAX_TREE_ENTRIES) return;
-    const entries = await readdir(directory, { withFileTypes: true });
-    entries.sort(
-      (left, right) =>
-        Number(right.isDirectory()) - Number(left.isDirectory()) ||
-        left.name.localeCompare(right.name),
-    );
+    const entries = await workspaceEntries(directory);
     for (const entry of entries) {
       if (output.length >= MAX_TREE_ENTRIES) return;
-      if (entry.name.startsWith(".") && entry.name !== ".local-agent") continue;
-      if (entry.isDirectory() && IGNORED_DIRECTORIES.has(entry.name)) continue;
       const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
       output.push(`${entry.isDirectory() ? "d" : "f"} ${entryRelative}`);
       if (entry.isDirectory())

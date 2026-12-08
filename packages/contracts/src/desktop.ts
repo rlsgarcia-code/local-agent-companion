@@ -392,7 +392,7 @@ export type DesktopModelSettingsInput = {
   selectionMode: ModelSelectionMode;
   optimizationProfile: ModelOptimizationProfile;
   webResearch: WebResearchConfiguration;
-  roles: OllamaRoleConfiguration;
+  roles?: OllamaRoleConfiguration;
   openAiKey?: string;
 };
 

@@ -12,6 +12,8 @@ const manifest = await readFile(path.join(path.dirname(candidate), "engine-dist"
 const architectureRuns = Number(process.env.COMPANION_FIXTURE_ARCHITECTURE_RUNS ?? "3");
 assert.ok(Number.isInteger(architectureRuns) && architectureRuns >= 0 && architectureRuns <= 3);
 const editingOnly = process.argv.includes("--approve-edit");
+const architectureOnly = process.argv.includes("--architecture-only");
+assert.ok(!architectureOnly || (!editingOnly && architectureRuns > 0));
 const digest = createHash("sha256").update(manifest).digest("hex");
 const root = await mkdtemp(path.join(tmpdir(), "companion-usability-"));
 const userdata = path.join(root, "profile");
@@ -32,6 +34,12 @@ try {
   await writeFile(fixture, "export const label = 'northwind-old';\n");
   await writeFile(path.join(nextWorkspace, "test.mjs"), "import assert from 'node:assert/strict';\nimport { label } from './src/value.mjs';\nassert.equal(label, 'northwind-new');\nconsole.log('NORTHWIND_CHECK_PASSED');\n");
   await writeFile(path.join(otherWorkspace, "south-sentinel.txt"), "SOUTH_PROJECT_ONLY\n");
+  if (architectureOnly) {
+    const assets = path.join(nextWorkspace, "assets");
+    await mkdir(assets);
+    await Promise.all(Array.from({ length: 800 }, (_, index) =>
+      writeFile(path.join(assets, `asset-${index}-${"reference-".repeat(6)}.txt`), "")));
+  }
   await writeFile(path.join(userdata, "desktop-state.json"), JSON.stringify({
     modelRoles: { executor: "qwen3-coder:30b" }, modelProvider: "ollama",
     modelSelectionMode: "custom", dockerSandboxEnabled: true, mode: "review", agentRuntime: "standard",
@@ -91,11 +99,11 @@ try {
     assert.equal(result.failed, false, result.text);
     assert.match(result.text, /(?:README\.md|src\/value\.mjs)/);
     assert.match(activities, /Lendo arquivo/);
-    assert.doesNotMatch(result.text, /<function=|SOUTH_PROJECT_ONLY/);
+    assert.doesNotMatch(result.text, /<function=|<tool_call>|SOUTH_PROJECT_ONLY/);
     console.log(`architecture-${index + 1} passed in ${Date.now() - timing.started}ms`);
   }
   const edit = "Em src/value.mjs troque apenas northwind-old por northwind-new. Depois execute o teste existente test.mjs no Docker da máquina e informe o resultado.";
-  if (!editingOnly) {
+  if (!editingOnly && !architectureOnly) {
     await picker(otherWorkspace);
     assert.equal(await page.locator(".message.user").count(), 0);
     await page.locator("#workspace-files-shortcut").click();
@@ -119,19 +127,21 @@ try {
     assert.equal(denied.failed, true);
     results.push({ scenario: "edit-denied", ...timing, durationMs: Date.now() - timing.started, passed: true });
   }
-  await newThread();
-  const timing = await send(edit);
-  await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
-  assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
-  await page.locator("#allow-approval").click();
-  await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
-  assert.match(await page.locator("#approval-detail").innerText(), /test\.mjs/);
-  await page.locator("#allow-approval").click();
-  const edited = await terminal();
-  assert.equal(await readFile(fixture, "utf8"), "export const label = 'northwind-new';\n");
-  assert.equal(edited.failed, false, edited.text);
-  assert.match(edited.text, /NORTHWIND_CHECK_PASSED|(?:teste|check).*(?:passou|sucesso|aprovado)/i);
-  results.push({ scenario: "edit-and-check", ...timing, durationMs: Date.now() - timing.started, ...edited });
+  if (!architectureOnly) {
+    await newThread();
+    const timing = await send(edit);
+    await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
+    assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
+    await page.locator("#allow-approval").click();
+    await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
+    assert.match(await page.locator("#approval-detail").innerText(), /test\.mjs/);
+    await page.locator("#allow-approval").click();
+    const edited = await terminal();
+    assert.equal(await readFile(fixture, "utf8"), "export const label = 'northwind-new';\n");
+    assert.equal(edited.failed, false, edited.text);
+    assert.match(edited.text, /NORTHWIND_CHECK_PASSED|(?:teste|check).*(?:passou|sucesso|aprovado)/i);
+    results.push({ scenario: "edit-and-check", ...timing, durationMs: Date.now() - timing.started, ...edited });
+  }
   const active = JSON.parse(await readFile(path.join(engineState, "runtime.json"), "utf8"));
   assert.equal(active.build.manifestSha256, digest);
   passed = true;

@@ -3,6 +3,8 @@ import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 const protocolStart = /^(?:<function=[a-z0-9_.:-]+>|<tool_call>)/i;
 const protocolEnd = /<\/(?:function|tool_call)>/i;
 const openingPrefixes = ["<function=", "<tool_call>"];
+const trailingProtocol = /(?:<function=[a-z0-9_.:-]*>?|<\/?tool_call>|<\/function>)\s*$/i;
+const inlineCode = /`[^`]*`/g;
 
 /** Standalone provider envelopes can be diagnosed, but never become tool calls. */
 export function projectToolProtocol(text: string, streaming = false): { text: string; malformed: boolean } {
@@ -34,6 +36,22 @@ export function projectToolProtocol(text: string, streaming = false): { text: st
       if (envelope) {
         if (protocolEnd.test(trimmed)) envelope = false;
         continue;
+      }
+    }
+    if (!fence) {
+      const trimmedEnd = line.trimEnd();
+      const prose = trimmedEnd.replace(inlineCode, match => " ".repeat(match.length));
+      const marker = trailingProtocol.exec(prose);
+      if (marker) {
+        visible += line.slice(0, marker.index).trimEnd() + (line.endsWith("\n") ? "\n" : "");
+        continue;
+      }
+      if (streaming && !line.endsWith("\n")) {
+        const suffix = prose.slice(prose.lastIndexOf("<")).toLowerCase();
+        if (openingPrefixes.some(prefix => suffix && prefix.startsWith(suffix))) {
+          visible += line.slice(0, -suffix.length);
+          continue;
+        }
       }
     }
     visible += line;
