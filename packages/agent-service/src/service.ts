@@ -1,3 +1,4 @@
+import type { FileReadingPlanner } from "../../agent-core/src/workspace-memory";
 import { WorkspaceMemory } from "./workspace-memory";
 import { workspaceMemoryQuery, workspaceMemoryRead } from "../../contracts/src/workspace-memory";
 import { redactSensitiveText } from "../../agent-core/src/redaction";
@@ -1304,6 +1305,41 @@ export class AgentService {
       } catch { /* Optional history cannot turn a completed read into an execution failure. */ }
     };
     let wakeFileMemory: (() => void) | undefined;
+    let planReading: FileReadingPlanner | undefined;
+    const questions = new Map<string, Promise<string | null>>();
+    const readingQuestionKey = (relative: string, suggestion: string | null) =>
+      `private:${run.id}:reading-question:${contentHash({ relative, suggestion })}`;
+    const focusReading = (relative: string, suggestion: string | null): Promise<string | null> => {
+      const key = readingQuestionKey(relative, suggestion);
+      const prior = questions.get(key);
+      if (prior) return prior;
+      const task = Promise.resolve().then(async () => {
+        const saved = this.store.receipt(reg, key);
+        if (saved) return typeof saved.value === "string" ? saved.value : null;
+        if (!planReading || this.closed || controller.signal.aborted) return null;
+        // Record admission before contacting the model. On reconnect an unknown
+        // attempt cannot generate another charge for the same reading question.
+        this.store.saveReceipt(reg, run.id, key, "configuration", null);
+        const segments = relative.split("/");
+        const fileName = segments.pop()!;
+        const answer = await planReading({
+          task: cleanMemoryText(question).slice(0, 8000),
+          path: cleanMemoryText(relative),
+          fileName: cleanMemoryText(fileName),
+          directories: segments.map(cleanMemoryText),
+          extension: cleanMemoryText(path.extname(fileName)),
+          savedDocumentContext: this.workspaceMemory.contextForPath(reg, relative),
+          suggestedQuestion: suggestion,
+        });
+        if (this.closed || controller.signal.aborted) return null;
+        const sanitized = cleanMemoryText(answer);
+        this.store.saveReceipt(reg, run.id, key, "configuration", sanitized);
+        return sanitized;
+      }).catch(() => null);
+      questions.set(key, task);
+      return task;
+    };
+
     const memoryReadActivities = new Map<string, { path: string; callId?: string }>();
     const memoryActivity = (memoryId: string | undefined, title: string, kind: "read" | "search", detail: string, toolCallId?: string) => {
       if (!memoryId) return;
@@ -1329,7 +1365,10 @@ export class AgentService {
             },
           } } : {}),
           ...(reg.product === "companion-mac" && reg.workspace ? { fileMemoryAnalysis: {
-            subscribe: (wake: () => void) => { wakeFileMemory = wake; },
+            subscribe: (wake, planner) => {
+              wakeFileMemory = wake;
+              planReading = planner;
+            },
             pending: () => this.workspaceMemory.unansweredFileReads(reg, run.id),
             claim: (id: string) => !this.closed && this.workspaceMemory.claimFileRead(reg, run.id, id),
             save: (id, analysis) => {
@@ -1359,7 +1398,34 @@ export class AgentService {
             requireCheckpoint,
             operation: async (id, tool, args, perform) => {
               if (gameAgentDefinition(tool)) return perform();
-              const result = await this.operation(reg, run, id, tool, args, perform, "note", isDesktopWorkspaceRead(reg, spec, tool));
+              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; readingQuestion?: unknown; start?: unknown; offset?: unknown };
+              const deep = spec.spec.agentRuntime === "deep";
+              const deepPath = input?.file_path ?? input?.path;
+              const requested = tool === "read_file" && reg.workspace
+                ? deep ? typeof deepPath === "string" && deepPath.startsWith("/workspace/") && deepPath.slice(11) : input?.filePath
+                : undefined;
+              let relative: string | undefined;
+              let verifiedTarget: string | undefined;
+              let sensitive = false;
+              if (typeof requested === "string" && requested) {
+                sensitive = isSensitiveWorkspacePath(requested);
+                if (!sensitive) {
+                  const paths = await Promise.all([realpath(reg.workspace), resolveReadablePath(reg.workspace, requested)]).catch(() => undefined);
+                  if (paths) {
+                    verifiedTarget = paths[1];
+                    relative = path.relative(paths[0], verifiedTarget).split(path.sep).join("/");
+                    sensitive = isSensitiveWorkspacePath(relative);
+                  }
+                }
+              }
+              const suggested = typeof input?.readingQuestion === "string"
+                ? cleanMemoryText(input.readingQuestion).trim().slice(0, 600) || null : null;
+              let sourceQuestion: string | null = null;
+              const result = await this.operation(reg, run, id, tool, args, async () => {
+                if (relative && !sensitive) sourceQuestion = await focusReading(relative, suggested);
+                controller.signal.throwIfAborted();
+                return perform();
+              }, "note", isDesktopWorkspaceRead(reg, spec, tool));
               const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string } } });
               const reply = data?.value?.data;
               if (data?.kind !== "tool-message" || reply?.status === "error") return result;
@@ -1369,34 +1435,30 @@ export class AgentService {
                 return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
               }).join("\n");
               if (!text && typeof reply?.content !== "string") return result;
-              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; readingQuestion?: unknown; start?: unknown; offset?: unknown };
-              if (tool === "read_file" && reg.workspace) {
-                const deepPath = input?.file_path ?? input?.path;
-                const requested = spec.spec.agentRuntime === "deep"
-                  ? typeof deepPath === "string" && deepPath.startsWith("/workspace/") && deepPath.slice(11)
-                  : input?.filePath;
-                if (typeof requested === "string" && requested && isSensitiveWorkspacePath(requested)) {
-                  this.store.saveReceipt(reg, run.id, `private:${run.id}:memory-sensitive-read`, "configuration", true);
-                } else if (typeof requested === "string" && requested) {
-                  const paths = await Promise.all([realpath(reg.workspace), resolveReadablePath(reg.workspace, requested)]).catch(() => undefined);
-                  if (paths) {
-                    const [root, resolved] = paths;
-                    const relative = path.relative(root, resolved).split(path.sep).join("/");
-                    if (isSensitiveWorkspacePath(relative)) {
-                      this.store.saveReceipt(reg, run.id, `private:${run.id}:memory-sensitive-read`, "configuration", true);
-                    } else if (relative && !relative.startsWith("../") && !path.isAbsolute(relative)) {
-                      const offset = spec.spec.agentRuntime === "deep" ? input.offset : input.start;
-                      const unit = spec.spec.agentRuntime === "deep" ? "linhas" : "UTF-16";
-                      const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
-                        ...(typeof input.readingQuestion === "string" ? { sourceQuestion: input.readingQuestion } : {}),
-                        ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
-                      if (memoryId) {
-                        memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
-                        memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
-                        wakeFileMemory?.();
-                      }
-                    }
-                  }
+              if (relative && typeof requested === "string") {
+                const target = await resolveReadablePath(reg.workspace, requested).catch(() => undefined);
+                if (target !== verifiedTarget) {
+                  sensitive ||= Boolean(target && isSensitiveWorkspacePath(path.relative(reg.workspace, target)));
+                  relative = undefined;
+                }
+              }
+              if (tool === "read_file" && sensitive) {
+                this.store.saveReceipt(reg, run.id, `private:${run.id}:memory-sensitive-read`, "configuration", true);
+              } else if (tool === "read_file" && relative) {
+                if (!sourceQuestion) {
+                  const saved = this.store.receipt(reg, readingQuestionKey(relative, suggested))?.value;
+                  if (typeof saved === "string") sourceQuestion = saved;
+                }
+                const readingQuestion = sourceQuestion ?? suggested;
+                const offset = deep ? input.offset : input.start;
+                const unit = deep ? "linhas" : "UTF-16";
+                const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
+                  ...(readingQuestion ? { sourceQuestion: readingQuestion } : {}),
+                  ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
+                if (memoryId) {
+                  memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
+                  memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
+                  wakeFileMemory?.();
                 }
               } else if (tool === "web_search" && typeof input?.query === "string") {
                 const memoryId = recordMemory(id, { kind: "web", question, query: input.query, source: "SearXNG", excerpt: text });

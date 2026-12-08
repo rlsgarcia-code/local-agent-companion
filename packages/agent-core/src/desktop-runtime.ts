@@ -1,4 +1,5 @@
-import { queueFileMemoryAnalysis, createWorkspaceMemoryTool, fileMemoryAnalysisSchema, type FileMemoryAnalysisPort, type WorkspaceMemoryPort } from "./workspace-memory";
+import { queueFileMemoryAnalysis, createWorkspaceMemoryTool, fileMemoryAnalysisSchema, fileReadingQuestionMessages,
+  readingQuestionSchema, type FileMemoryAnalysisPort, type FileReadingPlanner, type WorkspaceMemoryPort } from "./workspace-memory";
 import type {ModelContextWindows} from '../../contracts/src/model-context';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -145,7 +146,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     gameProduction?: GameAgentPort;
     inferenceBudget?: InferenceBudgetPort;
     workspaceMemory?: WorkspaceMemoryPort;
-    fileMemoryAnalysis?: FileMemoryAnalysisPort & { inferenceBudget: InferenceBudgetPort; subscribe: (wake: () => void) => void };
+    fileMemoryAnalysis?: FileMemoryAnalysisPort & { inferenceBudget: InferenceBudgetPort; subscribe: (wake: () => void, planReading: FileReadingPlanner) => void };
     completedReadReceipts?: () => readonly { tool: string; value: unknown }[];
   }): Promise<DesktopRuntimeRunResult> {
     if (this.running) throw new Error("A run or configuration is already active.");
@@ -571,8 +572,13 @@ export class OllamaDesktopRuntime extends OllamaModels {
       };
       if (options.fileMemoryAnalysis) {
         const memory = options.fileMemoryAnalysis;
-        const analysisModel = providerModels.model("evaluator", false, { requiresTools: false, timeout: 20_000 })
-          .withStructuredOutput(fileMemoryAnalysisSchema, { method: "jsonSchema", name: "workspace_file_analysis" });
+        const documentModel = providerModels.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
+        const analysisModel = documentModel.withStructuredOutput(fileMemoryAnalysisSchema, {
+          method: "jsonSchema", name: "workspace_file_analysis",
+        });
+        const readingPlanner = documentModel.withStructuredOutput(readingQuestionSchema, {
+          method: "jsonSchema", name: "workspace_reading_question",
+        });
         const analysisBudget = new InferenceBudgetCallback(memory.inferenceBudget);
         const outsideGraph = AsyncLocalStorage.snapshot();
         const queue = queueFileMemoryAnalysis(memory, async (messages, analysisSignal) => {
@@ -581,7 +587,13 @@ export class OllamaDesktopRuntime extends OllamaModels {
           }));
         }, AbortSignal.any([signal, analysisController.signal]));
         memoryAnalysis = queue;
-        memory.subscribe(() => outsideGraph(() => queue.wake()));
+        memory.subscribe(() => outsideGraph(() => queue.wake()), context => outsideGraph(async () => {
+          const readingSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+          const result = await readingPlanner.invoke(fileReadingQuestionMessages(context), {
+            signal: readingSignal, callbacks: [analysisBudget],
+          });
+          return readingQuestionSchema.parse(result).question;
+        }));
         queue.wake();
       }
       interpretationActivity = activity("thinking", `Interpretando o pedido · ${providerName}`, evaluatorModel.model, "active");

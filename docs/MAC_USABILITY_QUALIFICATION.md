@@ -503,3 +503,28 @@ Referência: [mensagens de ferramenta no LangChain](https://docs.langchain.com/o
   `9d073a5f9ddf56a0d88a5c50dbe62d13c2864668ddfcb74b6869ab248441317c`.
 
 Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/javascript/langchain/models#structured-output).
+
+### Planejamento da pergunta antes da leitura
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `ce8499b`. Antes da leitura, o avaliador
+  configurado recebe o pedido da rodada, o caminho relativo, o nome, a
+  extensão, as pastas e o resumo histórico daquele arquivo no workspace.
+  Na primeira leitura, usa a estrutura do caminho como pista. O modelo
+  formula a pergunta e a análise posterior usa somente o trecho lido
+  como evidência para respondê-la.
+- **Execução e contrato.** O planejamento atende às leituras do workspace
+  no Standard e no Deep. Usa o provedor e o orçamento da rodada e pode
+  fazer uma chamada extra por caminho e sugestão distintos. Um recibo
+  permite reaproveitar a pergunta e evita repetir uma chamada cujo
+  resultado se perdeu em um reinício. A leitura pode prosseguir se o
+  planejamento ficar indisponível. A análise posterior pode usar a
+  sugestão do agente ou formular a pergunta com o trecho já disponível.
+  O contexto e os resultados continuam no contrato existente de memória.
+- **Verificação.** O teste com provedor simulado conferiu o conteúdo
+  enviado ao modelo antes da leitura com e sem resumo salvo, a retomada
+  após interrupção e o reaproveitamento da pergunta na resposta específica.
+  A suíte aprovou 935 testes e pulou um teste opcional de navegador.
+- **Instalação Test.** `0.13.8.26` aberta, com assinatura local verificada
+  e motor ativo com SHA-256 de manifesto
+  `4ac931d07f9e3d66403ffe33e20ea4521bebe41d1bc6e3be84202499026817b1`.

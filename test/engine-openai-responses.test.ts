@@ -175,7 +175,7 @@ for (const webEnabled of [false, true]) {
   });
 }
 
-test("Mac resumes an interrupted workspace read from its SQLite checkpoint after restart", async (t) => {
+for (const hasSavedContext of [false, true]) test(`Mac plans a contextual reading before reopening the interrupted read (saved context: ${hasSavedContext})`, async (t) => {
   const { AgentService } = await import("../packages/agent-service/src/service");
   const { Store } = await import("../packages/agent-service/src/store");
   const directory = await mkdtemp(path.join(tmpdir(), "desktop-read-restart-"));
@@ -195,6 +195,9 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
   let interrupted = false;
   let finish = Promise.resolve();
   const fileContent = "Read recovered after reopening the exact checkpoint.";
+  const expectedQuestion = "What does README.md confirm about recovery?";
+  const savedContext = "README describing the app recovery workflow.";
+  const relative = "docs/README.md";
   const savedReceipt = store.saveReceipt.bind(store);
   store.saveReceipt = (...args) => {
     savedReceipt(...args);
@@ -205,12 +208,25 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
   };
 
   try {
-    await writeFile(path.join(directory, "README.md"), fileContent);
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(path.join(directory, "docs"));
+    await writeFile(path.join(directory, relative), fileContent);
+    if (hasSavedContext) {
+      const { WorkspaceMemory } = await import("../packages/agent-service/src/workspace-memory");
+      const historic = store.start(reg, store.createSession(reg, "Historical read").id, "historical", {}).run;
+      const memory = new WorkspaceMemory(store);
+      const id = memory.record(reg, historic.id, "historic-read", {
+        kind: "file", path: relative, question: "Historical task", source: "read_file", excerpt: "Historical excerpt",
+      })!;
+      assert.equal(memory.claimFileRead(reg, historic.id, id), true);
+      assert.equal(memory.completeFileRead(reg, historic.id, id, { answer: "Historical answer", documentContext: savedContext }), true);
+      store.updateRun(reg, historic.id, "completed");
+    }
     pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("restart_contract", [outputMessage("restart_contract", JSON.stringify({
       outcome: "answer", objective: "Read the README", reason: "Read file", requiredEvidence: "workspace_read", acceptanceCriteria: [],
     }))]), json);
     const call = { type: "function_call", id: "fc_restart", call_id: "call_restart", name: "read_file",
-      arguments: JSON.stringify({ filePath: "README.md", start: 0 }), status: "completed" };
+      arguments: JSON.stringify({ filePath: relative, start: 0 }), status: "completed" };
     pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, eventStream(
       { type: "response.created", response: responseBody("restart_read", []) },
       { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } },
@@ -241,13 +257,25 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     ]);
     assert.equal((await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture") as typeof run).state, "awaiting_credentials");
 
+    let plannedContext: unknown;
+    pool.intercept({ method: "POST", path: "/v1/responses",
+      body: body => String(body).includes("workspace_reading_question") }).reply(200, request => {
+      const data = JSON.parse(String(request.body)) as { input: { content: string | { text: string }[] }[] };
+      const content = data.input.at(-1)!.content;
+      plannedContext = JSON.parse(typeof content === "string" ? content : content[0]!.text);
+      assert.ok(!String(request.body).includes(fileContent), "Planning must happen without seeing the actual excerpt");
+      const effects = reopened.db.prepare("SELECT count(*) AS value FROM receipts WHERE run=? AND status='completed'").get(run.id);
+      assert.deepEqual(effects, { value: 0 });
+      return responseBody("reading_question", [outputMessage("reading_question", JSON.stringify({ question: expectedQuestion }))]);
+    }, json);
+
     const sourceAnswer = "The excerpt confirms that the saved read was recovered.";
     let isolatedBody: string | undefined;
     pool.intercept({ method: "POST", path: "/v1/responses",
       body: body => String(body).includes("workspace_file_analysis") }).reply(200, request => {
       isolatedBody = String(request.body);
       return responseBody("source_answer", [outputMessage("source_answer", JSON.stringify({
-        sourceQuestion: "What does README.md confirm about recovery?",
+        sourceQuestion: "The pre-reading question remains authoritative",
         answer: sourceAnswer, documentContext: "README containing the read recovery fixture.",
       }))]);
     }, json);
@@ -280,14 +308,19 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
       item.call_id === call.call_id && item.output?.includes(fileContent)));
     assert.equal(reopened.runs(reg, sessionId).length, 1);
     assert.equal(reopened.workspaceStatus(reg.workspace).busy, false);
-    const records = await after.dispatch(reg, "workspace.memory.list", { kind: "file", path: "README.md" }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryPage;
-    assert.equal(records.items.length, 1);
+    const records = await after.dispatch(reg, "workspace.memory.list", { kind: "file", path: relative }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryPage;
+    assert.equal(records.items.length, hasSavedContext ? 2 : 1);
+    assert.deepEqual(plannedContext, {
+      task: "Read the README.", path: relative, fileName: "README.md", directories: ["docs"],
+      extension: ".md", savedDocumentContext: hasSavedContext ? savedContext : null, suggestedQuestion: null,
+    });
     const entry = await after.dispatch(reg, "workspace.memory.get", { id: records.items[0]!.id }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryEntry;
     assert.equal(entry.question, "Read the README.");
     assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);
     assert.equal(entry.sourceAnswer, sourceAnswer);
-    assert.equal(entry.sourceQuestion, "What does README.md confirm about recovery?");
+    assert.equal(entry.sourceQuestion, expectedQuestion);
+    assert.ok(isolatedBody?.includes(expectedQuestion));
     assert.equal(entry.documentContext, "README containing the read recovery fixture.");
     const events = reopened.snapshot(reg, sessionId).events.filter(event => event.runId === run.id);
     const savedReading = events.find(event => event.type === "desktop.activity" &&

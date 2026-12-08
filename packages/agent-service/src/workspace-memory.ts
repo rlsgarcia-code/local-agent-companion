@@ -56,6 +56,15 @@ export class WorkspaceMemory {
     return id;
   }
 
+  contextForPath(reg: Registration, filePath: string): string | null {
+    if (!reg.workspace || reg.product !== "companion-mac") return null;
+    const row = this.store.db.prepare(`SELECT a.document_context AS context FROM workspace_memory m
+      JOIN workspace_memory_source_answers a ON a.id=m.id
+      WHERE m.namespace=? AND m.kind='file' AND m.path=? AND a.document_context IS NOT NULL
+      ORDER BY m.rowid DESC LIMIT 1`).get(namespace(reg), filePath) as { context: string } | undefined;
+    return row?.context ?? null;
+  }
+
   unansweredFileReads(reg: Registration, run: string): Pick<WorkspaceMemoryEntry, "id" | "question" | "path" | "sourceQuestion" | "documentContext" | "excerpt" | "truncated">[] {
     return (this.store.db.prepare(`SELECT id, question, path, reading_question AS sourceQuestion, excerpt, truncated,
       ${documentContext} AS documentContext FROM workspace_memory
