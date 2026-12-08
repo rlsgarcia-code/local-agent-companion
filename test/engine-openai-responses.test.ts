@@ -104,6 +104,7 @@ for (const webEnabled of [false, true]) {
     }))]), json);
     try {
       const deltas: string[] = [];
+      const modelActivities: string[] = [];
       const result = await runtime.run({
         thread: { id: "fixture", title: "Arquitetura", messages: [], createdAt: 1, updatedAt: 1 },
         request: "Explique a arquitetura deste projeto e indique por onde começar.",
@@ -111,12 +112,16 @@ for (const webEnabled of [false, true]) {
         webResearch: webResearchConfiguration.parse({ enabled: webEnabled, allowedDomains: ["example.org"] }),
         dockerSandboxEnabled: false, mode: "plan", agentRuntime: "standard",
         assistantMessageId: "answer", contextPages: [], openPreview: async () => assert.fail("No preview"),
-        callbacks: { approval: async () => assert.fail("No approval"), activity: () => {},
+        callbacks: { approval: async () => assert.fail("No approval"), activity: ({ title, detail }) => {
+          if (title === "OpenAI respondeu") modelActivities.push(detail ?? "");
+        },
           delta: (_id, text) => deltas.push(text), step: () => {}, reset: () => {} },
       });
       assert.equal(result.message.status, "complete", result.message.text);
       assert.equal(result.message.text, answer);
       assert.equal(deltas.join(""), answer);
+      assert.deepEqual(modelActivities, [model, model]);
+      assert.doesNotMatch(JSON.stringify(requests[1]?.input), /selected local Ollama model/);
       agent.assertNoPendingInterceptors();
       assert.equal(requests.length, 4);
       assert.deepEqual(requests.map(request => request.stream), [false, true, true, false]);

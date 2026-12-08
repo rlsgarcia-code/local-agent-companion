@@ -26,7 +26,7 @@
             <span><small>WORKSPACE ATUAL</small><strong id="workspace-label">Escolher projeto</strong></span>
             <span class="workspace-switch" aria-hidden="true">↕</span>
           </button>
-          <div class="ollama-status"><i id="ollama-dot"></i><span id="ollama-label">Verificando Ollama…</span></div>
+          <div class="ollama-status"><i id="ollama-dot"></i><span id="ollama-label">Verificando provedor…</span></div>
           <button class="workspace-button workspace-files-shortcut" id="workspace-files-shortcut" type="button"><span aria-hidden="true">▤</span><strong>Arquivos do projeto</strong></button>
         </footer>
       </aside>
@@ -56,9 +56,9 @@
           <section class="conversation" id="conversation" aria-live="polite">
             <div class="welcome" id="welcome">
               <div class="orbital-mark"><div></div><span>&lt;/&gt;</span></div>
-              <p class="eyebrow">SEU PROJETO, NA SUA MÁQUINA</p>
+              <p class="eyebrow">SEU PROJETO</p>
               <h2>O que vamos construir?</h2>
-              <p>Escolha uma pasta, conecte um modelo Ollama e trabalhe com o código sem enviar o projeto para fora do Mac.</p>
+              <p>Escolha uma pasta e um modelo para trabalhar no projeto.</p>
               <div class="prompt-row">
                 <button data-prompt="Explique a arquitetura deste projeto e indique por onde começar.">Entender o projeto</button>
                 <button data-prompt="Revise as mudanças atuais e aponte riscos concretos.">Revisar mudanças</button>
@@ -133,7 +133,7 @@
         <div class="inspector-scroll" id="activity-view">
           <section class="setup-panel" id="setup-panel">
             <p class="section-label">INÍCIO RÁPIDO</p>
-            <h3>Ollama local</h3>
+            <h3 id="setup-title">Provedor</h3>
             <p id="setup-copy">Conecte o Ollama e escolha um modelo para começar.</p>
             <button class="primary-action" id="setup-action">Verificar novamente</button>
           </section>

@@ -242,3 +242,20 @@ Referências: [migração do GPT‑6.2 para Responses](https://developers.openai
   a instalação.
 
 Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.com/oss/javascript/langgraph/persistence).
+
+### Identificação do provedor no painel de execução
+
+- **Objetivo e fonte:** exibir o provedor usado pela rodada no Companion macOS.
+  Branch `fix/macos-usability`, base `c341327`. Mudança em
+  `packages/agent-core/src/desktop-runtime.ts` e `desktop/renderer`.
+- **Diagnóstico:** a rodada retomada foi concluída com OpenAI e executor
+  `gpt-6.2-sol`. A especificação durável registrou a rota oficial da OpenAI.
+  O painel exibia “Modelo local respondeu” para qualquer provedor e o prompt
+  do agente citava Ollama mesmo na execução OpenAI.
+- **Correção:** os eventos novos exibem o provedor da rodada e o alias usado.
+  Rótulos antigos sem identificação do provedor aparecem com texto neutro.
+  A apresentação do estado inicial e o rodapé também refletem a configuração.
+- **Verificação:** 33 testes direcionados e smoke de roteamento LiteLLM.
+  A assinatura local do launcher Test `0.13.8.15` e o manifesto ativo do motor
+  foram verificados. SHA-256
+  `b5e426b8f05b7aa5746cef8bc5ef2f362f9c36fe2f890df8eb944a50a23f1103`.

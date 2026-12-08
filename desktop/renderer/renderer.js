@@ -48,7 +48,7 @@ const el = Object.fromEntries([
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
   "execution-status", "execution-stage", "execution-age", "execution-details",
-  "mode-control", "cancel-button", "send-button", "composer-hint", "attach-source", "composer-sources", "run-state", "run-pulse", "setup-panel", "setup-copy",
+  "mode-control", "cancel-button", "send-button", "composer-hint", "attach-source", "composer-sources", "run-state", "run-pulse", "setup-panel", "setup-title", "setup-copy",
   "workspace-run-recovery", "workspace-run-title", "workspace-run-message", "open-workspace-run", "resume-workspace-run", "cancel-workspace-run",
   "thread-workspace-binding", "bind-thread-workspace", "workspace-files-shortcut",
   "setup-action", "activity-count", "activity-list",
@@ -283,6 +283,7 @@ function renderComposerStatus() {
   el["execution-status"].classList.toggle("hidden", !active);
   if (!active) return;
   const waiting = snapshot.runState?.startsWith("awaiting_");
+  const currentActivity = appState.activities.find((activity) => activity.status === "active");
   const stage = ({
     awaiting_approval: "Aguardando sua aprovação",
     awaiting_input: "Aguardando sua direção",
@@ -290,8 +291,8 @@ function renderComposerStatus() {
     awaiting_credentials: "Aguardando credenciais",
     awaiting_reconciliation: "Verificando o resultado",
     cancelling: "Interrompendo",
-  })[snapshot.runState] || appState.activities.find((activity) => activity.status === "active")?.title
-    || (snapshot.running ? "Agente trabalhando" : "Preparando o pedido");
+  })[snapshot.runState] || (currentActivity ? activityTitle(currentActivity)
+    : snapshot.running ? "Agente trabalhando" : "Preparando o pedido");
   const seconds = appState.lastProgressAt ? Math.max(0, Math.floor((Date.now() - appState.lastProgressAt) / 1000)) : 0;
   const elapsed = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
   if (el["execution-stage"].textContent !== stage) el["execution-stage"].textContent = stage;
@@ -833,6 +834,16 @@ function renderModels() {
   el["refresh-picker-catalog"].disabled = appState.catalogLoading;
 }
 
+const legacyActivityTitles = new Map([
+  ["Modelo local processando", "Modelo processando"],
+  ["Modelo local respondeu", "Modelo respondeu"],
+  ["Planejamento local", "Planejamento"],
+]);
+
+function activityTitle(activity) {
+  return legacyActivityTitles.get(activity.title) ?? activity.title;
+}
+
 function renderInspector() {
   const snapshot = appState.snapshot;
   const selected = appState.selectedOutputs;
@@ -848,6 +859,7 @@ function renderInspector() {
     ? snapshot.openAiKeyStored && Boolean(snapshot.modelRoles?.executor)
     : snapshot.ollama.connected && snapshot.ollama.models.some((model) => model.name === snapshot.modelRoles?.executor);
   el["setup-panel"].classList.toggle("hidden", hasWorkspace && providerReady);
+  el["setup-title"].textContent = snapshot.modelProvider === "openai" ? "OpenAI" : "Ollama local";
   if (snapshot.modelProvider === "openai" && !snapshot.openAiKeyStored) {
     el["setup-copy"].textContent = "Salve a chave OpenAI no Keychain para usar o provedor hospedado.";
     el["setup-action"].textContent = "Configurar provedor";
@@ -879,7 +891,7 @@ function renderInspector() {
     const heading = document.createElement("div");
     heading.className = "activity-title";
     const title = document.createElement("strong");
-    title.textContent = activity.title;
+    title.textContent = activityTitle(activity);
     const status = document.createElement("small");
     status.textContent = activity.status === "active" ? "em andamento" : activity.status === "failed" ? "falhou" : "concluído";
     heading.append(title, status);
@@ -1221,8 +1233,10 @@ function renderContext() {
   el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files"].includes(appState.inspectorMode)));
   el["context-button"].setAttribute("aria-expanded", String(appState.contextLauncherOpen));
   el["context-launcher"].classList.toggle("hidden", !appState.contextLauncherOpen);
-  el["privacy-title"].textContent = filesVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : "Local por padrão";
-  el["privacy-copy"].textContent = filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : "Projeto e conversas permanecem neste Mac.";
+  el["privacy-title"].textContent = filesVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
+  el["privacy-copy"].textContent = filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
+    ? "O contexto usado na resposta é enviado à OpenAI."
+    : "Projeto e conversas permanecem neste Mac.";
   el["context-count"].textContent = String(context.tabs.length);
   el["context-external-toggle"].classList.toggle("active", context.externalAccess);
   el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Internet bloqueada";

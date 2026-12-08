@@ -163,6 +163,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       ...Object.fromEntries(Object.entries(options.modelContextWindows ?? {}).map(([alias, contextWindow]) =>
         [alias, { ...selectedProvider.modelProfiles?.[alias], contextWindow }])),
     } };
+    const providerName = { openai: "OpenAI", ollama: "Ollama", litellm: "LiteLLM", "kidos-gateway": "KidOS" }[provider.kind];
     const providerModels = new ProviderModels(provider, options.credential, signal, "desktop");
     const tracker = new ChangeTracker(options.workspacePath);
     let observedRead = false;
@@ -355,7 +356,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const recoverableToolErrors = createRecoverableDockerToolErrors(signal);
       const modelRetry = createDesktopModelRetry(signal);
       const modelActivity = createDesktopModelActivityMiddleware(
-        options.modelRoles.executor,
+        { provider: providerName, model: model.model },
         publishActivity,
         () => {
           archiveExecutionStep(streamed || completedTurn);
@@ -373,13 +374,14 @@ export class OllamaDesktopRuntime extends OllamaModels {
         options.browser,
       );
       if (options.agentRuntime === "deep" && options.modelRoles.planner) {
+        const planner = providerModels.model("planner", false);
+        const planningTitle = `Planejamento · ${providerName}`;
         const planningActivityId = activity(
           "thinking",
-          "Planejamento local",
-          options.modelRoles.planner,
+          planningTitle,
+          planner.model,
           "active",
         );
-        const planner = providerModels.model("planner", false);
         const planned = await planner.invoke(
           [
             new SystemMessage(
@@ -400,8 +402,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
         updateActivity(
           planningActivityId,
           "thinking",
-          "Planejamento local",
-          options.modelRoles.planner,
+          planningTitle,
+          planner.model,
           "complete",
         );
       }
@@ -539,7 +541,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           completedTurn = streamed.trim();
         }
       };
-      interpretationActivity = activity("thinking", "Interpretando o pedido", undefined, "active");
+      interpretationActivity = activity("thinking", `Interpretando o pedido · ${providerName}`, evaluatorModel.model, "active");
       const resultState = await executePreparedGraph({
         runtime: options.agentRuntime, graph,
         threadId: runtimeThreadId, signal,
@@ -1275,7 +1277,7 @@ export function createDesktopModelRetry(signal?: AbortSignal) {
 }
 
 export function createDesktopModelActivityMiddleware(
-  modelName: string,
+  model: { provider: string; model: string },
   publish: (activity: DesktopActivity) => void,
   resetPartialAttempt: () => void,
 ) {
@@ -1286,8 +1288,8 @@ export function createDesktopModelActivityMiddleware(
       const started: DesktopActivity = {
         id,
         kind: "thinking",
-        title: "Modelo local processando",
-        detail: modelName,
+        title: `${model.provider} processando`,
+        detail: model.model,
         status: "active",
         createdAt: Date.now(),
       };
@@ -1296,7 +1298,7 @@ export function createDesktopModelActivityMiddleware(
         const response = await handler(request);
         publish({
           ...started,
-          title: "Modelo local respondeu",
+          title: `${model.provider} respondeu`,
           status: "complete",
         });
         return response;
@@ -1307,8 +1309,8 @@ export function createDesktopModelActivityMiddleware(
         ).slice(0, 1_200);
         publish({
           ...started,
-          title: "Tentativa do modelo falhou",
-          detail,
+          title: `${model.provider} · Falha do modelo`,
+          detail: detail ? `${model.model} · ${detail}` : model.model,
           status: "failed",
         });
         throw error;
@@ -1530,7 +1532,7 @@ async function buildSystemPrompt(
   } catch {
     // Project guidance is optional.
   }
-  return `You are Local Companion, a local coding agent running as a macOS application. Use only the supplied LangChain tools and the selected local Ollama model.
+  return `You are Local Companion, a local coding agent running as a macOS application. Use only the supplied LangChain tools.
 
 The selected workspace is ${workspacePath}. ${agentRuntime === "deep" ? "In Deep Agent filesystem tools it is mounted at /workspace; use that virtual path." : "Use workspace-relative paths with the supplied tools."} All file access must remain inside it. Inspect before claiming. Use tools to gather evidence. Do not invent file contents, command results, changes, or successful verification.
 

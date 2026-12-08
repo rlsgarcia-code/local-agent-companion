@@ -628,13 +628,13 @@ test("Deep Agent retries a direct Docker executable after a recoverable shell re
 });
 
 test("desktop retries one failed model call through LangChain middleware and reports each attempt", async () => {
-  const activities: Array<{ id: string; title: string; status: string }> = [];
+  const activities: Array<{ id: string; title: string; detail?: string; status: string }> = [];
   let resets = 0;
   let calls = 0;
   const retry = createDesktopModelRetry();
   const activity = createDesktopModelActivityMiddleware(
-    "qwen3.5:latest",
-    (value) => activities.push({ id: value.id, title: value.title, status: value.status }),
+    { provider: "Ollama", model: "qwen3.5:latest" },
+    (value) => activities.push(value),
     () => { resets += 1; }
   );
   assert.ok(retry.wrapModelCall);
@@ -653,6 +653,10 @@ test("desktop retries one failed model call through LangChain middleware and rep
   assert.equal(resets, 1);
   assert.deepEqual(activities.map((value) => value.status), ["active", "failed", "active", "complete"]);
   assert.notEqual(activities[0]?.id, activities[2]?.id);
+  assert.deepEqual(activities.map((value) => value.title), [
+    "Ollama processando", "Ollama · Falha do modelo", "Ollama processando", "Ollama respondeu",
+  ]);
+  assert.equal(activities[3]?.detail, "qwen3.5:latest");
 });
 
 test("desktop stops after a deterministic HTTP 400 from the model", async () => {
