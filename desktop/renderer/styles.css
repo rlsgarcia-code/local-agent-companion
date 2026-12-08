@@ -678,7 +678,10 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .memory-dialog header button { border: 0; border-radius: 6px; background: var(--surface-2); color: var(--text); cursor: pointer; font-size: 16px; }
 .memory-entry-body { padding: 16px 20px 22px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .memory-entry-body h3 { margin: 16px 0 6px; font-size: 12px; }
-.memory-entry-body h3:first-child { margin-top: 0; }
+.memory-round { border-bottom: 1px solid var(--line); }
+.memory-round summary { padding: 0 0 12px; color: var(--accent); cursor: pointer; font-size: 12px; }
+.memory-round[open] { padding-bottom: 12px; }
+.memory-round h3:first-of-type { margin-top: 0; }
 .memory-entry-body p { margin: 0; white-space: pre-wrap; }
 .memory-entry-body pre { background: var(--bg); padding: 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 #memory-entry-query { color: var(--muted); }

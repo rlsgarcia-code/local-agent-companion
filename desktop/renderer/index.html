@@ -228,12 +228,15 @@
         <form method="dialog"><button type="submit" aria-label="Fechar registro" autofocus>×</button></form>
       </header>
       <section class="memory-entry-body">
-        <h3>Pergunta</h3>
-        <p id="memory-entry-question"></p>
-        <p id="memory-entry-query"></p>
-        <h3>Resposta da rodada</h3>
-        <div id="memory-entry-answer" class="message-markdown"></div>
+        <details class="memory-round" id="memory-entry-round">
+          <summary>Contexto da rodada</summary>
+          <h3>Pergunta original</h3>
+          <p id="memory-entry-question"></p>
+          <h3>Resposta da rodada</h3>
+          <div id="memory-entry-answer" class="message-markdown"></div>
+        </details>
         <h3 id="memory-entry-source-label">Trecho lido</h3>
+        <p id="memory-entry-query" class="hidden"></p>
         <pre id="memory-entry-excerpt"></pre>
       </section>
     </dialog>

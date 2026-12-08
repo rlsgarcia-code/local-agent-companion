@@ -309,3 +309,26 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
 - **Instalação Test.** `0.13.8.17` aberta e com assinatura local verificada.
   O motor continuou no mesmo processo, com SHA-256 de manifesto
   `44c17502be9a7c8c08fe72ae35b0808c747bc02f3964aacaa8be9e574bbeac52`.
+
+### Consulta seletiva da memória do workspace
+
+- **Objetivo e fonte.** Blocos `companion-macos` e `engine`, branch
+  `fix/macos-usability`, base `17b2bae`. Os modais de arquivo e Web
+  abrem com o conteúdo da consulta. **Contexto da rodada** revela a
+  pergunta original e a síntese compartilhada pelas leituras da rodada.
+- **Ferramenta.** Em `packages/agent-core/src/workspace-memory.ts`,
+  `recall_workspace_context` aceita `view` ao consultar por ID.
+  `source` (padrão) retorna o trecho ou os resultados arquivados,
+  `round_context` retorna a pergunta original e os metadados da leitura,
+  e `round_answer` retorna a síntese final. Os registros existentes
+  continuam disponíveis no mesmo workspace. O esquema SQLite e o SDK
+  conservam a forma anterior.
+- **Verificação.** O teste do agente compara os campos retornados em cada
+  modo, inclusive o tamanho do trecho e a ausência de um registro. No
+  Electron, o teste do modal verificou a abertura padrão, o acionamento por
+  teclado, a reabertura em outro documento e a consulta Web. A suíte
+  passou com 887 testes unitários e de integração, 42 de repositório
+  e um pulado.
+- **Instalação Test.** `0.13.8.18` aberta, assinatura local verificada e
+  motor ativo com SHA-256 de manifesto
+  `f6d91f6bcd521f645930ba8f4bc92e9ad22080842d76b3d161dd077606f518c5`.

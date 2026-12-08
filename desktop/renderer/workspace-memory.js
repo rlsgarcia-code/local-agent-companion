@@ -6,6 +6,7 @@ export function workspaceMemoryPanel(openLink) {
   const search = document.getElementById("memory-search");
   const more = document.getElementById("memory-more");
   const dialog = document.getElementById("memory-entry");
+  const roundDetails = document.getElementById("memory-entry-round");
   const switches = Array.from(panel.querySelectorAll("[data-memory-kind]"));
   const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
   let workspace = null;
@@ -85,10 +86,14 @@ export function workspaceMemoryPanel(openLink) {
       try {
         const entry = await window.companion.readWorkspaceMemory(item.id);
         if (!entry || request !== entryRequest || !visible || requestedWorkspace !== workspace) return;
+        roundDetails.open = false;
+        dialog.scrollTop = 0;
         document.getElementById("memory-entry-title").textContent = entry.path || "Consulta web";
         document.getElementById("memory-entry-meta").textContent = `${date.format(entry.createdAt)} · ${entry.source}`;
         document.getElementById("memory-entry-question").textContent = entry.question;
-        document.getElementById("memory-entry-query").textContent = entry.query || "";
+        const query = document.getElementById("memory-entry-query");
+        query.textContent = entry.query || "";
+        query.classList.toggle("hidden", !entry.query);
         document.getElementById("memory-entry-source-label").textContent = entry.kind === "file" ? "Trecho lido" : "Fontes retornadas";
         const excerpt = document.getElementById("memory-entry-excerpt");
         excerpt.textContent = entry.excerpt || (entry.kind === "file" ? "Arquivo vazio." : "O provedor não retornou fontes para esta consulta.");

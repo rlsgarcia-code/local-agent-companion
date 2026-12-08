@@ -11,6 +11,7 @@ import { DesktopStateStore } from "../desktop/state-store";
 import { consumeAssistantMessageStreams } from "../packages/agent-core/src/assistant-stream";
 import { completionGateResult, createTaskCompletionMiddleware } from "../packages/agent-core/src/task-completion";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
+import { createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
 import { AgentService } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
 import { desktopRunSpec } from "../packages/contracts/src/desktop";
@@ -142,6 +143,42 @@ test("a protocol marker appended to a complete answer is suppressed even across 
   let text = "";
   await consumeAssistantMessageStreams(messages(), async delta => { text += delta; }, async () => {});
   assert.equal(text, "Veja o README.");
+});
+
+test("workspace memory returns only the selected portion of a historical reading", async () => {
+  const metadata = {
+    id: "a".repeat(64), runId: "round", kind: "file" as const,
+    path: "src/main.ts", source: "read_file", createdAt: 1,
+  };
+  const record = {
+    ...metadata, question: "Explain the architecture.", query: "Offset 42 · UTF-16",
+    excerpt: "Only this document.", answer: "Combined findings across documents.", truncated: false,
+  };
+  const recall = createWorkspaceMemoryTool({
+    list: () => ({ items: [], next: null }),
+    get: id => id === record.id ? record : null,
+    recordHostedSearch: () => {},
+  });
+  const reference = { ...metadata, historical: true };
+  const source = { ...reference, excerpt: record.excerpt, truncated: false };
+  assert.deepEqual(await recall.invoke({ id: record.id }), source);
+  assert.deepEqual(await recall.invoke({ id: record.id, view: "source" }), source);
+  assert.deepEqual(await recall.invoke({ id: record.id, view: "round_context" }), {
+    ...reference, question: record.question, query: record.query,
+  });
+  assert.deepEqual(await recall.invoke({ id: record.id, view: "round_answer" }), {
+    ...reference, answer: record.answer, truncated: false,
+  });
+
+  record.truncated = true;
+  record.excerpt = "x".repeat(11_000);
+  assert.deepEqual(await recall.invoke({ id: record.id }), {
+    ...reference, excerpt: "x".repeat(10_000), truncated: true,
+  });
+  assert.deepEqual(await recall.invoke({ id: record.id, view: "round_answer" }), {
+    ...reference, answer: record.answer, truncated: false,
+  });
+  assert.deepEqual(await recall.invoke({ id: "b".repeat(64), view: "round_context" }), { found: false });
 });
 
 test("workspace switching scopes messages, pinned history and search data, while retaining old conversations", async () => {
