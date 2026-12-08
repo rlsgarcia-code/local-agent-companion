@@ -1298,6 +1298,7 @@ export class AgentService {
         return this.workspaceMemory.record(reg, run.id, key, {
           ...record, question: cleanMemoryText(question),
           excerpt: cleanMemoryText(record.excerpt),
+          ...(record.sourceQuestion ? { sourceQuestion: cleanMemoryText(record.sourceQuestion) } : {}),
           ...(record.query ? { query: cleanMemoryText(record.query) } : {}),
         });
       } catch { /* Optional history cannot turn a completed read into an execution failure. */ }
@@ -1331,9 +1332,12 @@ export class AgentService {
             subscribe: (wake: () => void) => { wakeFileMemory = wake; },
             pending: () => this.workspaceMemory.unansweredFileReads(reg, run.id),
             claim: (id: string) => !this.closed && this.workspaceMemory.claimFileRead(reg, run.id, id),
-            save: (id: string, answer: string) => {
+            save: (id, analysis) => {
               if (this.closed || controller.signal.aborted) return;
-              if (this.workspaceMemory.completeFileRead(reg, run.id, id, cleanMemoryText(answer))) {
+              if (this.workspaceMemory.completeFileRead(reg, run.id, id, {
+                answer: cleanMemoryText(analysis.answer), sourceQuestion: cleanMemoryText(analysis.sourceQuestion),
+                documentContext: cleanMemoryText(analysis.documentContext),
+              })) {
                 const reading = memoryReadActivities.get(id) ?? this.workspaceMemory.get(reg, id);
                 if (reading?.path) memoryActivity(id, "Arquivo lido", "read", reading.path,
                   "callId" in reading ? reading.callId : undefined);
@@ -1365,7 +1369,7 @@ export class AgentService {
                 return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
               }).join("\n");
               if (!text && typeof reply?.content !== "string") return result;
-              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; start?: unknown; offset?: unknown };
+              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; readingQuestion?: unknown; start?: unknown; offset?: unknown };
               if (tool === "read_file" && reg.workspace) {
                 const deepPath = input?.file_path ?? input?.path;
                 const requested = spec.spec.agentRuntime === "deep"
@@ -1384,6 +1388,7 @@ export class AgentService {
                       const offset = spec.spec.agentRuntime === "deep" ? input.offset : input.start;
                       const unit = spec.spec.agentRuntime === "deep" ? "linhas" : "UTF-16";
                       const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
+                        ...(typeof input.readingQuestion === "string" ? { sourceQuestion: input.readingQuestion } : {}),
                         ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
                       if (memoryId) {
                         memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });

@@ -6,7 +6,13 @@ import type {
 import { namespace } from "./security";
 import type { Store } from "./store";
 
-const fields = "id, run AS runId, kind, path, question, query, source, created AS createdAt";
+const documentContext = `(SELECT a.document_context FROM workspace_memory m
+  JOIN workspace_memory_source_answers a ON a.id=m.id
+  WHERE m.namespace=workspace_memory.namespace AND m.kind='file' AND m.path=workspace_memory.path
+  AND a.document_context IS NOT NULL ORDER BY m.rowid DESC LIMIT 1)`;
+const fields = `id, run AS runId, kind, path, question, query, source, created AS createdAt,
+  coalesce((SELECT a.source_question FROM workspace_memory_source_answers a WHERE a.id=workspace_memory.id),
+    reading_question) AS sourceQuestion`;
 
 export class WorkspaceMemory {
   constructor(private readonly store: Store) {
@@ -25,31 +31,39 @@ export class WorkspaceMemory {
         run TEXT PRIMARY KEY REFERENCES runs(id), answer TEXT NOT NULL
       );
     `);
+    const readings = this.store.db.pragma("table_info(workspace_memory)") as { name: string }[];
+    if (!readings.some(({ name }) => name === "reading_question"))
+      this.store.db.exec("ALTER TABLE workspace_memory ADD COLUMN reading_question TEXT");
+    const answers = this.store.db.pragma("table_info(workspace_memory_source_answers)") as { name: string }[];
+    if (!answers.some(({ name }) => name === "source_question"))
+      this.store.db.exec("ALTER TABLE workspace_memory_source_answers ADD COLUMN source_question TEXT");
+    if (!answers.some(({ name }) => name === "document_context"))
+      this.store.db.exec("ALTER TABLE workspace_memory_source_answers ADD COLUMN document_context TEXT");
   }
 
   record(reg: Registration, run: string, key: string, record: {
-    kind: WorkspaceMemoryKind; path?: string; question: string; query?: string; source: string; excerpt: string;
+    kind: WorkspaceMemoryKind; path?: string; question: string; sourceQuestion?: string; query?: string; source: string; excerpt: string;
   }): string | undefined {
     if (!reg.workspace || reg.product !== "companion-mac") return;
     const scope = namespace(reg);
     const id = contentHash({ scope, run, key });
     this.store.db.prepare(`INSERT INTO workspace_memory
-      (id, namespace, run, kind, path, question, query, source, created, excerpt, truncated)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+      (id, namespace, run, kind, path, question, query, source, created, excerpt, truncated, reading_question)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
       .run(id, scope, run, record.kind, record.path ?? null,
         record.question.slice(0, 8000), record.query?.slice(0, 2048) ?? null, record.source, Date.now(),
-        record.excerpt.slice(0, 24_000), Number(record.excerpt.length > 24_000));
+        record.excerpt.slice(0, 24_000), Number(record.excerpt.length > 24_000), record.sourceQuestion?.trim().slice(0, 600) || null);
     return id;
   }
 
-  unansweredFileReads(reg: Registration, run: string): Pick<WorkspaceMemoryEntry, "id" | "question" | "excerpt" | "truncated">[] {
-    return this.store.db.prepare(`SELECT id, question, excerpt, truncated
-      FROM workspace_memory m WHERE namespace=? AND run=? AND kind='file' AND length(trim(excerpt))>0
-      AND NOT EXISTS(SELECT 1 FROM workspace_memory_source_answers a WHERE a.id=m.id) ORDER BY m.rowid`)
-      .all(namespace(reg), run).map(row => {
-        const { truncated, ...entry } = row as { id: string; question: string; excerpt: string; truncated: number };
-        return { ...entry, truncated: Boolean(truncated) };
-      });
+  unansweredFileReads(reg: Registration, run: string): Pick<WorkspaceMemoryEntry, "id" | "question" | "path" | "sourceQuestion" | "documentContext" | "excerpt" | "truncated">[] {
+    return (this.store.db.prepare(`SELECT id, question, path, reading_question AS sourceQuestion, excerpt, truncated,
+      ${documentContext} AS documentContext FROM workspace_memory
+      WHERE namespace=? AND run=? AND kind='file' AND length(trim(excerpt))>0
+      AND NOT EXISTS(SELECT 1 FROM workspace_memory_source_answers a WHERE a.id=workspace_memory.id) ORDER BY rowid`)
+      .all(namespace(reg), run) as (Pick<WorkspaceMemoryEntry,
+        "id" | "question" | "path" | "sourceQuestion" | "documentContext" | "excerpt"> & { truncated: number })[])
+      .map(row => ({ ...row, truncated: Boolean(row.truncated) }));
   }
 
   claimFileRead(reg: Registration, run: string, id: string): boolean {
@@ -59,10 +73,14 @@ export class WorkspaceMemory {
       ON CONFLICT(id) DO NOTHING`).run(namespace(reg), run, id).changes === 1;
   }
 
-  completeFileRead(reg: Registration, run: string, id: string, answer: string): boolean {
-    return this.store.db.prepare(`UPDATE workspace_memory_source_answers SET answer=? WHERE id=?
-      AND answer IS NULL AND EXISTS(SELECT 1 FROM workspace_memory WHERE namespace=? AND run=? AND id=?)`)
-      .run(answer.slice(0, 6000), id, namespace(reg), run, id).changes > 0;
+  completeFileRead(reg: Registration, run: string, id: string, analysis: {
+    answer: string; sourceQuestion?: string; documentContext?: string;
+  }): boolean {
+    return this.store.db.prepare(`UPDATE workspace_memory_source_answers
+      SET answer=?, source_question=?, document_context=? WHERE id=? AND answer IS NULL
+      AND EXISTS(SELECT 1 FROM workspace_memory WHERE namespace=? AND run=? AND id=?)`)
+      .run(analysis.answer.slice(0, 6000), analysis.sourceQuestion?.slice(0, 600) ?? null,
+        analysis.documentContext?.slice(0, 4000) || null, id, namespace(reg), run, id).changes > 0;
   }
 
   complete(reg: Registration, run: string, answer: string): void {
@@ -96,7 +114,9 @@ export class WorkspaceMemory {
     if (query.before !== undefined) { clauses.push("rowid < ?"); parameters.push(query.before); }
     if (query.query) {
       for (const term of query.query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10)) {
-        clauses.push("instr(lower(coalesce(path, '') || ' ' || question || ' ' || coalesce(query, '')), ?) > 0");
+        clauses.push(`instr(lower(coalesce(path, '') || ' ' || question || ' ' || coalesce(query, '') || ' ' ||
+          coalesce(reading_question, '') || ' ' || coalesce((SELECT a.source_question FROM workspace_memory_source_answers a
+            WHERE a.id=workspace_memory.id), '')), ?) > 0`);
         parameters.push(term);
       }
     }
@@ -111,7 +131,7 @@ export class WorkspaceMemory {
 
   get(reg: Registration, id: string): WorkspaceMemoryEntry | null {
     if (!reg.workspace || reg.product !== "companion-mac") return null;
-    const record = this.store.db.prepare(`SELECT ${fields}, excerpt, truncated,
+    const record = this.store.db.prepare(`SELECT ${fields}, excerpt, truncated, ${documentContext} AS documentContext,
       EXISTS(SELECT 1 FROM runs r WHERE r.id=workspace_memory.run AND r.state IN ('running', 'awaiting_input', 'awaiting_approval', 'awaiting_host', 'awaiting_credentials', 'awaiting_reconciliation')) AS runInProgress,
       (SELECT answer FROM workspace_memory_answers a WHERE a.run = workspace_memory.run) AS answer,
       (SELECT answer FROM workspace_memory_source_answers a WHERE a.id = workspace_memory.id) AS sourceAnswer

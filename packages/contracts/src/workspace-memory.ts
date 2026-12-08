@@ -19,6 +19,7 @@ export type WorkspaceMemoryItem = {
   kind: WorkspaceMemoryKind;
   path: string | null;
   question: string;
+  sourceQuestion?: string | null;
   query: string | null;
   source: string;
   createdAt: number;
@@ -26,6 +27,7 @@ export type WorkspaceMemoryItem = {
 export type WorkspaceMemoryEntry = WorkspaceMemoryItem & {
   excerpt: string;
   sourceAnswer?: string | null;
+  documentContext?: string | null;
   runInProgress?: boolean;
   answer: string | null;
   truncated: boolean;

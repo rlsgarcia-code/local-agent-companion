@@ -75,13 +75,16 @@ test("file memory analyzes each receipt in isolation and persists an answer per 
       assert.equal(messages.length, 2);
       const payload = JSON.parse(messages[1]!.text);
       calls.push(payload);
-      return payload.excerpt === "UI_SENTINEL" ? "Renders the interface." : "Stores the data.";
+      const ui = payload.excerpt === "UI_SENTINEL";
+      return { sourceQuestion: ui ? "Which UI is rendered here?" : "What does this module store?",
+        answer: ui ? "Renders the interface." : "Stores the data.",
+        documentContext: ui ? "Interface entry point." : "Persistence module." };
     }, new AbortController().signal);
     queue.wake();
     await queue.close();
     assert.deepEqual(calls, [
-      { question, excerpt: "UI_SENTINEL", partial: false },
-      { question, excerpt: "STORAGE_SENTINEL", partial: false },
+      { task: question, path: "ui.ts", readingQuestion: null, savedDocumentContext: null, excerpt: "UI_SENTINEL", partial: false },
+      { task: question, path: "storage.ts", readingQuestion: null, savedDocumentContext: null, excerpt: "STORAGE_SENTINEL", partial: false },
     ]);
 
     const answers = memory.list(reg, {}).items.map(({ id, path }) => [path, memory.get(reg, id)?.sourceAnswer]);
@@ -93,6 +96,13 @@ test("file memory analyzes each receipt in isolation and persists an answer per 
     assert.equal(memory.claimFileRead(reg, run.id, id), false);
     assert.deepEqual(memory.unansweredFileReads(reg, run.id), []);
     assert.equal(memory.get(reg, id)?.answer, "Shared architecture");
+    assert.equal(memory.get(reg, id)?.sourceQuestion, "Which UI is rendered here?");
+    assert.equal(memory.get(reg, id)?.documentContext, "Interface entry point.");
+    assert.equal(memory.list(reg, { query: "rendered" }).items[0]?.id, id);
+    memory.record(reg, run.id, "ui-followup", { ...reading, path: "ui.ts",
+      sourceQuestion: "Which views does this entry point construct?", excerpt: "FOLLOWUP_SENTINEL" });
+    assert.equal(memory.unansweredFileReads(reg, run.id)[0]?.documentContext, "Interface entry point.");
+    assert.equal(memory.unansweredFileReads(reg, run.id)[0]?.sourceQuestion, "Which views does this entry point construct?");
   } finally { store.close(); }
 });
 
@@ -117,7 +127,7 @@ test("memory deletion removes associated answers, preserves other workspaces and
     const list = await service.dispatch(reg, "workspace.memory.list", { kind: "file" }, "fixture") as WorkspaceMemoryPage;
     const id = list.items[0]!.id;
     assert.equal(memory.claimFileRead(reg, run.id, id), true);
-    memory.completeFileRead(reg, run.id, id, "Comece pela introdução.");
+    memory.completeFileRead(reg, run.id, id, { answer: "Comece pela introdução." });
     memory.complete(reg, run.id, "Resposta conjunta.");
     memory.complete(other, otherRun.id, "Resposta em outra pasta.");
     await assert.rejects(service.dispatch(reg, "workspace.memory.clear", {}, "fixture"), /Conclua ou cancele/);

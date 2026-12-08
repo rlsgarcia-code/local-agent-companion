@@ -7,6 +7,7 @@ export function workspaceMemoryPanel(openLink) {
   const more = document.getElementById("memory-more");
   const dialog = document.getElementById("memory-entry");
   const roundDetails = document.getElementById("memory-entry-round");
+  const documentDetails = document.getElementById("memory-document");
   const sourceDetails = document.getElementById("memory-entry-source-details");
   const clearButton = document.getElementById("memory-clear");
   const deleteButton = document.getElementById("memory-delete");
@@ -71,7 +72,7 @@ export function workspaceMemoryPanel(openLink) {
         parent = directories.get(directory);
       }
       const file = branch(parent, filename, `file:${key}`, records.length);
-      file.append(...records.map(item => row(item, item.question.trim() || "Leitura do arquivo")));
+      file.append(...records.map(item => row(item, item.sourceQuestion || item.question.trim() || "Leitura do arquivo")));
     }
   }
 
@@ -98,7 +99,8 @@ export function workspaceMemoryPanel(openLink) {
     roundDetails.open = false;
     sourceDetails.open = !fileReading || (expandSource && !entry.sourceAnswer);
     document.getElementById("memory-source-answer").classList.toggle("hidden", !fileReading);
-    document.getElementById("memory-source-question").textContent = entry.question;
+    documentDetails.open = false;
+    documentDetails.classList.toggle("hidden", !fileReading);
     dialog.scrollTop = 0;
     document.getElementById("memory-entry-title").textContent = entry.path || "Consulta web";
     document.getElementById("memory-entry-meta").textContent = `${date.format(entry.createdAt)} · ${entry.source}`;
@@ -115,6 +117,13 @@ export function workspaceMemoryPanel(openLink) {
   }
 
   function renderAnswers(entry) {
+    document.getElementById("memory-source-question").textContent = entry.sourceQuestion ||
+      (entry.runInProgress ? "Aguardando a pergunta específica desta leitura…" : "Este registro não tem uma pergunta específica.");
+    const context = document.getElementById("memory-document-context");
+    if (entry.documentContext) updateMarkdownContent(context, entry.documentContext);
+    else context.textContent = entry.path
+      ? `Pista inicial pelo caminho: ${entry.path}. O contexto detalhado ainda não foi salvo.`
+      : "O contexto detalhado ainda não foi salvo.";
     const sourceAnswer = document.getElementById("memory-entry-source-answer");
     if (entry.sourceAnswer) updateMarkdownContent(sourceAnswer, entry.sourceAnswer);
     else sourceAnswer.textContent = entry.runInProgress ? "Aguardando a análise deste trecho…" : "Esta leitura não tem uma resposta específica salva.";

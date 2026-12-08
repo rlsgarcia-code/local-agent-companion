@@ -477,3 +477,29 @@ Referência: [mensagens de ferramenta no LangChain](https://docs.langchain.com/o
 - **Instalação Test.** `0.13.8.24` aberta e assinada localmente, com SHA-256
   de manifesto do motor
   `41ad635c7aef34b71b940cc84b0a0ae279037702581b551a5b72fdc0b0b9a7d0`.
+
+### Pergunta orientada ao documento e contexto reutilizável
+
+- **Objetivo e fonte.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `54d758d`. A leitura Standard pode enviar
+  uma pergunta própria em `read_file`. A análise trabalha com a pergunta
+  da rodada, o caminho do arquivo, o trecho e o contexto histórico salvo
+  apenas para aquele caminho e workspace. Leituras sem pergunta própria,
+  incluindo as do Deep, recebem uma pergunta específica nessa análise.
+- **Memória e contrato.** O evaluador usa saída estruturada do LangChain
+  para persistir pergunta, resposta sobre o trecho e contexto do documento.
+  O contexto é histórico e pode ser reaproveitado pela análise seguinte
+  ou consultado com `recall_workspace_context` na vista
+  `document_context`. As colunas novas são aditivas. Apagar uma leitura
+  remove o contexto associado a ela. Consultas antigas continuam legíveis.
+- **Interface.** A lista prioriza a pergunta específica. No modal,
+  **Pergunta ao documento** e **Contexto do documento** ficam separados da
+  solicitação geral e da síntese em **Contexto da rodada**. O caminho serve
+  como pista inicial enquanto não houver contexto salvo.
+- **Verificação.** Testes de motor cobrem contexto por caminho, pergunta
+  específica, busca, isolamento e retomada. O Electron verificou a pista
+  e a atualização dos campos durante a rodada.
+- **Instalação Test.** `0.13.8.25`, SHA-256 do manifesto de motor
+  `9d073a5f9ddf56a0d88a5c50dbe62d13c2864668ddfcb74b6869ab248441317c`.
+
+Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/javascript/langchain/models#structured-output).

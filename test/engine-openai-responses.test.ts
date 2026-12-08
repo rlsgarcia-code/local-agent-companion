@@ -244,9 +244,12 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     const sourceAnswer = "The excerpt confirms that the saved read was recovered.";
     let isolatedBody: string | undefined;
     pool.intercept({ method: "POST", path: "/v1/responses",
-      body: body => String(body).includes("using only the supplied excerpt as evidence") }).reply(200, request => {
+      body: body => String(body).includes("workspace_file_analysis") }).reply(200, request => {
       isolatedBody = String(request.body);
-      return responseBody("source_answer", [outputMessage("source_answer", sourceAnswer)]);
+      return responseBody("source_answer", [outputMessage("source_answer", JSON.stringify({
+        sourceQuestion: "What does README.md confirm about recovery?",
+        answer: sourceAnswer, documentContext: "README containing the read recovery fixture.",
+      }))]);
     }, json);
     const answer = "README lido após a retomada.";
     const message = outputMessage("restart_answer", answer);
@@ -284,6 +287,8 @@ test("Mac resumes an interrupted workspace read from its SQLite checkpoint after
     assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);
     assert.equal(entry.sourceAnswer, sourceAnswer);
+    assert.equal(entry.sourceQuestion, "What does README.md confirm about recovery?");
+    assert.equal(entry.documentContext, "README containing the read recovery fixture.");
     const events = reopened.snapshot(reg, sessionId).events.filter(event => event.runId === run.id);
     const savedReading = events.find(event => event.type === "desktop.activity" &&
       (event.data as { memoryId?: string }).memoryId === entry.id);
