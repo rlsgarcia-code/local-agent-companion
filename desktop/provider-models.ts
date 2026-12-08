@@ -4,16 +4,14 @@ export type HostedModelProfile = "quality" | "balanced" | "speed";
 
 const EMBEDDING_MODEL = /embedding/i;
 
-/**
- * The signed 1.0.6 engine intentionally exposes the direct OpenAI provider
- * through Chat Completions only.  GET /v1/models also returns Responses-only
- * aliases (Codex and the newer reasoning families), so catalog membership by
- * itself is not enough to make a model safe for the current runtime.
- */
+// GET /v1/models contains account-visible IDs without endpoint compatibility.
+// Accept documented Chat Completions families and their dated snapshots.
+const CHAT_COMPLETIONS_FAMILY = /^(?:gpt-6\.2-(?:astra|sol)|gpt-5\.5|gpt-5\.4(?:-mini)?|gpt-5(?:-mini)?|gpt-4\.1(?:-mini|-nano)?|gpt-4o(?:-mini)?|gpt-4-turbo|gpt-4(?:-32k)?|gpt-3\.5-turbo)(?:-\d{4}-\d{2}-\d{2}|-\d{4})?$/;
+const LEGACY_CHAT_ALIAS = /^(?:gpt-4-turbo-preview|gpt-4-0125-preview|gpt-4-1106-preview|gpt-3\.5-turbo-16k(?:-0613)?)$/;
+
 export function isDirectOpenAiChatModel(model: string): boolean {
   const normalized = model.trim().toLowerCase();
-  return /^(?:gpt-4\.1(?:-(?:mini|nano))?|gpt-4o(?:-mini)?|gpt-4-turbo|gpt-4(?:-32k)?|gpt-3\.5-turbo)(?:-|$)/.test(normalized)
-    && !/(?:audio|realtime|transcribe|tts|search|image)/.test(normalized);
+  return CHAT_COMPLETIONS_FAMILY.test(normalized) || LEGACY_CHAT_ALIAS.test(normalized);
 }
 
 export function directOpenAiDesktopCatalog(models: readonly string[]): string[] {

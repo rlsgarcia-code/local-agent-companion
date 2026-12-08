@@ -12,6 +12,8 @@ const appState = {
   recommendationBusy: false,
   settingsDraft: null,
   settingsBusy: false,
+  catalogLoading: false,
+  catalogError: "",
   recommendationNotice: null,
   selectedOutputs: null,
   contextLauncherOpen: false,
@@ -52,7 +54,7 @@ const el = Object.fromEntries([
   "context-external-toggle", "context-agent-toggle", "context-managed-browser-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
   "context-address", "context-include", "context-browser-host", "context-empty",
   "privacy-title", "privacy-copy",
-  "model-popover", "model-scrim", "close-models", "model-picker", "close-model-picker", "model-list", "pull-model-input", "pull-model-button", "pull-progress", "manual-pull", "theme-control",
+  "model-popover", "model-scrim", "close-models", "model-picker", "close-model-picker", "model-list", "refresh-picker-catalog", "pull-model-input", "pull-model-button", "pull-progress", "manual-pull", "theme-control",
   "active-model-roles", "active-model-status", "engine-status", "engine-detail", "restart-engine",
   "provider-settings", "provider-advanced", "provider-model-row", "active-provider-summary", "environment-advanced",
   "model-provider", "model-selection-mode", "model-optimization-profile", "openai-key-row", "openai-key", "clear-openai-key",
@@ -772,7 +774,7 @@ function renderModels() {
   const snapshot = appState.snapshot;
   const hosted = snapshot.modelProvider === "openai";
   const models = hosted
-    ? (snapshot.providerCatalog?.models || []).map((name) => ({ name, size: 0 }))
+    ? activeProviderModels(snapshot).filter(name => !/embedding/i.test(name)).map(name => ({ name, size: 0 }))
     : snapshot.ollama.models;
   el["manual-pull"].classList.toggle("hidden", hosted);
   el["model-list"].replaceChildren(...(models.length ? models.map((model) => {
@@ -781,15 +783,24 @@ function renderModels() {
     const text = document.createElement("span");
     text.textContent = model.name;
     const size = document.createElement("small");
-    size.textContent = hosted ? "servidor" : formatBytes(model.size);
+    size.textContent = hosted ? "" : formatBytes(model.size);
     button.append(text, size);
     button.addEventListener("click", async () => {
-      appState.snapshot = await window.companion.setModel(model.name);
-      setModelPickerOpen(false);
-      render();
+      button.disabled = true;
+      try {
+        appState.snapshot = await window.companion.setModel(model.name);
+        setModelPickerOpen(false);
+        render();
+      } catch (error) {
+        button.disabled = false;
+        showError(error);
+      }
     });
     return button;
-  }) : [paragraph(hosted ? "Atualize o catálogo para ver os modelos disponíveis." : "Nenhum modelo instalado.", "empty-copy")]));
+  }) : [paragraph(hosted ? openAiCatalogStatus(snapshot) || "Abra a configuração para informar a chave da API." : "Nenhum modelo instalado.", "empty-copy")]));
+  el["model-list"].setAttribute("aria-busy", String(hosted && appState.catalogLoading));
+  el["refresh-picker-catalog"].classList.toggle("hidden", !hosted || !snapshot.openAiKeyStored);
+  el["refresh-picker-catalog"].disabled = appState.catalogLoading;
 }
 
 function renderInspector() {
@@ -1008,6 +1019,36 @@ function activeProviderModels(snapshot) {
   return snapshot.providerCatalog?.provider === snapshot.modelProvider ? snapshot.providerCatalog.models : [];
 }
 
+function openAiCatalogStatus(snapshot) {
+  if (!snapshot.openAiKeyStored) return "";
+  if (appState.catalogLoading) return "Consultando modelos da OpenAI…";
+  if (appState.catalogError) return appState.catalogError;
+  if (!snapshot.providerCatalog?.loadedAt) return "Atualize para consultar os modelos da OpenAI.";
+  const count = activeProviderModels(snapshot).filter(model => !/embedding/i.test(model)).length;
+  return count ? `${count} ${count === 1 ? "modelo disponível" : "modelos disponíveis"}`
+    : "A OpenAI respondeu, mas a conta não retornou modelos compatíveis para conversa.";
+}
+
+async function refreshProviderCatalog(force = false) {
+  const snapshot = appState.snapshot;
+  if (!snapshot || appState.catalogLoading || appState.settingsBusy) return;
+  const hosted = snapshot.modelProvider === "openai";
+  if (!force && (!hosted || !snapshot.openAiKeyStored || snapshot.providerCatalog?.loadedAt || appState.catalogError)) return;
+  appState.catalogLoading = true;
+  appState.catalogError = "";
+  render();
+  try {
+    appState.snapshot = await window.companion.refreshModelCatalog();
+  } catch (error) {
+    const message = (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': Error:\s*/i, "");
+    if (hosted) appState.catalogError = message;
+    else showError(message);
+  } finally {
+    appState.catalogLoading = false;
+    render();
+  }
+}
+
 function settingsDraft(snapshot, provider = snapshot.modelProvider || "ollama") {
   const sameProvider = provider === snapshot.modelProvider;
   return {
@@ -1045,6 +1086,7 @@ function renderModelSettings(snapshot) {
   el["web-research-connector"].textContent = hosted ? "OpenAI Web Search" : "SearXNG local";
   el["openai-key-row"].classList.toggle("hidden", !hosted);
   el["clear-openai-key"].classList.toggle("hidden", !snapshot.openAiKeyStored);
+  el["clear-openai-key"].disabled = appState.settingsBusy || appState.catalogLoading;
   el["provider-role-editor"].classList.toggle("read-only", !custom);
   for (const role of modelRoleNames) {
     const input = el[`role-${role}`];
@@ -1052,17 +1094,20 @@ function renderModelSettings(snapshot) {
     input.readOnly = !custom;
   }
   const picker = el["provider-model-picker"];
-  picker.replaceChildren(new Option("Seleção automática", ""), ...chatModels.map(model => new Option(model, model)));
+  const loading = hosted && !changed && appState.catalogLoading;
+  picker.replaceChildren(new Option(loading ? "Carregando…" : chatModels.length ? "Seleção automática" : "Sem modelos disponíveis", ""),
+    ...chatModels.map(model => new Option(model, model)));
   picker.value = custom && chatModels.includes(executor) ? executor : "";
-  el["provider-model-row"].classList.toggle("hidden", !chatModels.length);
+  picker.disabled = loading || !chatModels.length;
+  el["provider-model-row"].classList.toggle("hidden", !chatModels.length && !(hosted && !changed && snapshot.openAiKeyStored));
   el["provider-model-options"].replaceChildren(...catalog.map(model => new Option(model, model)));
   el["provider-catalog-status"].textContent = hosted
     ? snapshot.openAiKeyStored
-      ? chatModels.length ? "Chave salva no Keychain." : "Chave salva. Ative o provedor ou atualize para carregar os modelos."
+      ? changed ? "Chave salva no Keychain." : openAiCatalogStatus(snapshot)
       : "Informe a chave da API para ativar a OpenAI."
     : chatModels.length ? "" : "Inicie o Ollama e instale um modelo de conversa.";
   el["refresh-model-catalog"].classList.toggle("hidden", changed || (hosted && !snapshot.openAiKeyStored));
-  el["refresh-model-catalog"].disabled = appState.settingsBusy;
+  el["refresh-model-catalog"].disabled = appState.settingsBusy || appState.catalogLoading;
   el["model-provider"].disabled = appState.settingsBusy;
   el["save-model-settings"].disabled = appState.settingsBusy || Boolean(snapshot.running || snapshot.workspaceRun?.busy);
   el["save-model-settings"].textContent = changed ? hosted ? "Ativar OpenAI" : "Ativar Ollama" : "Salvar configuração";
@@ -1541,6 +1586,7 @@ function setSettingsSheetOpen(open) {
   el["model-popover"].classList.toggle("hidden", !open);
   el["model-scrim"].classList.toggle("hidden", !open);
   el["settings-button"].classList.toggle("active", open);
+  if (open) void refreshProviderCatalog();
   void syncContextBounds();
 }
 
@@ -1549,6 +1595,7 @@ function setModelPickerOpen(open) {
   if (open) setSettingsSheetOpen(false);
   el["model-picker"].classList.toggle("hidden", !open);
   el["model-button"].classList.toggle("active", open);
+  if (open) void refreshProviderCatalog();
   void syncContextBounds();
 }
 
@@ -1599,17 +1646,8 @@ el["restart-engine"].addEventListener("click", async () => {
   catch (error) { showError(error); }
   finally { el["restart-engine"].disabled = Boolean(appState.snapshot?.running); }
 });
-el["refresh-model-catalog"].addEventListener("click", async () => {
-  el["model-settings-status"].textContent = "Atualizando catálogo…";
-  try {
-    appState.snapshot = await window.companion.refreshModelCatalog();
-    render();
-    el["model-settings-status"].textContent = "Catálogo atualizado.";
-  } catch (error) {
-    el["model-settings-status"].textContent = error?.message || String(error);
-    showError(error);
-  }
-});
+el["refresh-model-catalog"].addEventListener("click", () => void refreshProviderCatalog(true));
+el["refresh-picker-catalog"].addEventListener("click", () => void refreshProviderCatalog(true));
 el["model-provider"].addEventListener("change", () => {
   const provider = el["model-provider"].value;
   appState.settingsDraft = settingsDraft(appState.snapshot, provider);
@@ -1667,6 +1705,7 @@ el["save-model-settings"].addEventListener("click", async () => {
       ...(openAiKey ? { openAiKey } : {}),
     });
     el["openai-key"].value = "";
+    appState.catalogError = "";
     appState.settingsDraft = settingsDraft(appState.snapshot);
     el["model-settings-status"].textContent = "Configuração ativa.";
   } catch (error) {
@@ -1679,6 +1718,7 @@ el["save-model-settings"].addEventListener("click", async () => {
 el["clear-openai-key"].addEventListener("click", async () => {
   try {
     appState.snapshot = await window.companion.clearOpenAiKey();
+    appState.catalogError = "";
     render();
     el["model-settings-status"].textContent = "Chave removida do Keychain.";
   } catch (error) { showError(error); }

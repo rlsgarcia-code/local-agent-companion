@@ -227,7 +227,7 @@
           <label><span>Chave OpenAI</span><input id="openai-key" type="password" autocomplete="off" placeholder="Cole para salvar no Keychain"></label>
           <button id="clear-openai-key" class="hidden">Remover chave</button>
         </div>
-        <p class="provider-catalog-status" id="provider-catalog-status"></p>
+        <p class="provider-catalog-status" id="provider-catalog-status" role="status"></p>
         <label class="provider-catalog-picker hidden" id="provider-model-row"><span>Modelo principal</span><select id="provider-model-picker"></select></label>
         <details class="settings-details" id="provider-advanced">
           <summary>Opções do provedor</summary>
@@ -324,6 +324,7 @@
       <div class="popover-head"><span><small>EXECUTOR</small><strong id="model-picker-title">Selecionar modelo</strong></span><button id="close-model-picker" aria-label="Fechar seleção de modelo">×</button></div>
       <p class="model-picker-copy">Escolha o modelo que executa as conversas. Planner, evaluator e demais papéis permanecem na configuração adaptativa.</p>
       <div id="model-list" class="model-list"></div>
+      <button class="text-action hidden" id="refresh-picker-catalog" type="button">Atualizar modelos</button>
       <div class="manual-pull" id="manual-pull">
         <span class="section-label">INSTALAR OUTRO MODELO</span>
         <div class="pull-form"><input id="pull-model-input" value="qwen3-coder:30b" aria-label="Modelo para baixar"><button id="pull-model-button">Baixar</button></div>

@@ -140,3 +140,21 @@ O ensaio de leitura com Qwen real, em projeto descartável, terminou em 45,6 s.
 O smoke de roteamento e os 42 testes de repositório também passaram.
 O launcher instalado passa na verificação de assinatura local. SHA-256 do
 manifesto ativo `5ee6efcf8be6473e4e966b9fc60a9513166135fbca9eed390607ca055f0ee3d4`.
+
+### Catálogo OpenAI
+
+Na Test `0.13.8.10`, o cache de modelos da OpenAI ficava vazio após
+reabrir o processo e os dois seletores dependiam de atualização manual.
+O filtro de modelos também precedia famílias com suporte documentado
+a Chat Completions. Na `0.13.8.11`, ambos os seletores carregam
+`GET /v1/models` pelo SDK e motor existentes. A atualização do catálogo
+preserva o modelo ativo. A escolha explícita no seletor rápido grava
+a seleção personalizada. Embeddings continuam disponíveis apenas nos
+papéis avançados, e modelos especializados ficam fora do seletor de conversa.
+
+Foram aprovados 28 testes direcionados e os 42 testes de repositório.
+O ensaio Electron verificou carregamento automático com catálogo vazio,
+erro HTTP 403 simulado, atualização manual e escolha explícita. A
+assinatura local e a versão do launcher instalado foram verificadas.
+A resposta da conta real da OpenAI permanece pendente: o processo estava
+aberto, mas a automação nativa não conseguiu identificar sua janela.

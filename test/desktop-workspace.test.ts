@@ -260,12 +260,14 @@ test("desktop preserves compatible custom OpenAI assignments", () => {
   });
 });
 
-test("desktop excludes Responses-only OpenAI aliases from the Chat Completions catalog", () => {
+test("desktop includes documented chat families and excludes specialized OpenAI aliases", () => {
   const catalog = directOpenAiDesktopCatalog([
-    "gpt-5.3-codex", "gpt-5.4-mini-2026-03-17", "o3", "gpt-4.1", "gpt-4.1-mini-2025-04-14",
+    "gpt-5.3-codex", "gpt-5.4-mini-2026-03-17", "gpt-5.5", "gpt-6.2-sol", "gpt-6.2-astra",
+    "gpt-5.4-pro", "gpt-5.5-pro", "o3", "gpt-4.1", "gpt-4.1-mini-2025-04-14",
     "gpt-4o-mini-2024-07-18", "text-embedding-3-large", "whisper-1"
   ]);
   assert.deepEqual(catalog, [
+    "gpt-5.4-mini-2026-03-17", "gpt-5.5", "gpt-6.2-sol", "gpt-6.2-astra",
     "gpt-4.1", "gpt-4.1-mini-2025-04-14", "gpt-4o-mini-2024-07-18", "text-embedding-3-large"
   ]);
 });
@@ -392,7 +394,7 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.match(renderer, /Em uso agora/);
   assert.match(renderer, /roles: sameProvider \? \{ \.\.\.snapshot\.modelRoles \} : \{\}/);
   assert.match(main, /reconcileHostedRoles/);
-  assert.match(main, /state\.modelSelectionMode === "optimized"[\s\S]+reconcileHostedRoles/);
+  assert.match(main, /selectionMode === "custom" && requestedRoles[\s\S]+reconcileHostedRoles/);
   assert.match(renderer, /Boolean\(plan\.requiredPulls\.length\)/);
   assert.match(renderer, /Downloads concluídos\. A configuração ideal está pronta para uso/);
   assert.match(renderer, /aria-busy/);

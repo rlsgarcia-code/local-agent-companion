@@ -28,7 +28,7 @@ import { openDesktopGameStudio } from "./game-studio";
 import { PreparedEngineUpdateError } from "@companion/client-sdk/bootstrap";
 import { formatDesktopRunFailure } from "./run-failure";
 import { resolveInstalledModelRoles, sameModelRoles } from "./model-roles";
-import { directOpenAiDesktopCatalog, recommendHostedRoles, reconcileHostedRoles } from "./provider-models";
+import { directOpenAiDesktopCatalog, isDirectOpenAiChatModel, recommendHostedRoles, reconcileHostedRoles } from "./provider-models";
 import { DesktopStateStore } from "./state-store";
 import { DesktopCredentialStore } from "./credential-store";
 import { startInterfaceBroker, type InterfaceModelConfiguration } from "./interface-broker";
@@ -72,6 +72,7 @@ let activeRecommendation: OllamaRecommendationPlan | undefined;
 let recommendationController: AbortController | undefined;
 let modelRoleNotices: string[] = [];
 let cachedProviderCatalog: DesktopSnapshot["providerCatalog"] = { provider: "ollama", models: [] };
+let openAiCredentialRevision = 0;
 let engineUpdateRecovery: Promise<void> | undefined;
 let closeInterfaceBroker: (() => Promise<void>) | undefined;
 
@@ -336,10 +337,20 @@ function registerIpc(): void {
     if (error) throw new Error(`O macOS não conseguiu abrir este arquivo: ${error}`);
   });
   ipcMain.handle("companion:set-model", async (_event, model: unknown) => {
-    if (typeof model !== "string" || !model.trim()) throw new Error("Choose an Ollama model.");
-    const roles = { ...store.snapshot().modelRoles, executor: model.trim() };
-    await runtime.configureModelRoles(roles);
-    await store.update({ modelRoles: roles });
+    const state = store.snapshot();
+    if (typeof model !== "string" || !model.trim()) throw new Error("Escolha um modelo.");
+    if (state.modelProvider === "openai") {
+      const executor = model.trim();
+      if (cachedProviderCatalog.provider !== "openai" || !cachedProviderCatalog.models.includes(executor) || !isDirectOpenAiChatModel(executor))
+        throw new Error("Atualize o catálogo da OpenAI e escolha um modelo de conversa disponível.");
+      await saveModelSettings({provider: "openai", selectionMode: "custom",
+        optimizationProfile: state.modelOptimizationProfile, webResearch: state.webResearch,
+        roles: { ...state.modelRoles, executor } });
+    } else {
+      const roles = { ...state.modelRoles, executor: model.trim() };
+      await runtime.configureModelRoles(roles);
+      await store.update({ modelRoles: roles });
+    }
     return publishSnapshot();
   });
   ipcMain.handle("companion:set-web-research", async (_event, enabled: unknown) => {
@@ -353,25 +364,17 @@ function registerIpc(): void {
   });
   ipcMain.handle("companion:clear-openai-key", async () => {
     await credentialStore.clearOpenAiKey();
+    openAiCredentialRevision++;
+    cachedProviderCatalog = { provider: "openai", models: [] };
     await store.update({ openAiKeyStored: false });
     return publishSnapshot();
   });
   ipcMain.handle("companion:refresh-model-catalog", async () => {
     const state = store.snapshot();
-    cachedProviderCatalog = await loadProviderCatalog(state.modelProvider, state.modelRoles);
-    if (state.modelProvider === "openai") {
-      const roles = state.modelSelectionMode === "optimized"
-        ? recommendHostedRoles(cachedProviderCatalog.models, state.modelOptimizationProfile, state.modelRoles)
-        : reconcileHostedRoles(cachedProviderCatalog.models, state.modelOptimizationProfile, state.modelRoles);
-      if (!sameModelRoles(state.modelRoles, roles)) {
-        await runtime.configureModels({
-          provider: "openai", endpoint: "https://api.openai.com/v1", credentialRef: OPENAI_CREDENTIAL_REFERENCE,
-          selectionMode: state.modelSelectionMode, optimizationProfile: state.modelOptimizationProfile,
-          webResearch: state.webResearch, roles,
-        });
-        await store.update({ modelRoles: roles });
-      }
-    }
+    const revision = openAiCredentialRevision;
+    const catalog = await loadProviderCatalog(state.modelProvider, state.modelRoles);
+    if (store.snapshot().modelProvider === state.modelProvider && revision === openAiCredentialRevision)
+      cachedProviderCatalog = catalog;
     return publishSnapshot();
   });
   ipcMain.handle("companion:set-mode", async (_event, mode: unknown) => {
@@ -719,9 +722,14 @@ async function saveModelSettings(input: DesktopModelSettingsInput): Promise<void
   const optimizationProfile = input.optimizationProfile === "quality" || input.optimizationProfile === "speed"
     ? input.optimizationProfile : "balanced";
   if (input.provider === "openai") {
-    if (typeof input.openAiKey === "string" && input.openAiKey.trim()) await credentialStore.saveOpenAiKey(input.openAiKey);
+    if (typeof input.openAiKey === "string" && input.openAiKey.trim()) {
+      await credentialStore.saveOpenAiKey(input.openAiKey);
+      openAiCredentialRevision++;
+      cachedProviderCatalog = { provider: "openai", models: [] };
+    }
     if (!await credentialStore.hasOpenAiKey()) throw new Error("Salve uma chave OpenAI no Keychain antes de ativar este provedor.");
-    cachedProviderCatalog = await loadProviderCatalog("openai", requestedRoles ?? state.modelRoles);
+    if (cachedProviderCatalog.provider !== "openai" || !cachedProviderCatalog.models.length)
+      cachedProviderCatalog = await loadProviderCatalog("openai", requestedRoles ?? state.modelRoles);
     const recommended = recommendHostedRoles(cachedProviderCatalog.models, optimizationProfile);
     roles = selectionMode === "custom" && requestedRoles
       ? reconcileHostedRoles(cachedProviderCatalog.models, optimizationProfile, requestedRoles)
@@ -1163,9 +1171,6 @@ async function loadProviderCatalog(provider: "ollama" | "openai", roles: OllamaR
     const catalog = await runtime.modelCatalog({ kind: "openai", endpoint: "https://api.openai.com/v1", roles,
       credentialRef: OPENAI_CREDENTIAL_REFERENCE, authHeader: "authorization" });
     const models = directOpenAiDesktopCatalog(catalog.models);
-    if (!models.some((model) => !/embedding/i.test(model))) {
-      throw new Error("A conta não retornou modelos compatíveis com Chat Completions e function calling.");
-    }
     return { provider: "openai", models, loadedAt: catalog.loadedAt };
   } catch (error) {
     throw new Error(`Não foi possível carregar os modelos da OpenAI: ${error instanceof Error ? error.message : String(error)}`);
