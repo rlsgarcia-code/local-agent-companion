@@ -275,6 +275,7 @@ export type DesktopContextPage = {
 };
 
 export type DesktopSnapshot = DesktopState & {
+  hasUnboundHistory?: boolean;
   modelContextWindows?:ModelContextWindows;
   engine: {
     version: string;

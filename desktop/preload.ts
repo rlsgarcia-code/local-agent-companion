@@ -19,6 +19,7 @@ const api = {
   pendingApprovals: (): Promise<ApprovalRequest[]> => ipcRenderer.invoke("companion:pending-approvals"),
   restartEngine: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:restart-engine"),
   chooseWorkspace: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:choose-workspace"),
+  openUnboundHistory: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:open-unbound-history"),
   bindThreadWorkspace: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:bind-thread-workspace"),
   chooseTextSources: (threadId: string): Promise<Array<{ name: string; text: string }>> =>
     ipcRenderer.invoke("companion:choose-text-sources", threadId),

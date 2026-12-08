@@ -144,26 +144,48 @@ test("a protocol marker appended to a complete answer is suppressed even across 
   assert.equal(text, "Veja o README.");
 });
 
-test("workspace changes select their own conversations, and new conversations do not inherit messages", async () => {
+test("workspace switching scopes messages, pinned history and search data, while retaining old conversations", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "companion-conversation-binding-"));
   try {
     const file = path.join(root, "state.json");
     const store = await DesktopStateStore.open(file);
     const a = path.join(root, "a");
     const b = path.join(root, "b");
+    const unbound = store.activeThread().id;
+    await store.appendMessage(unbound, { id: "legacy", text: "sentinel-legacy", role: "user", createdAt: 1 });
     await store.selectWorkspace(a);
     const first = store.activeThread().id;
     await store.appendMessage(first, { id: "a-user", text: "sentinel-a", role: "user", createdAt: 1 });
+    await store.toggleThreadPinned(first);
     await store.selectWorkspace(b);
-    assert.equal(store.activeThread().workspacePath, b);
+    const current = store.activeThread().id;
     assert.deepEqual(store.activeThread().messages, []);
-    await store.selectThread(first);
-    assert.equal(store.snapshot().workspacePath, a);
-    assert.equal(store.activeThread().messages[0]?.text, "sentinel-a");
-    const fresh = await store.createThread();
-    assert.equal(fresh.workspacePath, a);
-    assert.deepEqual(fresh.messages, []);
-    assert.equal((await DesktopStateStore.open(file)).activeThread().workspacePath, a);
+    assert.deepEqual(store.workspaceSnapshot().threads.map(thread => thread.id), [current]);
+    assert.equal(store.workspaceSnapshot().hasUnboundHistory, true);
+    await assert.rejects(store.selectThread(first), /Troque de workspace/);
+    await assert.rejects(store.toggleThreadPinned(first), /Troque de workspace/);
+    await store.appendMessage(first, { id: "late", text: "late response", role: "assistant", createdAt: 2 });
+    assert.equal(store.workspaceSnapshot().activeThreadId, current);
+    assert.doesNotMatch(JSON.stringify(store.workspaceSnapshot()), /sentinel-a|late response|sentinel-legacy/);
+
+    // A stale active id from a prior version never selects a different workspace on launch.
+    await writeFile(file, JSON.stringify({ ...store.snapshot(), activeThreadId: first }));
+    const reopened = await DesktopStateStore.open(file);
+    assert.equal(reopened.activeThread().id, current);
+    assert.deepEqual(reopened.workspaceSnapshot().threads.map(thread => thread.id), [current]);
+    await reopened.selectWorkspace(a);
+    assert.equal(reopened.activeThread().id, first);
+    assert.equal(reopened.activeThread().pinned, true);
+    assert.deepEqual(reopened.activeThread().messages.map(message => message.id), ["a-user", "late"]);
+    assert.equal((await reopened.createThread()).workspacePath, a);
+
+    await reopened.selectWorkspace("");
+    assert.equal(reopened.activeThread().id, unbound);
+    assert.deepEqual(reopened.workspaceSnapshot().threads.map(thread => thread.id), [unbound]);
+    await reopened.bindThread(unbound, b);
+    assert.equal(reopened.workspaceSnapshot().workspacePath, b);
+    assert.equal(reopened.workspaceSnapshot().hasUnboundHistory, false);
+    assert.equal(reopened.activeThread().messages[0]?.text, "sentinel-legacy");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

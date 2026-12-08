@@ -287,3 +287,25 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
 - **Instalação Test:** `0.13.8.16` aberta e com assinatura local verificada.
   SHA-256 do manifesto ativo
   `44c17502be9a7c8c08fe72ae35b0808c747bc02f3964aacaa8be9e574bbeac52`.
+
+### Histórico de conversas delimitado pela pasta
+
+- **Objetivo e fonte.** Bloco `companion-macos`, branch
+  `fix/macos-usability`, base `b17f02f`. Na troca de pasta, a conversa ativa,
+  as conversas fixadas e a busca usam apenas o histórico do workspace atual.
+- **Persistência e contrato.** `desktop/state-store.ts` valida a pasta ativa
+  ao recuperar uma conversa e limita o histórico projetado por
+  `desktop/main.ts`. O renderer reinicia o filtro e as atividades da pasta
+  anterior e conserva os rascunhos por conversa. O atalho **Conversas sem
+  pasta** abre o histórico legado, onde o usuário pode vincular cada conversa
+  a uma pasta escolhida. O IPC do desktop acrescenta a disponibilidade desse
+  histórico. O código do motor e o contrato do SDK permanecem iguais.
+- **Verificação.** A suíte passou com 886 testes unitários e de integração,
+  42 testes de repositório e um teste pulado. A regressão cobre reabertura,
+  seleção e fixação fora da pasta e resposta tardia em outra conversa.
+  O Electron executou o build candidato com perfil descartável, picker de
+  teste e motor local. Validou a ida e volta entre duas pastas, o rascunho,
+  o bloqueio de seleção por IPC e o vínculo explícito de conversa antiga.
+- **Instalação Test.** `0.13.8.17` aberta e com assinatura local verificada.
+  O motor continuou no mesmo processo, com SHA-256 de manifesto
+  `44c17502be9a7c8c08fe72ae35b0808c747bc02f3964aacaa8be9e574bbeac52`.

@@ -154,7 +154,7 @@ async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
   const status = await runtime.workspaceStatus(initial.workspacePath);
   if (store.snapshot().workspacePath !== initial.workspacePath || runtime.running || acceptingRequest) return;
   if (status.owned && status.threadId && status.state !== "awaiting_reconciliation" &&
-    initial.threads.some(thread => thread.id === status.threadId && (!thread.workspacePath || thread.workspacePath === initial.workspacePath))) {
+    initial.threads.some(thread => thread.id === status.threadId && (thread.workspacePath ?? "") === initial.workspacePath)) {
     await store.selectThread(status.threadId);
     await publishSnapshot();
   }
@@ -162,7 +162,7 @@ async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
   await runtime.recover(initial.workspacePath, (description) => {
     const thread = store.snapshot().threads.find((item) => item.id === description.threadId);
     const localMessage = thread?.messages.find((message) => message.id === description.assistantMessageId);
-    if (!thread || (thread.workspacePath && thread.workspacePath !== store.snapshot().workspacePath) ||
+    if (!thread || (thread.workspacePath ?? "") !== store.snapshot().workspacePath ||
       !needsDesktopRecovery(localMessage, description.run.state)) return;
     // The observer replays this run from cursor zero, so rebuild the draft.
     let text = "";
@@ -202,7 +202,10 @@ async function recoverDesktopRuns(resumeRunId?: string): Promise<void> {
         await publishSnapshot();
       },
     };
-  }, resumeRunId);
+  }, resumeRunId).finally(() => {
+    // The initial scan can appear busy in a snapshot without emitting a run-state transition.
+    if (!runtime.running) publish({ type: "run-state", state: undefined });
+  });
 }
 
 function createWindow(): void {
@@ -282,23 +285,33 @@ function registerIpc(): void {
     else if (store.snapshot().activeThreadId !== before.activeThreadId) contextBrowser.clearConversationContext();
     return publishSnapshot();
   });
+  ipcMain.handle("companion:open-unbound-history", async (event) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("Janela não autorizada.");
+    if (runtime.running || acceptingRequest) throw new Error("Aguarde a execução atual.");
+    if (store.snapshot().workspacePath && store.workspaceSnapshot().hasUnboundHistory) {
+      await store.selectWorkspace("");
+      contextBrowser.close();
+    }
+    return publishSnapshot();
+  });
   ipcMain.handle("companion:bind-thread-workspace", async (event) => {
     if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
       throw new Error("Janela não autorizada.");
     if (runtime.running || acceptingRequest) throw new Error("Aguarde a execução atual.");
     const before = store.snapshot();
-    if (store.activeThread().workspacePath || !before.workspacePath) return snapshot();
-    const result = await dialog.showMessageBox(window!, {
-      type: "question", title: "Vincular conversa",
-      message: "Usar a pasta selecionada para esta conversa antiga?",
-      detail: before.workspacePath,
-      buttons: ["Voltar", "Vincular pasta"], defaultId: 0, cancelId: 0, noLink: true,
+    if (store.activeThread().workspacePath) return snapshot();
+    const result = await dialog.showOpenDialog(window!, {
+      title: "Vincular esta conversa à pasta escolhida",
+      properties: ["openDirectory"]
     });
-    if (result.response === 1) {
-      const boundPath = await realpath(before.workspacePath);
-      const current = store.snapshot();
-      if (!runtime.running && !acceptingRequest && current.activeThreadId === before.activeThreadId && current.workspacePath === before.workspacePath)
-        await store.bindThread(before.activeThreadId, boundPath);
+    if (result.canceled || !result.filePaths[0]) return snapshot();
+    const boundPath = await realpath(result.filePaths[0]);
+    const current = store.snapshot();
+    if (!runtime.running && !acceptingRequest && current.activeThreadId === before.activeThreadId &&
+        current.workspacePath === before.workspacePath) {
+      await store.bindThread(before.activeThreadId, boundPath);
+      contextBrowser.close();
     }
     return publishSnapshot();
   });
@@ -401,12 +414,10 @@ function registerIpc(): void {
   ipcMain.handle("companion:select-thread", async (_event, threadId: unknown) => {
     if (typeof threadId !== "string") throw new Error("Invalid conversation.");
     const before = store.snapshot();
-    const thread = store.thread(threadId);
     if (threadId === before.activeThreadId) return snapshot();
     if (acceptingRequest || runtime.running) throw new Error("Aguarde ou interrompa a execução antes de trocar de conversa.");
     await store.selectThread(threadId);
-    if (thread.workspacePath && thread.workspacePath !== before.workspacePath) contextBrowser.close();
-    else contextBrowser.clearConversationContext();
+    contextBrowser.clearConversationContext();
     return publishSnapshot();
   });
   ipcMain.handle("companion:new-thread", async () => {
@@ -421,8 +432,7 @@ function registerIpc(): void {
     if (store.snapshot().workspacePath !== workspace) return snapshot();
     if (!status.busy || !status.owned || !status.threadId)
       throw new Error("A execução preservada não pertence a uma conversa recuperável deste aplicativo.");
-    store.thread(status.threadId);
-    await store.update({ activeThreadId: status.threadId });
+    await store.selectThread(status.threadId);
     return publishSnapshot();
   });
   ipcMain.handle("companion:resume-workspace-run", async () => {
@@ -1147,8 +1157,14 @@ async function snapshot(refreshOllama = false): Promise<DesktopSnapshot> {
   } else {
     modelRoleNotices = [];
   }
-  const current = store.snapshot();
-  const workspaceRun = await runtime.workspaceStatus(current.workspacePath);
+  const { workspacePath } = store.snapshot();
+  const [workspaceRun, modelContextWindows, openAiKeyStored] = await Promise.all([
+    runtime.workspaceStatus(workspacePath),
+    runtime.modelContextWindows(),
+    credentialStore.hasOpenAiKey(),
+  ]);
+  const current = store.workspaceSnapshot();
+  if (current.workspacePath !== workspacePath) return snapshot();
   const providerCatalog: DesktopSnapshot["providerCatalog"] = current.modelProvider === "ollama"
     ? { provider: "ollama", models: cachedOllama.models.map((model) => model.name), loadedAt: Date.now() }
     : cachedProviderCatalog.provider === "openai" ? cachedProviderCatalog : { provider: "openai", models: [] };
@@ -1156,9 +1172,8 @@ async function snapshot(refreshOllama = false): Promise<DesktopSnapshot> {
     ? recommendHostedRoles(providerCatalog.models, current.modelOptimizationProfile, current.modelRoles)
     : undefined;
   return {
-    ...store.snapshot(),
-    modelContextWindows:await runtime.modelContextWindows(),
     ...current,
+    modelContextWindows,
     engine: { version: engine.version, state: engine.ready ? "ready" : "busy", blockers: engine.blockers },
     workspaceRun: {
       busy: workspaceRun.busy,
@@ -1166,7 +1181,7 @@ async function snapshot(refreshOllama = false): Promise<DesktopSnapshot> {
       ...(workspaceRun.owned !== undefined ? { owned: workspaceRun.owned } : {}),
       ...(workspaceRun.threadId ? { threadId: workspaceRun.threadId } : {}),
     },
-    openAiKeyStored: await credentialStore.hasOpenAiKey(),
+    openAiKeyStored,
     ollama: cachedOllama,
     context: contextBrowser.snapshot(),
     ollamaPublicCatalogLoaded: Boolean(publicOllamaCatalog),

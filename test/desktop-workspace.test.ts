@@ -107,9 +107,9 @@ test("desktop state migrates a single model and persists role configuration", as
     assert.equal(store.snapshot().dockerAutoApprove, false);
     assert.equal(store.snapshot().modelRoles.executor, "legacy-executor:7b");
     assert.equal(store.snapshot().lastRecommendation, undefined);
+    await store.selectWorkspace("/tmp/example");
     const thread = store.activeThread();
     await store.update({
-      workspacePath: "/tmp/example",
       modelRoles: { executor: "qwen3-coder:30b", planner: "deepseek-r1:14b", evaluator: "gpt-oss:20b" },
       mode: "execute",
       agentRuntime: "deep",

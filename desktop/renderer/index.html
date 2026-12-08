@@ -20,6 +20,7 @@
         <button class="workspace-button" id="open-game-studio" title="Abrir projetos de jogos"><span class="studio-icon">▷</span><span><strong>Game Studio</strong></span></button>
         <label class="thread-search"><span>⌕</span><input id="thread-search" type="search" autocomplete="off" placeholder="Buscar conversas" aria-label="Buscar conversas"></label>
         <nav class="thread-list" id="thread-list" aria-label="Conversas"></nav>
+        <button class="unbound-history hidden" id="open-unbound-history" type="button">Conversas sem pasta</button>
         <footer class="sidebar-footer">
           <button class="workspace-button" id="workspace-button" title="Trocar workspace">
             <span class="workspace-icon" aria-hidden="true"></span>
@@ -78,7 +79,7 @@
           </div>
           <div class="workspace-run-recovery hidden" id="thread-workspace-binding">
             <p>Confirme o workspace desta conversa antiga para voltar a enviar mensagens.</p>
-            <button id="bind-thread-workspace">Vincular pasta atual</button>
+            <button id="bind-thread-workspace">Escolher pasta para esta conversa</button>
           </div>
           <div class="workspace-run-recovery hidden" id="workspace-run-recovery" role="status" aria-live="polite">
             <div>

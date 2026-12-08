@@ -24,6 +24,7 @@ const appState = {
   sending: false,
   lastProgressAt: 0,
   currentDraftThread: null,
+  displayedWorkspace: null,
   composerDrafts: new Map(),
   composerSources: new Map(),
   workspaceTree: {
@@ -44,7 +45,7 @@ const renderedMessageText = new WeakMap();
 let pendingStreamFrame = 0;
 
 const el = Object.fromEntries([
-  "thread-list", "thread-search", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
+  "thread-list", "thread-search", "open-unbound-history", "new-thread", "workspace-button", "workspace-label", "ollama-dot", "ollama-label", "sidebar-collapse", "sidebar-reveal",
   "thread-title", "refresh-button", "model-button", "model-label", "web-research-toggle", "settings-button", "conversation", "welcome", "prompt",
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
@@ -221,7 +222,22 @@ function scheduleStreamRender() {
 function render(conversationEffect = null) {
   const snapshot = appState.snapshot;
   if (!snapshot) return;
-  const active = snapshot.threads.find((thread) => thread.id === snapshot.activeThreadId) || snapshot.threads[0];
+  if (appState.displayedWorkspace !== snapshot.workspacePath) {
+    appState.displayedWorkspace = snapshot.workspacePath;
+    appState.activities = [];
+    appState.changes = [];
+    appState.selectedOutputs = null;
+    appState.lastProgressAt = snapshot.running ? Date.now() : 0;
+    if (["changes", "commands", "preview"].includes(appState.inspectorMode))
+      appState.inspectorMode = "activity";
+    appState.threadQuery = "";
+    el["thread-search"].value = "";
+    el["thread-list"].scrollTop = 0;
+    resetConversationScroll();
+    conversationEffect = { type: "reset" };
+  }
+  const active = snapshot.threads.find((thread) =>
+    thread.id === snapshot.activeThreadId && (thread.workspacePath ?? "") === snapshot.workspacePath);
   const shell = document.querySelector(".app-shell");
   shell.classList.toggle("inspector-open", appState.inspectorOpen);
   shell.classList.toggle("sidebar-collapsed", appState.sidebarCollapsed);
@@ -239,7 +255,9 @@ function render(conversationEffect = null) {
   renderWebResearchToggle(snapshot);
   el["runtime-label"].textContent = snapshot.agentRuntime === "deep" ? "Deep Agent" : "Agente padrão";
   el["thread-title"].textContent = active?.title || "Nova conversa";
-  renderThreadList(snapshot.threads, active?.id);
+  renderThreadList();
+  el["open-unbound-history"].classList.toggle("hidden", !snapshot.workspacePath || !snapshot.hasUnboundHistory);
+  el["open-unbound-history"].disabled = snapshot.running || appState.sending;
   renderConversation(active, conversationEffect);
   el["cancel-button"].classList.toggle("hidden", !snapshot.running && !appState.sending);
   if (snapshot.activeThreadId !== appState.currentDraftThread) {
@@ -248,7 +266,7 @@ function render(conversationEffect = null) {
     el.prompt.value = appState.composerDrafts.get(snapshot.activeThreadId) || "";
     resizePrompt();
   }
-  const needsBinding = Boolean(snapshot.workspacePath && active && !active.workspacePath);
+  const needsBinding = Boolean(active?.messages.length && !active.workspacePath);
   el["attach-source"].disabled = snapshot.running || appState.sending || needsBinding;
   renderComposerSources();
   el["thread-workspace-binding"].classList.toggle("hidden", !needsBinding);
@@ -362,14 +380,14 @@ function renderWorkspaceRunRecovery(snapshot) {
   el["composer-hint"].textContent = owned ? "Resolva a execução preservada para enviar" : "Projeto ocupado em outro cliente";
 }
 
-function renderThreadList(threads, activeThreadId) {
+function renderThreadList() {
+  const { threads, activeThreadId, workspacePath } = appState.snapshot;
   const query = appState.threadQuery.trim().toLocaleLowerCase("pt-BR");
-  const filtered = threads.filter((thread) => !query || thread.title.toLocaleLowerCase("pt-BR").includes(query));
+  const filtered = threads.filter(thread => (thread.workspacePath ?? "") === workspacePath &&
+    thread.title.toLocaleLowerCase("pt-BR").includes(query));
   const groups = [
-    ["FIXADAS", filtered.filter((thread) => thread.pinned)],
-    ["PROJETO ATUAL", filtered.filter((thread) => !thread.pinned && thread.workspacePath && thread.workspacePath === appState.snapshot.workspacePath)],
-    ["OUTROS PROJETOS", filtered.filter((thread) => !thread.pinned && thread.workspacePath && thread.workspacePath !== appState.snapshot.workspacePath)],
-    ["SEM VÍNCULO", filtered.filter((thread) => !thread.pinned && !thread.workspacePath)]
+    ["FIXADAS", filtered.filter(thread => thread.pinned)],
+    [workspacePath ? "PROJETO ATUAL" : "SEM PASTA", filtered.filter(thread => !thread.pinned)],
   ];
   const nodes = groups.flatMap(([label, values]) => {
     if (!values.length) return [];
@@ -864,15 +882,18 @@ function renderInspector() {
     : snapshot.ollama.connected && snapshot.ollama.models.some((model) => model.name === snapshot.modelRoles?.executor);
   el["setup-panel"].classList.toggle("hidden", hasWorkspace && providerReady);
   el["setup-title"].textContent = snapshot.modelProvider === "openai" ? "OpenAI" : "Ollama local";
-  if (snapshot.modelProvider === "openai" && !snapshot.openAiKeyStored) {
+  if (!hasWorkspace) {
+    const needsBinding = !el["thread-workspace-binding"].classList.contains("hidden");
+    el["setup-copy"].textContent = needsBinding
+      ? "Vincule esta conversa a uma pasta para continuar."
+      : "Escolha a pasta do projeto que o agente poderá ler e alterar.";
+    el["setup-action"].textContent = needsBinding ? "Vincular pasta" : "Escolher workspace";
+  } else if (snapshot.modelProvider === "openai" && !snapshot.openAiKeyStored) {
     el["setup-copy"].textContent = "Salve a chave OpenAI no Keychain para usar o provedor hospedado.";
     el["setup-action"].textContent = "Configurar provedor";
   } else if (snapshot.modelProvider === "ollama" && !snapshot.ollama.connected) {
     el["setup-copy"].textContent = "Inicie o Ollama neste Mac. O Companion acessa apenas o endpoint local 127.0.0.1.";
     el["setup-action"].textContent = "Verificar novamente";
-  } else if (!hasWorkspace) {
-    el["setup-copy"].textContent = "Escolha a pasta do projeto que o agente poderá ler e alterar.";
-    el["setup-action"].textContent = "Escolher workspace";
   } else if (snapshot.modelProvider === "ollama") {
     el["setup-copy"].textContent = `O modelo ${snapshot.modelRoles?.executor} ainda não está instalado localmente.`;
     el["setup-action"].textContent = "Baixar modelo recomendado";
@@ -1673,7 +1694,11 @@ el["bind-thread-workspace"].addEventListener("click", async () => {
   try { appState.snapshot = await window.companion.bindThreadWorkspace(); render(); }
   catch (error) { showError(error); }
 });
-el["thread-search"].addEventListener("input", () => { appState.threadQuery = el["thread-search"].value; renderThreadList(appState.snapshot.threads, appState.snapshot.activeThreadId); });
+el["thread-search"].addEventListener("input", () => { appState.threadQuery = el["thread-search"].value; renderThreadList(); });
+el["open-unbound-history"].addEventListener("click", async () => {
+  try { appState.snapshot = await window.companion.openUnboundHistory(); render(); }
+  catch (error) { showError(error); }
+});
 el["sidebar-collapse"].addEventListener("click", () => setSidebarCollapsed(true));
 el["sidebar-reveal"].addEventListener("click", () => setSidebarCollapsed(false));
 el["workspace-button"].addEventListener("click", chooseWorkspace);
@@ -1956,12 +1981,16 @@ el["pull-recommended"].addEventListener("click", async () => {
   }
 });
 el["setup-action"].addEventListener("click", async () => {
+  if (!appState.snapshot.workspacePath) {
+    if (el["thread-workspace-binding"].classList.contains("hidden")) await chooseWorkspace();
+    else el["bind-thread-workspace"].click();
+    return;
+  }
   if (appState.snapshot.modelProvider === "openai" && (!appState.snapshot.openAiKeyStored || !appState.snapshot.modelRoles?.executor)) {
     setSettingsSheetOpen(true);
     return;
   }
   if (appState.snapshot.modelProvider === "ollama" && !appState.snapshot.ollama.connected) appState.snapshot = await window.companion.refreshOllama();
-  else if (!appState.snapshot.workspacePath) appState.snapshot = await window.companion.chooseWorkspace();
   else if (appState.snapshot.modelProvider === "ollama") appState.snapshot = await window.companion.pullModel(appState.snapshot.modelRoles?.executor || "qwen3-coder:30b");
   render();
 });

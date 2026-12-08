@@ -32,14 +32,14 @@ export class DesktopStateStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    const workspacePath = typeof stored.workspacePath === "string" && path.isAbsolute(stored.workspacePath)
+      ? stored.workspacePath : "";
     const threads = normalizeThreads(stored.threads);
-    const initial = threads[0] ?? createThread();
-    if (!threads.length) {
-      if (stored.workspacePath) initial.workspacePath = stored.workspacePath;
-      threads.push(initial);
-    }
+    const active = threads.find(thread => thread.id === stored.activeThreadId && belongsToWorkspace(thread, workspacePath))
+      ?? latestWorkspaceThread(threads, workspacePath) ?? createThread(workspacePath);
+    if (!threads.includes(active)) threads.unshift(active);
     return new DesktopStateStore(filePath, {
-      workspacePath: typeof stored.workspacePath === "string" ? stored.workspacePath : "",
+      workspacePath,
       modelRoles: normalizeModelRoles(stored.modelRoles, stored.model),
       modelProvider: stored.modelProvider === "openai" ? "openai" : "ollama",
       modelSelectionMode: stored.modelSelectionMode === "optimized" ? "optimized" : "custom",
@@ -53,7 +53,7 @@ export class DesktopStateStore {
       ...(isRecommendationPlan(stored.lastRecommendation) ? { lastRecommendation: stored.lastRecommendation } : {}),
       mode: parseMode(stored.mode),
       agentRuntime: parseAgentRuntime(stored.agentRuntime),
-      activeThreadId: threads.some((thread) => thread.id === stored.activeThreadId) ? stored.activeThreadId! : initial.id,
+      activeThreadId: active.id,
       threads
     });
   }
@@ -62,8 +62,23 @@ export class DesktopStateStore {
     return structuredClone(this.state);
   }
 
+  public workspaceSnapshot(): DesktopState & { hasUnboundHistory: boolean } {
+    return structuredClone({
+      ...this.state,
+      threads: this.state.threads.filter(thread => belongsToWorkspace(thread, this.state.workspacePath)),
+      hasUnboundHistory: this.state.threads.some(thread => !thread.workspacePath && thread.messages.length > 0)
+    });
+  }
+
   public activeThread(): DesktopThread {
     return this.thread(this.state.activeThreadId);
+  }
+
+  private workspaceThread(id: string): DesktopThread {
+    const thread = this.thread(id);
+    if (!belongsToWorkspace(thread, this.state.workspacePath))
+      throw new Error("Troque de workspace para abrir esta conversa.");
+    return thread;
   }
 
   public thread(id: string): DesktopThread {
@@ -72,7 +87,7 @@ export class DesktopStateStore {
     return thread;
   }
 
-  public async update(values: Partial<Pick<DesktopState, "workspacePath" | "modelRoles" | "modelProvider" | "modelSelectionMode" | "modelOptimizationProfile" | "webResearch" | "openAiKeyStored" | "ollamaPublicCatalogEnabled" | "dockerSandboxEnabled" | "dockerAutoApprove" | "lastRecommendation" | "mode" | "agentRuntime" | "activeThreadId">>): Promise<void> {
+  public async update(values: Partial<Pick<DesktopState, "modelRoles" | "modelProvider" | "modelSelectionMode" | "modelOptimizationProfile" | "webResearch" | "openAiKeyStored" | "ollamaPublicCatalogEnabled" | "dockerSandboxEnabled" | "dockerAutoApprove" | "lastRecommendation" | "mode" | "agentRuntime" | "activeThreadId">>): Promise<void> {
     this.state = { ...this.state, ...values };
     await this.save();
   }
@@ -86,22 +101,16 @@ export class DesktopStateStore {
   }
 
   public async selectWorkspace(workspacePath: string): Promise<void> {
-    if (this.state.workspacePath === workspacePath && this.activeThread().workspacePath === workspacePath) return;
-    const active = this.activeThread();
-    const known = this.state.threads.filter((thread) => thread.workspacePath === workspacePath)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    const thread = active.messages.length === 0 && !active.workspacePath ? active : known ?? createThread(workspacePath);
-    thread.workspacePath = workspacePath;
+    if (this.state.workspacePath === workspacePath) return;
+    const thread = latestWorkspaceThread(this.state.threads, workspacePath) ?? createThread(workspacePath);
     if (!this.state.threads.includes(thread)) this.state.threads.unshift(thread);
     this.state = { ...this.state, activeThreadId: thread.id, workspacePath, dockerAutoApprove: false };
     await this.save();
   }
 
   public async selectThread(id: string): Promise<void> {
-    const thread = this.thread(id);
-    const workspacePath = thread.workspacePath ?? this.state.workspacePath;
-    await this.update({ activeThreadId: id, workspacePath,
-      ...(workspacePath !== this.state.workspacePath ? { dockerAutoApprove: false } : {}) });
+    this.workspaceThread(id);
+    await this.update({ activeThreadId: id });
   }
 
   public async bindThread(id: string, workspacePath: string): Promise<void> {
@@ -115,7 +124,7 @@ export class DesktopStateStore {
   }
 
   public async toggleThreadPinned(threadId: string): Promise<void> {
-    const thread = this.thread(threadId);
+    const thread = this.workspaceThread(threadId);
     thread.pinned = !thread.pinned;
     await this.save();
   }
@@ -129,7 +138,6 @@ export class DesktopStateStore {
     if (message.role === "user" && thread.messages.filter((item) => item.role === "user").length === 1) {
       thread.title = titleFrom(message.text);
     }
-    this.state.activeThreadId = threadId;
     await this.save();
   }
 
@@ -182,6 +190,15 @@ function isRecommendationPlan(value: unknown): value is OllamaRecommendationPlan
     && Array.isArray(record.warnings);
 }
 
+function belongsToWorkspace(thread: DesktopThread, workspacePath: string): boolean {
+  return (thread.workspacePath ?? "") === workspacePath;
+}
+
+function latestWorkspaceThread(threads: DesktopThread[], workspacePath: string): DesktopThread | undefined {
+  return threads.filter(thread => belongsToWorkspace(thread, workspacePath))
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
+
 function createThread(workspacePath?: string): DesktopThread {
   const now = Date.now();
   return { id: randomUUID(), title: "Nova conversa", ...(workspacePath ? { workspacePath } : {}), messages: [], createdAt: now, updatedAt: now };
@@ -215,7 +232,7 @@ function normalizeThreads(value: unknown): DesktopThread[] {
       ...(typeof record.workspacePath === "string" && path.isAbsolute(record.workspacePath) ? { workspacePath: record.workspacePath } : {}),
       ...(record.pinned === true ? { pinned: true } : {})
     }];
-  }).slice(0, 100);
+  });
 }
 
 function normalizeMessage(value: unknown): DesktopMessage[] {
