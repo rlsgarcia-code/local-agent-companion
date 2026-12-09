@@ -175,6 +175,81 @@ for (const webEnabled of [false, true]) {
   });
 }
 
+test("Mac supplies relevant memory before tool selection and verifies a current recall without reopening the file", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "desktop-recall-before-read-"));
+  const saver = SqliteSaver.fromConnString(path.join(directory, "graph.sqlite"));
+  const runtime = new OllamaDesktopRuntime(saver);
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  t.mock.method(ProviderModels.prototype as unknown as { dispatcher: () => MockAgent }, "dispatcher", () => agent);
+  const pool = agent.get(origin);
+  const json = { headers: { "content-type": "application/json" } };
+  const sse = { headers: { "content-type": "text/event-stream" } };
+  const id = "a".repeat(64);
+  const record = {
+    id, runId: "earlier", kind: "file" as const, path: "docs/README.md", source: "read_file", createdAt: 1,
+    question: "Where is the startup path documented?", query: null, excerpt: "Startup is src/main.ts.",
+    truncated: false, sourceAnswer: "The verified startup path is src/main.ts.", answer: null,
+  };
+  const matchingRequest = (request: string) => String(request).includes("Relevant workspace memory") && String(request).includes(record.sourceAnswer);
+  pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("memory_contract", [
+    outputMessage("memory_contract", JSON.stringify({
+      outcome: "answer", objective: "Identify the startup path", reason: "Use the current README evidence",
+      requiredEvidence: "workspace_read", acceptanceCriteria: ["Name the startup path"],
+    })),
+  ]), json);
+  const call = { type: "function_call", id: "fc_recall", call_id: "call_recall", name: "recall_workspace_context",
+    arguments: JSON.stringify({ id, view: "source_answer" }), status: "completed" };
+  pool.intercept({ method: "POST", path: "/v1/responses", body: matchingRequest }).reply(200, eventStream(
+    { type: "response.created", response: responseBody("memory_recall", []) },
+    { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } },
+    { type: "response.function_call_arguments.delta", output_index: 0, item_id: call.id, delta: call.arguments },
+    { type: "response.output_item.done", output_index: 0, item: call },
+    { type: "response.completed", response: responseBody("memory_recall", [call]) },
+  ), sse);
+  const text = "O ponto de entrada é `src/main.ts`.";
+  const message = outputMessage("memory_answer", text);
+  pool.intercept({ method: "POST", path: "/v1/responses", body: body => String(body).includes("call_recall") }).reply(200, eventStream(
+    { type: "response.created", response: responseBody("memory_answer", []) },
+    { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: message.id, delta: text },
+    { type: "response.output_item.done", output_index: 0, item: message },
+    { type: "response.completed", response: responseBody("memory_answer", [message]) },
+  ), sse);
+  pool.intercept({ method: "POST", path: "/v1/responses", body: body => String(body).includes("completion_verdict") }).reply(200,
+    responseBody("memory_verdict", [outputMessage("memory_verdict", JSON.stringify({ verdict: "satisfied", reason: "Current evidence confirms the entrypoint." }))]), json);
+  try {
+    const progress: string[] = [];
+    const result = await runtime.run({
+      thread: { id: "memory-thread", title: "Startup", messages: [], createdAt: 1, updatedAt: 1 },
+      request: "Onde começa a aplicação?", workspacePath: directory, modelRoles: provider.roles, provider, credential: "fixture-key",
+      dockerSandboxEnabled: false, mode: "review", agentRuntime: "standard",
+      assistantMessageId: "memory-answer", contextPages: [], openPreview: async () => assert.fail("No preview expected"),
+      workspaceMemory: {
+        list: () => ({ items: [], next: null }), get: key => key === id ? record : null,
+        match: async (objective, request) => {
+          assert.equal(objective, "Identify the startup path");
+          assert.equal(request, "Onde começa a aplicação?");
+          return [record];
+        },
+        isCurrent: async candidate => candidate.id === id, recordHostedSearch: () => {},
+      },
+      callbacks: { approval: async () => assert.fail("No approval expected"), delta: () => progress.push("delta"),
+        reset: () => {}, step: () => {}, activity: value => progress.push(value.title) },
+    });
+    assert.equal(result.message.text, text);
+    assert.equal(result.message.outcome, "verified");
+    assert.ok(progress.indexOf("Consultando memória do workspace") < progress.indexOf("delta"));
+    assert.ok(progress.indexOf("Verificando resultado") > progress.indexOf("delta"));
+    assert.ok(!progress.includes("Lendo arquivo"));
+    agent.assertNoPendingInterceptors();
+  } finally {
+    await runtime.shutdown();
+    saver.db.close();
+    await agent.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 for (const hasSavedContext of [false, true]) test(`Mac plans a contextual reading before reopening the interrupted read (saved context: ${hasSavedContext})`, async (t) => {
   const { AgentService } = await import("../packages/agent-service/src/service");
   const { Store } = await import("../packages/agent-service/src/store");

@@ -558,6 +558,9 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   recuperação de leitura após reinício e análise que termina depois da
   resposta. O Electron conferiu o botão de continuação, mudança de fase,
   atualização da memória e Markdown ao vivo com dados simulados.
+  Uma regressão adicional no transporte Responses confirmou que o executor
+  recebe o contexto antes de escolher a ferramenta e conclui com uma consulta
+  a um registro atual, sem fazer nova leitura do arquivo.
 - **Instalação Test.** `0.13.8.27` aberta, com assinatura local verificada
   e manifesto ativo com SHA-256
   `fdb68306a4977469982e9223e6eaba2b86f1d006d50c6ca567d2dbde80221554`.
