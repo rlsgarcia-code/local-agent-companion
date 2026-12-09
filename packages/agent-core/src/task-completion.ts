@@ -14,7 +14,11 @@ import { gameTaskProjectContext, type GameTaskProjectContext } from "../../contr
 import { rejectedToolTurn } from "./tool-protocol-output";
 import type { DesktopBrowserBlocker, DesktopBrowserConfiguration } from "../../contracts/src/desktop";
 
-const evidenceRequirement = z.enum(["none", "workspace_read", "command_success", "live_preview", "browser_observed", "browser_verified"]).default("none");
+// Structured Outputs requires every property on the wire. Prefaults preserve
+// legacy inputs without emitting a JSON Schema default or an optional property.
+const evidenceRequirement = z.enum(["none", "workspace_read", "command_success", "live_preview", "browser_observed", "browser_verified"]).prefault("none");
+const taskTarget = z.string().trim().min(1).max(2048).nullable().prefault(null)
+  .describe("Known target URL or concrete resource, or null when none is known");
 
 // LangChain client tools have a name, while hosted OpenAI web search has a type.
 export function researchToolName(tool: { name?: unknown; type?: unknown }): string | undefined {
@@ -26,12 +30,12 @@ export function researchToolName(tool: { name?: unknown; type?: unknown }): stri
 export const taskContractSchema = z.object({
   outcome: z.enum(["answer", "plan", "workspace_change", "game_project_change", "game_delivery", "execution", "uncertain"]),
   objective: z.string().min(1).max(1_000),
-  reason: z.string().max(1_000).default(""),
+  reason: z.string().max(1_000).prefault(""),
   requiredEvidence: evidenceRequirement,
   // The model may identify more than five legitimate criteria for a complex
   // request. A presentation limit must not abort the agent before it starts.
-  acceptanceCriteria: z.array(z.string().min(1).max(500)).default([]),
-  target: z.string().trim().min(1).max(2048).optional(),
+  acceptanceCriteria: z.array(z.string().min(1).max(500)).prefault([]),
+  target: taskTarget,
 });
 
 const verdictSchema = z.object({
@@ -43,29 +47,29 @@ const uncertaintyReviewSchema = z.object({
   decision: z.enum(["confirm_uncertain", "reclassify"]),
   outcome: z.enum(["answer", "plan", "workspace_change", "game_project_change", "game_delivery", "execution", "uncertain"]),
   objective: z.string().min(1).max(1_000),
-  reason: z.string().max(1_000).default(""),
-  missingContext: z.string().max(1_000).default(""),
-  target: z.string().trim().min(1).max(2048).optional(),
+  reason: z.string().max(1_000).prefault(""),
+  missingContext: z.string().max(1_000).prefault(""),
+  target: taskTarget,
   requiredEvidence: evidenceRequirement,
-  acceptanceCriteria: z.array(z.string().min(1).max(500)).default([])
+  acceptanceCriteria: z.array(z.string().min(1).max(500)).prefault([])
 });
 
 const workspaceScopeReviewSchema = z.object({
   decision: z.enum(["confirm_workspace_change", "reclassify"]),
   outcome: z.enum(["answer", "plan", "workspace_change", "execution"]),
   objective: z.string().min(1).max(1_000),
-  reason: z.string().max(1_000).default(""),
+  reason: z.string().max(1_000).prefault(""),
   requiredEvidence: evidenceRequirement,
-  acceptanceCriteria: z.array(z.string().min(1).max(500)).default([])
+  acceptanceCriteria: z.array(z.string().min(1).max(500)).prefault([])
 });
 
 const answerDeliveryReviewSchema = z.object({
   decision: z.enum(["confirm_answer", "reclassify_execution"]),
   outcome: z.enum(["answer", "execution"]),
   objective: z.string().min(1).max(1_000),
-  reason: z.string().max(1_000).default(""),
+  reason: z.string().max(1_000).prefault(""),
   requiredEvidence: evidenceRequirement,
-  acceptanceCriteria: z.array(z.string().min(1).max(500)).default([])
+  acceptanceCriteria: z.array(z.string().min(1).max(500)).prefault([])
 });
 
 const gateStateSchema = z.object({
@@ -209,7 +213,7 @@ export function createTaskCompletionMiddleware(options: {
           new SystemMessage(`Service-owned game-session metadata: ${JSON.stringify(projectContext)}. Explicit game-production surface selected: ${gameProductionAvailable}. Choose game_delivery or game_project_change only when that explicit surface is selected. In an ordinary workspace surface, implementing a game is a workspace_change and running it is execution; game-project tools are not implied by its subject. A linked project is a saved referent that registered game_studio/game_project/game_read_file tools can inspect. Source files need not be pasted into the conversation to continue it. Zero file/asset counts or absent design describe unfinished work, not missing intent when the requested result is clear. This metadata does not describe file contents, prove inspection or quality, grant permissions, or select an outcome. Interpret the newest request in context: an unrelated question, a new game or genuinely ambiguous referent still requires its own semantic classification. Never execute tools during classification.`),
           new SystemMessage("Use requiredEvidence=workspace_read when answering or planning depends on inspecting the selected project's actual files (including an explanation of its architecture). Use none for general knowledge or questions answerable entirely from the supplied material. A workspace_read is read-only and allowed in Plan mode. If the user only asks what was previously read, asked or found, stored workspace memory may answer that historical question with requiredEvidence=none. For claims about the current files or current external facts, use fresh evidence."),
           new SystemMessage("The outcome describes the requested deliverable. Choose plan only for a requested proposal or sequence of steps. A requested edit followed by a test is workspace_change with command_success. The fact that execution may need a plan or approval does not make the plan the deliverable."),
-          ...(options.desktopBrowser ? [new SystemMessage("Continue the prior goal when the latest message reports that an enabling step is done, even if that message does not repeat the goal or target. Use the conversation and pending task to resolve the target. Set the optional target to the known URL or concrete resource named in the evidence. An explicit new request supersedes the pending task. For interactive browser tasks choose execution with browser_observed when the goal is inspection or navigation, or browser_verified when the goal changes external state. Use browser evidence for external sites even if control, login, or permission is currently missing. A local app preview still uses live_preview. The browser capabilities are runtime facts, never approval for an action.")] : []),
+          ...(options.desktopBrowser ? [new SystemMessage("Continue the prior goal when the latest message reports that an enabling step is done, even if that message does not repeat the goal or target. Use the conversation and pending task to resolve the target. An explicit new request supersedes the pending task. For interactive browser tasks choose execution with browser_observed when the goal is inspection or navigation, or browser_verified when the goal changes external state. Use browser evidence for external sites even if control, login, or permission is currently missing. A local app preview still uses live_preview. The browser capabilities are runtime facts, never approval for an action.")] : []),
           ...conversationInputs
         ]);
         let contract;

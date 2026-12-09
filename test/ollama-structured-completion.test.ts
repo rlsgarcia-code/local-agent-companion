@@ -16,9 +16,13 @@ test("schema-constrained classification and review stay on Chat Completions and 
       const parsed = JSON.parse(body) as Record<string, unknown>;
       requests.push({ method: request.method, url: request.url, body: parsed });
       const name = (parsed.response_format as { json_schema?: { name?: string } })?.json_schema?.name;
+      const contract = { objective: "Implement the requested change", reason: "The user asked for a change",
+        requiredEvidence: "none", acceptanceCriteria: ["The relevant file changes"] };
       const result = name === "task_contract"
-        ? { outcome: "workspace_change", objective: "Implement the requested change", reason: "The user asked for a change", requiredEvidence: "none", acceptanceCriteria: ["The relevant file changes"] }
-        : { verdict: "satisfied", reason: "The provider claims that the work is complete" };
+        ? { ...contract, outcome: "uncertain", target: null }
+        : name === "uncertainty_review"
+          ? { ...contract, decision: "reclassify", outcome: "workspace_change", missingContext: "", target: "src/main.ts" }
+          : { verdict: "satisfied", reason: "The provider claims that the work is complete" };
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ id: "fixture", object: "chat.completion", created: 1, model: "fixture",
         choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(result) }, finish_reason: "stop" }],
@@ -41,10 +45,27 @@ test("schema-constrained classification and review stay on Chat Completions and 
     const [state] = await Promise.all([run.values, consumeAssistantMessageStreams(run.messages, async (text) => { visible.push(text); }, async () => {})]);
     assert.equal(completionGateResult(state).completionOutcome, "incomplete");
     assert.ok(requests.length >= 2);
+    const schemaNames: string[] = [];
     for (const request of requests) {
       assert.equal(request.method, "POST"); assert.equal(request.url, "/v1/chat/completions");
-      assert.equal((request.body.response_format as { type: string }).type, "json_schema");
+      const format = request.body.response_format as { type: string; json_schema: {
+        name: string; strict: boolean; schema: { properties: Record<string, { $ref?: string }>;
+          $defs?: Record<string, unknown>; required: string[]; additionalProperties: boolean };
+      } };
+      assert.equal(format.type, "json_schema");
+      schemaNames.push(format.json_schema.name);
+      const { strict, schema } = format.json_schema;
+      assert.equal(strict, true);
+      assert.equal(schema.additionalProperties, false);
+      assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort(), format.json_schema.name);
+      for (const field of Object.values(schema.properties)) assert.equal(Object.hasOwn(field as object, "default"), false);
+      if (["task_contract", "uncertainty_review"].includes(format.json_schema.name)) {
+        const target = schema.properties.target!;
+        assert.match(JSON.stringify(target.$ref ? schema.$defs?.[target.$ref.split("/").at(-1)!] : target), /"null"/);
+      }
     }
+    assert.deepEqual(schemaNames.slice(0, 2), ["task_contract", "uncertainty_review"]);
+    assert.equal((state as { taskContract?: { target: string } }).taskContract?.target, "src/main.ts");
     assert.doesNotMatch(visible.join(""), /acceptanceCriteria|provider claims|\"outcome\"/);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });

@@ -58,7 +58,9 @@ for (const webEnabled of [false, true]) {
     await writeFile(path.join(directory, "README.md"), read);
     type WireRequest = {
       model: string; stream: boolean; store: boolean; include: string[];
-      text?: { format?: { type: string; name: string } };
+      text?: { format?: { type: string; name: string; strict: boolean;
+        schema: { properties: Record<string, { $ref?: string }>; $defs?: Record<string, unknown>;
+          required: string[]; additionalProperties: boolean } } };
       tools?: { type: string; name?: string; filters?: object; search_context_size?: string }[];
       input: { type: string; call_id?: string; output?: string; encrypted_content?: string }[];
     };
@@ -78,7 +80,7 @@ for (const webEnabled of [false, true]) {
     }
     reply(responseBody("contract", [outputMessage("contract", JSON.stringify({
       outcome: "answer", objective: "Identify the entrypoint", reason: "Read the fixture README",
-      requiredEvidence: "workspace_read", acceptanceCriteria: ["Name the entrypoint"],
+      requiredEvidence: "workspace_read", acceptanceCriteria: ["Name the entrypoint"], target: null,
     }))]), json);
 
     const reasoning = { type: "reasoning", id: "rs_fixture", summary: [], encrypted_content: "fixture_encrypted_reasoning" };
@@ -154,6 +156,12 @@ for (const webEnabled of [false, true]) {
         assert.deepEqual(requests[index]?.text?.format && {
           type: requests[index].text.format.type, name: requests[index].text.format.name,
         }, { type: "json_schema", name });
+      const contractFormat = requests[0]!.text!.format!;
+      assert.equal(contractFormat.strict, true);
+      assert.equal(contractFormat.schema.additionalProperties, false);
+      assert.deepEqual([...contractFormat.schema.required].sort(), Object.keys(contractFormat.schema.properties).sort());
+      const target = contractFormat.schema.properties.target!;
+      assert.match(JSON.stringify(target.$ref ? contractFormat.schema.$defs?.[target.$ref.split("/").at(-1)!] : target), /"null"/);
       const tools = requests[1]?.tools ?? [];
       assert.ok(tools.some(tool => tool.type === "function" && tool.name === "read_file"));
       assert.ok(tools.some(tool => tool.type === "function" && tool.name === "recall_workspace_context"));

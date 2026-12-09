@@ -580,3 +580,21 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   verificada na janela ampla e na largura mínima de 980 px.
 - **Instalação Test.** `0.13.8.28` aberta com assinatura local verificada.
   Reutiliza o manifesto de motor da versão anterior.
+
+### Esquema de saída estruturada da interpretação
+
+- **Fonte e escopo.** Bloco `engine`, branch `fix/macos-usability`,
+  base `1a9c255`. A OpenAI rejeitava a interpretação antes de executar
+  ferramentas porque `target` não constava de `required`.
+- **Correção.** Os esquemas de interpretação e revisão aceitam um alvo
+  concreto ou `null`. A geração do JSON Schema inclui todas as propriedades
+  em `required`. O parser mantém os valores padrão para entradas antigas
+  sem esses campos. O motor mantém o mesmo provedor e transporte.
+  [Requisitos de saída estruturada da OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs#all-fields-must-be-required)
+- **Verificação.** As regressões inspecionam o JSON emitido pelo SDK em
+  Chat Completions e Responses. Exercitam interpretação sem alvo, revisão
+  com alvo e continuidade até a leitura de arquivo, com provedores simulados.
+  Os 37 testes direcionados passaram.
+- **Instalação Test.** `0.13.8.29` aberta com assinatura local verificada
+  e motor ativo com manifesto SHA-256
+  `3a6965217bc534dc3692aee6abf80cd68830ad6c30944ec246518647463fbca1`.

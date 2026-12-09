@@ -130,6 +130,8 @@ test("intent classification keeps the current follow-up separate from a long pre
 });
 
 test("parses a semantic task contract, rejecting malformed model output", () => {
+  assert.equal(parseTaskContract('{"outcome":"answer","objective":"Inspect the project"}').target, null);
+  assert.equal(parseTaskContract('{"outcome":"answer","objective":"Inspect the project","target":"docs/README.md"}').target, "docs/README.md");
   assert.equal(parseTaskContract('```json\n{"outcome":"workspace_change","objective":"Apply review","reason":"Follow-up","acceptanceCriteria":[]}\n```').outcome, "workspace_change");
   const criteria = Array.from({ length: 6 }, (_, index) => `Criterion ${index + 1}`);
   assert.deepEqual(parseTaskContract(JSON.stringify({
