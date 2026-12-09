@@ -21,6 +21,7 @@ import { ModelFailureCallback, ModelTransportError } from "./model-failure";
 import { operationMiddleware, type OperationExecutor } from "./operations";
 import { OllamaModels, MODEL_NAME } from "./ollama-models";
 import { ProviderModels } from "./provider-models";
+import { withStrictStructuredOutput } from "./structured-output";
 import { createWebResearchTools } from "./web-research";
 export { pullOllamaModel } from "./ollama-models";
 import { CompositeBackend, StateBackend } from "deepagents";
@@ -609,9 +610,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       if (options.fileReading) {
         const memory = options.fileReading;
         const documentModel = providerModels.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
-        const readingPlanner = documentModel.withStructuredOutput(readingQuestionSchema, {
-          method: "jsonSchema", name: "workspace_reading_question",
-        });
+        const readingPlanner = withStrictStructuredOutput(documentModel, readingQuestionSchema, "workspace_reading_question");
         const analysisBudget = new InferenceBudgetCallback(memory.inferenceBudget);
         const outsideGraph = AsyncLocalStorage.snapshot();
         memory.subscribe(context => outsideGraph(async () => {

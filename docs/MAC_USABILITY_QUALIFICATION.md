@@ -617,3 +617,24 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   e motor ativo com manifesto SHA-256
   `ae12ad254feabadb92f562faf998e08e3fdad6e5b57a23f41dbe27bb632bef8c`.
   O aceite com uma chamada real à OpenAI segue pendente.
+
+### Serialização dos esquemas estruturados do motor
+
+- **Objetivo e fonte.** Desbloquear a interpretação do pedido no Mac
+  quando a OpenAI rejeita a representação de `target`. Bloco `engine`,
+  repositório Companion, branch `fix/macos-usability`, base `8c2937e`.
+- **Correção.** O adaptador envia JSON Schema explícito, sem referências
+  a definições reutilizadas, com propriedades obrigatórias e `target`
+  aceitando texto ou `null`. O Zod continua validando as respostas e
+  aplicando os valores anteriores para entradas legadas. O adaptador
+  atende interpretação, revisão, verificação e memória de arquivos.
+  A mudança é interna ao motor e independe da interface ou do endpoint.
+- **Aceite e verificação.** Os testes inspecionam o corpo HTTP emitido pelo
+  SDK em Chat Completions e Responses, incluindo interpretação, revisão,
+  verificação e memória. Reproduziram a falha antes da correção e passaram
+  com o novo adaptador. Os 65 testes direcionados e os 42 de repositório
+  passaram. As chamadas aos provedores foram simuladas.
+- **Instalação Test.** `0.13.8.31` aberta com assinatura local verificada
+  e manifesto do motor ativo com SHA-256
+  `823bfc13c4a562dfc6be2a9bb1efa1316786b69dc38a94a62a36d2678e19b20e`.
+  O aceite com a OpenAI real segue pendente.

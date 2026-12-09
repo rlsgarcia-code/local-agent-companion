@@ -11,6 +11,7 @@ import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { ModelTransportError } from "../packages/agent-core/src/model-failure";
 import type { ProviderSpec } from "../packages/contracts/src/index";
 import { webResearchConfiguration } from "../packages/contracts/src/models";
+import { assertStrictStructuredFormat, type StructuredFormat } from "./fixtures/openai-structured-schema";
 
 const model = "gpt-6.2-sol";
 const origin = "https://api.openai.com";
@@ -65,12 +66,16 @@ for (const scenario of ["recovered", "persistent", "http-error"] as const) {
     else pool.intercept(chat).replyWithError(reset());
     if (scenario === "persistent") pool.intercept(chat).replyWithError(reset());
     if (scenario === "recovered") {
-      pool.intercept(chat).reply(200, {
-        id: "chatcmpl_fixture", object: "chat.completion", created: 1, model: evaluator,
-        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({
-          outcome: "answer", objective: "Answer the question", reason: "", requiredEvidence: "none", acceptanceCriteria: [], target: null,
-        }) } }],
-        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      pool.intercept(chat).reply(200, request => {
+        const body = JSON.parse(String(request.body)) as { response_format: { json_schema: StructuredFormat } };
+        assertStrictStructuredFormat(body.response_format.json_schema);
+        return {
+          id: "chatcmpl_fixture", object: "chat.completion", created: 1, model: evaluator,
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({
+            outcome: "answer", objective: "Answer the question", reason: "", requiredEvidence: "none", acceptanceCriteria: [], target: null,
+          }) } }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        };
       }, json);
       const message = outputMessage("recovered", "Resultado após reconexão.");
       pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, eventStream(
@@ -126,9 +131,7 @@ for (const webEnabled of [false, true]) {
     await writeFile(path.join(directory, "README.md"), read);
     type WireRequest = {
       model: string; stream: boolean; store: boolean; include: string[];
-      text?: { format?: { type: string; name: string; strict: boolean;
-        schema: { properties: Record<string, { $ref?: string }>; $defs?: Record<string, unknown>;
-          required: string[]; additionalProperties: boolean } } };
+      text?: { format?: StructuredFormat & { type: string } };
       tools?: { type: string; name?: string; filters?: object; search_context_size?: string }[];
       input: { type: string; call_id?: string; output?: string; encrypted_content?: string }[];
     };
@@ -223,16 +226,12 @@ for (const webEnabled of [false, true]) {
         for (const field of ["temperature", "top_p", "reasoning_effort", "previous_response_id"])
           assert.equal(field in request, false, field);
       }
-      for (const [index, name] of [[0, "task_contract"], [3, "completion_verdict"]] as const)
-        assert.deepEqual(requests[index]?.text?.format && {
-          type: requests[index].text.format.type, name: requests[index].text.format.name,
-        }, { type: "json_schema", name });
-      const contractFormat = requests[0]!.text!.format!;
-      assert.equal(contractFormat.strict, true);
-      assert.equal(contractFormat.schema.additionalProperties, false);
-      assert.deepEqual([...contractFormat.schema.required].sort(), Object.keys(contractFormat.schema.properties).sort());
-      const target = contractFormat.schema.properties.target!;
-      assert.match(JSON.stringify(target.$ref ? contractFormat.schema.$defs?.[target.$ref.split("/").at(-1)!] : target), /"null"/);
+      for (const [index, name] of [[0, "task_contract"], [3, "completion_verdict"]] as const) {
+        const format = requests[index]?.text?.format;
+        assert.equal(format?.type, "json_schema");
+        assert.equal(format.name, name);
+        assertStrictStructuredFormat(format);
+      }
       const tools = requests[1]?.tools ?? [];
       assert.ok(tools.some(tool => tool.type === "function" && tool.name === "read_file"));
       assert.ok(tools.some(tool => tool.type === "function" && tool.name === "recall_workspace_context"));
@@ -414,7 +413,11 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     let plannedContext: unknown;
     pool.intercept({ method: "POST", path: "/v1/responses",
       body: body => String(body).includes("workspace_reading_question") }).reply(200, request => {
-      const data = JSON.parse(String(request.body)) as { input: { content: string | { text: string }[] }[] };
+      const data = JSON.parse(String(request.body)) as {
+        input: { content: string | { text: string }[] }[];
+        text: { format: StructuredFormat };
+      };
+      assertStrictStructuredFormat(data.text.format);
       const content = data.input.at(-1)!.content;
       plannedContext = JSON.parse(typeof content === "string" ? content : content[0]!.text);
       assert.ok(!String(request.body).includes(fileContent), "Planning must happen without seeing the actual excerpt");
@@ -428,6 +431,8 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     pool.intercept({ method: "POST", path: "/v1/responses",
       body: body => String(body).includes("workspace_file_analysis") }).reply(200, request => {
       isolatedBody = String(request.body);
+      const data = JSON.parse(isolatedBody) as { text: { format: StructuredFormat } };
+      assertStrictStructuredFormat(data.text.format);
       return responseBody("source_answer", [outputMessage("source_answer", JSON.stringify({
         sourceQuestion: "The pre-reading question remains authoritative",
         answer: sourceAnswer, documentContext: "README containing the read recovery fixture.",

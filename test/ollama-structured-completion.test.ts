@@ -6,6 +6,7 @@ import { createAgent, FakeToolCallingModel } from "langchain";
 import { consumeAssistantMessageStreams } from "../packages/agent-core/src/assistant-stream";
 import { createTaskCompletionMiddleware, completionGateResult } from "../packages/agent-core/src/task-completion";
 import type { ChangeTracker } from "../packages/adapter-workspace/src/change-tracker";
+import { assertStrictStructuredFormat, type StructuredFormat } from "./fixtures/openai-structured-schema";
 
 test("schema-constrained classification and review stay on Chat Completions and cannot invent completion evidence", async () => {
   const requests: { method?: string; url?: string; body: Record<string, unknown> }[] = [];
@@ -48,21 +49,10 @@ test("schema-constrained classification and review stay on Chat Completions and 
     const schemaNames: string[] = [];
     for (const request of requests) {
       assert.equal(request.method, "POST"); assert.equal(request.url, "/v1/chat/completions");
-      const format = request.body.response_format as { type: string; json_schema: {
-        name: string; strict: boolean; schema: { properties: Record<string, { $ref?: string }>;
-          $defs?: Record<string, unknown>; required: string[]; additionalProperties: boolean };
-      } };
+      const format = request.body.response_format as { type: string; json_schema: StructuredFormat };
       assert.equal(format.type, "json_schema");
       schemaNames.push(format.json_schema.name);
-      const { strict, schema } = format.json_schema;
-      assert.equal(strict, true);
-      assert.equal(schema.additionalProperties, false);
-      assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort(), format.json_schema.name);
-      for (const field of Object.values(schema.properties)) assert.equal(Object.hasOwn(field as object, "default"), false);
-      if (["task_contract", "uncertainty_review"].includes(format.json_schema.name)) {
-        const target = schema.properties.target!;
-        assert.match(JSON.stringify(target.$ref ? schema.$defs?.[target.$ref.split("/").at(-1)!] : target), /"null"/);
-      }
+      assertStrictStructuredFormat(format.json_schema);
     }
     assert.deepEqual(schemaNames.slice(0, 2), ["task_contract", "uncertainty_review"]);
     assert.equal((state as { taskContract?: { target: string } }).taskContract?.target, "src/main.ts");

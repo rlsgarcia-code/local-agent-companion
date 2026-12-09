@@ -1,5 +1,6 @@
 import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingPlanner } from "../../agent-core/src/workspace-memory";
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
+import { withStrictStructuredOutput } from "../../agent-core/src/structured-output";
 import { WorkspaceMemory } from "./workspace-memory";
 import { workspaceMemoryQuery, workspaceMemoryRead } from "../../contracts/src/workspace-memory";
 import { redactSensitiveText } from "../../agent-core/src/redaction";
@@ -1305,11 +1306,11 @@ export class AgentService {
         try {
           if (controller.signal.aborted || provider.credentialRef && !credential) throw new Error("Memory analysis unavailable.");
           const model = models.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
-          const analysis = await model.withStructuredOutput(fileMemoryAnalysisSchema, {
-            method: "jsonSchema", name: "workspace_file_analysis",
-          }).invoke(fileMemoryAnalysisMessages(reading), {
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), callbacks: [budget],
-          });
+          const result = await withStrictStructuredOutput(model, fileMemoryAnalysisSchema, "workspace_file_analysis")
+            .invoke(fileMemoryAnalysisMessages(reading), {
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), callbacks: [budget],
+            });
+          const analysis = fileMemoryAnalysisSchema.parse(result);
           controller.signal.throwIfAborted();
           this.workspaceMemory.completeFileRead(reg, run.id, reading.id, {
             answer: clean(analysis.answer), sourceQuestion: clean(reading.sourceQuestion || analysis.sourceQuestion),

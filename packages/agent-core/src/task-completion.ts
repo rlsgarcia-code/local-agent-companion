@@ -13,6 +13,7 @@ import type { GameCompletionEvidence } from "./game-production-profile";
 import { gameTaskProjectContext, type GameTaskProjectContext } from "../../contracts/src/game-agent";
 import { rejectedToolTurn } from "./tool-protocol-output";
 import type { DesktopBrowserBlocker, DesktopBrowserConfiguration } from "../../contracts/src/desktop";
+import { withStrictStructuredOutput } from "./structured-output";
 
 // Structured Outputs requires every property on the wire. Prefaults preserve
 // legacy inputs without emitting a JSON Schema default or an optional property.
@@ -153,7 +154,7 @@ export function createTaskCompletionMiddleware(options: {
     name: string, messages: BaseMessage[]): Promise<T> => {
     const config = { signal: options.signal, callbacks: options.callbacks };
     if (options.structuredOutput)
-      return schema.parse(await options.model.withStructuredOutput(schema, { method: "jsonSchema", name }).invoke(messages, config));
+      return schema.parse(await withStrictStructuredOutput(options.model, schema, name).invoke(messages, config));
     return parse((await options.model.invoke(messages, config)).text);
   };
   return createMiddleware({
