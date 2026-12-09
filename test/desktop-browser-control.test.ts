@@ -46,7 +46,6 @@ function fixture(mode: "plan" | "review" | "execute" = "execute") {
       } : {});
     } },
     approve: async (request) => { approvals.push(request); return approve; },
-    denied: (message) => `DENIED:${message}`,
     onActivity: (title) => activities.push(title),
   });
   const invoke = async (name: string, input: unknown = {}) => {
@@ -82,7 +81,7 @@ test("browser tools expose read-only actions in plan mode and the complete form 
   ]);
   assert.deepEqual(createDesktopBrowserTools({
     configuration: { enabled: false, externalAccess: false }, mode: "execute", signal: new AbortController().signal,
-    approve: async () => true, denied: String, onActivity: () => {},
+    approve: async () => true, onActivity: () => {},
   }), []);
 });
 
@@ -97,7 +96,7 @@ test("form filling returns a reviewed value without leaking it into activity met
 test("submit requires a separate sensitive approval and never clicks after denial", async () => {
   const f = fixture();
   f.approve = false;
-  assert.match(await f.invoke("browser_click", { ref: "e2" }), /^DENIED:/);
+  assert.equal(await f.invoke("browser_click", { ref: "e2" }), "Envio do formulário recusado.");
   assert.deepEqual(f.actions.map((action) => action.action), ["describe_click"]);
   assert.equal(f.approvals.length, 1);
   assert.equal(f.approvals[0]?.scope, "browser-submit");

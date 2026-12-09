@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { AIMessage, type BaseMessage } from "@langchain/core/messages";
+import { AIMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { createAgent, tool } from "langchain";
 import { z } from "zod";
 import { DesktopStateStore } from "../desktop/state-store";
 import { consumeAssistantMessageStreams } from "../packages/agent-core/src/assistant-stream";
 import { completionGateResult, createTaskCompletionMiddleware } from "../packages/agent-core/src/task-completion";
+import { OllamaDesktopRuntime } from "../packages/agent-core/src/desktop-runtime";
+import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
 import { AgentService } from "../packages/agent-service/src/service";
@@ -64,6 +66,68 @@ test("a workspace inspection exposes only read tools and rejects an unsolicited 
   assert.equal(ran, false);
   assert.equal(read, true);
   assert.equal(completionGateResult(result).completionOutcome, "complete");
+});
+
+test("the Mac delivers a grounded proposal after review feedback without requesting a file edit", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "companion-proposal-"));
+  const saver = SqliteSaver.fromConnString(path.join(root, "graph.sqlite"));
+  const runtime = new OllamaDesktopRuntime(saver);
+  const file = path.join(root, "worker.ts");
+  const original = "const retryLimit = 0;\n";
+  await writeFile(file, original);
+  const question = "Encontre um problema importante neste projeto e proponha uma correção.";
+  const requestWithSource = question + "\n\nUser-selected sources: reference.worker.md";
+  const proposal = "O worker não repete operações transitórias. Proponho um limite explícito de tentativas.";
+  const executor = new ScriptedModel([
+    new AIMessage({ content: "", tool_calls: [{ name: "read_file", args: { filePath: "worker.ts" }, id: "read-worker" }] }),
+    new AIMessage("O worker tem um problema."),
+    new AIMessage({ content: "", tool_calls: [{ name: "replace_in_file", args: {
+      filePath: "worker.ts", oldText: "retryLimit = 0", newText: "retryLimit = 2"
+    }, id: "unsolicited-edit" }] }),
+    new AIMessage(proposal),
+  ]);
+  let reviews = 0;
+  const evaluator = { withStructuredOutput: (_schema: unknown, { name }: { name: string }) => ({
+    invoke: async (messages: BaseMessage[]) => {
+      if (name === "task_contract") {
+        const current = JSON.parse(messages.at(-1)!.text) as { currentRequest: { content: string } };
+        assert.equal(current.currentRequest.content, requestWithSource);
+        return { outcome: "plan", objective: question, requiredEvidence: "workspace_read" };
+      }
+      assert.equal(name, "completion_verdict");
+      assert.ok(messages.some(message => message.text.includes("Evaluate the written deliverable")));
+      return ++reviews === 1
+        ? { verdict: "needs_work", reason: "The proposed fix is still missing." }
+        : { verdict: "satisfied", reason: "The answer includes a concrete proposal grounded in worker.ts." };
+    },
+  }) };
+  t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+  const phases: string[] = [];
+  let approvals = 0;
+  try {
+    const result = await runtime.run({
+      thread: { id: "proposal", title: "Diagnóstico", messages: [], createdAt: 1, updatedAt: 1 },
+      request: requestWithSource,
+      userQuestion: question, workspacePath: root, modelRoles: { executor: "fixture" },
+      dockerSandboxEnabled: false, mode: "review", agentRuntime: "standard", assistantMessageId: "answer",
+      contextPages: [], openPreview: async () => assert.fail("The user asked for a proposal"),
+      callbacks: { approval: async () => { approvals++; return false; }, activity: item => phases.push(item.title),
+        delta: () => {}, step: () => {}, reset: () => {} },
+    });
+    assert.equal(result.message.status, "complete", result.message.text);
+    assert.equal(result.message.text, proposal);
+    assert.equal(reviews, 2);
+    assert.ok(phases.includes("Continuando após verificar evidências (1/2)"));
+    assert.equal(approvals, 0);
+    assert.equal(executor.boundTools.includes("replace_in_file"), false);
+    assert.ok(executor.boundTools.includes("read_file"));
+    assert.deepEqual(result.changes, []);
+    assert.equal(await readFile(file, "utf8"), original);
+  } finally {
+    await runtime.shutdown();
+    saver.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("a textual tool call is repaired through the real graph, and only the structured call reads the workspace", async () => {
@@ -280,10 +344,17 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
     new AIMessage({ content: "", tool_calls: [{ name: "write_file", args: { filePath: "fixture.txt", content: "changed" }, id: "write" }] }),
     new AIMessage("A alteração foi recusada."),
   ]);
-  const evaluator = { withStructuredOutput: (schema: unknown, options: { name: string }) => ({ invoke: async () => ({
+  t.mock.method(executor, "_generate", async (messages: BaseMessage[]) => {
+    if (executor.calls === 1) {
+      const rejection = messages.find(isToolMessage);
+      assert.equal(rejection?.status, "error");
+      assert.match(rejection.text, /Keep the original intact/);
+    }
+    return ScriptedModel.prototype._generate.call(executor);
+  });
+  const evaluator = { withStructuredOutput: (_schema: unknown, options: { name: string }) => ({ invoke: async () => ({
     ...(options.name === "workspace_scope_review" ? { decision: "confirm_workspace_change" } : {}),
-    // The local model classified a direct edit as planning during native qualification.
-    outcome: "plan", objective: "Edit fixture.txt", requiredEvidence: "none",
+    outcome: "workspace_change", objective: "Edit fixture.txt", requiredEvidence: "none",
   }) }) };
   t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
   try {
@@ -320,6 +391,8 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
     const terminal = store.run(registration, run.id);
     assert.equal(terminal.state, "completed", terminal.error);
     assert.equal((terminal.result as { message: { status: string } }).message.status, "failed");
+    const receipt = store.db.prepare("SELECT value FROM receipts WHERE run=? AND status='completed' AND value LIKE '%Keep the original intact%'").get(run.id) as { value: string } | undefined;
+    assert.equal(receipt && JSON.parse(receipt.value).value.data.status, "error");
     assert.equal(await readFile(file, "utf8"), "original");
   } finally {
     await service.close();

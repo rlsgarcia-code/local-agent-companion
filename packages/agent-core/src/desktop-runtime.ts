@@ -8,9 +8,11 @@ import {
   AIMessage,
   HumanMessage,
   SystemMessage,
+  ToolMessage,
   isToolMessage,
   type BaseMessage,
 } from "@langchain/core/messages";
+import type { ToolRunnableConfig } from "@langchain/core/tools";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { executePreparedGraph } from "./graph-executor";
 import type { GraphToolStream } from "./graph";
@@ -178,7 +180,6 @@ export class OllamaDesktopRuntime extends OllamaModels {
     const tracker = new ChangeTracker(options.workspacePath);
     let observedRead = false;
     let approvalDenied = false;
-    let approvalGuidance = "";
     let streamed = "";
     let completedTurn = "";
     const executionEvidence: TaskExecutionEvidence[] = [];
@@ -256,20 +257,13 @@ export class OllamaDesktopRuntime extends OllamaModels {
       });
       const approve = async (
         request: Omit<ApprovalRequest, "id">,
-      ): Promise<boolean> => {
+      ): Promise<ApprovalResponse> => {
         const response: ApprovalResponse = await options.callbacks.approval({
           ...request,
           id: randomUUID(),
         });
-        const approved = response === true;
-        if (!approved && typeof response === "object") approvalGuidance = response.guidance.slice(0, 2_000);
-        if (!approved) approvalDenied = true;
-        return approved;
-      };
-      const denied = (message: string): string => {
-        const guidance = approvalGuidance;
-        approvalGuidance = "";
-        return guidance ? JSON.stringify({ denied: true, message, userDirection: guidance }) : message;
+        if (response !== true) approvalDenied = true;
+        return response;
       };
       const tools = createWorkspaceTools({
         workspacePath: options.workspacePath,
@@ -285,7 +279,6 @@ export class OllamaDesktopRuntime extends OllamaModels {
         openPreview: options.openPreview,
         recordExecutionEvidence: (evidence) => executionEvidence.push(evidence),
         workspaceProcesses: options.workspaceProcesses,
-        denied,
       });
       const webResearchTools = createWebResearchTools({
         provider: provider.kind,
@@ -300,7 +293,6 @@ export class OllamaDesktopRuntime extends OllamaModels {
         mode: options.mode,
         signal,
         approve,
-        denied,
         onActivity: (title, detail) => activity("browser", title, detail),
         onEvidence: evidence => executionEvidence.push(evidence),
         onInternetBlocked: target => {
@@ -477,7 +469,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 const automatic =
                   options.mode === "execute" && operation !== "delete";
                 if (automatic) return true;
-                return approve({
+                return (await approve({
                   kind: "file",
                   scope: "workspace-file",
                   risk: operation === "delete" ? "destructive" : "standard",
@@ -493,11 +485,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
                     operation === "delete"
                       ? "Permitir exclusão"
                       : "Permitir alteração",
-                });
+                })) === true;
               },
               [],
               async (filePath) =>
-                approve({
+                (await approve({
                   kind: "file",
                   scope: "sensitive-file-read",
                   risk: "sensitive",
@@ -505,7 +497,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
                   detail:
                     `Este caminho pode conter credenciais ou configuração privada. O conteúdo será enviado somente ao provedor ${provider.kind} selecionado.`,
                   confirmLabel: "Permitir leitura",
-                }),
+                })) === true,
               () => undefined,
               () => {
                 observedRead = true;
@@ -707,19 +699,26 @@ export class OllamaDesktopRuntime extends OllamaModels {
 
 }
 
+function rejectedDesktopTool(runtime: ToolRunnableConfig, message: string, approval?: ApprovalResponse) {
+  const content = typeof approval === "object"
+    ? JSON.stringify({ denied: true, message, userDirection: approval.guidance.slice(0, 2_000) })
+    : message;
+  return runtime.toolCall?.id ? new ToolMessage({ tool_call_id: runtime.toolCall.id,
+    name: runtime.toolCall.name, status: "error", content }) : content;
+}
+
 function createWorkspaceTools(options: {
   workspacePath: string;
   mode: DesktopRunMode;
   tracker: ChangeTracker;
   signal: AbortSignal;
-  approve: (request: Omit<ApprovalRequest, "id">) => Promise<boolean>;
+  approve: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   onRead: () => void;
   dockerSandbox: DockerSandboxManager;
   dockerSandboxEnabled: boolean;
   openPreview: (url: string) => Promise<void>;
   recordExecutionEvidence: (evidence: TaskExecutionEvidence) => void;
   workspaceProcesses?: DesktopRuntimeRunOptions["workspaceProcesses"];
-  denied: (message: string) => string;
 }) {
   const readTools = [
     tool(
@@ -784,7 +783,7 @@ function createWorkspaceTools(options: {
   const tools = [
     ...readTools,
     tool(
-      async ({ filePath, content }) => {
+      async ({ filePath, content }, runtime) => {
         options.signal.throwIfAborted();
         const approved =
           options.mode === "execute" ||
@@ -796,7 +795,7 @@ function createWorkspaceTools(options: {
             detail: `Gravar o conteúdo completo dentro de ${path.basename(options.workspacePath)}.\n\n${approvalExcerpt(content)}`,
             confirmLabel: "Permitir alteração",
           }));
-        if (!approved) return options.denied("The user declined this file change.");
+        if (approved !== true) return rejectedDesktopTool(runtime, "Alteração recusada. Nenhum arquivo foi alterado.", approved);
         options.signal.throwIfAborted();
         await options.tracker.captureBefore(filePath);
         await writeWorkspaceFile(options.workspacePath, filePath, content);
@@ -814,7 +813,7 @@ function createWorkspaceTools(options: {
       },
     ),
     tool(
-      async ({ filePath, oldText, newText, replaceAll }) => {
+      async ({ filePath, oldText, newText, replaceAll }, runtime) => {
         options.signal.throwIfAborted();
         const current = await readWorkspaceFile(
           options.workspacePath,
@@ -837,13 +836,13 @@ function createWorkspaceTools(options: {
             detail: `${replaceAll ? occurrences : 1} substituição(ões) no arquivo.\n\nAntes:\n${approvalExcerpt(oldText)}\n\nDepois:\n${approvalExcerpt(newText)}`,
             confirmLabel: "Permitir edição",
           }));
-        if (!approved) return options.denied("The user declined this file edit.");
+        if (approved !== true) return rejectedDesktopTool(runtime, "Edição recusada. Nenhum arquivo foi alterado.", approved);
         options.signal.throwIfAborted();
         try {
           if (await readWorkspaceFile(options.workspacePath, filePath) !== current)
-            return "O arquivo mudou enquanto a aprovação estava aberta. Nenhuma alteração foi feita. Leia de novo antes de editar.";
+            return rejectedDesktopTool(runtime, "O arquivo mudou enquanto a aprovação estava aberta. Nenhuma alteração foi feita. Leia de novo antes de editar.");
         } catch {
-          return "O arquivo deixou de estar legível durante a aprovação. Nenhuma alteração foi feita.";
+          return rejectedDesktopTool(runtime, "O arquivo deixou de estar legível durante a aprovação. Nenhuma alteração foi feita.");
         }
         options.signal.throwIfAborted();
         await options.tracker.captureBefore(filePath);
@@ -873,7 +872,7 @@ function createWorkspaceTools(options: {
       schema: z.object({}),
     }),
     tool(
-      async ({ image, executable, args, cwd, network, timeoutMs }) => {
+      async ({ image, executable, args, cwd, network, timeoutMs }, runtime) => {
         options.signal.throwIfAborted();
         validateDirectExecutable(executable);
         const policy = evaluateCommandPolicy(executable, args);
@@ -895,7 +894,7 @@ function createWorkspaceTools(options: {
           detail: `Imagem: ${image}\nComando: ${executable} ${args.join(" ")}\nDiretório no contêiner: /workspace${relativeCwd ? `/${relativeCwd}` : ""}\nRede: ${network === "external" ? "liberada somente durante este comando" : "bloqueada"}\nLimite: ${Math.round(timeoutMs / 1_000)} s${policy.warning ? `\n\n${policy.warning}` : ""}`,
           confirmLabel: network === "external" ? "Permitir rede neste comando" : "Executar no sandbox",
         });
-        if (!approved) return options.denied("The user declined this command.");
+        if (approved !== true) return rejectedDesktopTool(runtime, "Execução do comando recusada.", approved);
         const result = await options.dockerSandbox.runCommand({
           workspacePath: options.workspacePath,
           image,
@@ -947,7 +946,7 @@ function createWorkspaceTools(options: {
       },
     ),
     tool(
-      async ({ image, executable, args, cwd, containerPort }) => {
+      async ({ image, executable, args, cwd, containerPort }, runtime) => {
         options.signal.throwIfAborted();
         validateDirectExecutable(executable);
         const policy = evaluateCommandPolicy(executable, args);
@@ -970,8 +969,7 @@ function createWorkspaceTools(options: {
           detail: `Imagem: ${image}\nComando: ${executable} ${args.join(" ")}\nDiretório no contêiner: /workspace${relativeCwd ? `/${relativeCwd}` : ""}\nPorta interna: ${containerPort}\nRede externa: bloqueada; apenas uma porta aleatória em 127.0.0.1 será publicada.`,
           confirmLabel: "Iniciar sandbox",
         });
-        if (!approved)
-          return options.denied("The user declined starting the Docker application.");
+        if (approved !== true) return rejectedDesktopTool(runtime, "Inicialização da aplicação no Docker recusada.", approved);
         const snapshot = await options.dockerSandbox.startApplication({
           workspacePath: options.workspacePath,
           image,
@@ -1071,7 +1069,7 @@ function createWorkspaceTools(options: {
       },
     ),
     tool(
-      async ({ id }) => {
+      async ({ id }, runtime) => {
         const current = options.dockerSandbox.inspect(id)[0];
         if (!current)
           throw new Error(
@@ -1084,8 +1082,7 @@ function createWorkspaceTools(options: {
           detail: `${current.image}\n${current.url}`,
           confirmLabel: "Encerrar sandbox",
         });
-        if (!approved)
-          return options.denied("The user declined stopping the Docker sandbox.");
+        if (approved !== true) return rejectedDesktopTool(runtime, "Encerramento do sandbox Docker recusado.", approved);
         return JSON.stringify(await options.dockerSandbox.stop(id));
       },
       {
@@ -1108,8 +1105,7 @@ export function createDesktopBrowserTools(options: {
   host?: DesktopRuntimeRunOptions["browserHost"];
   mode: DesktopRunMode;
   signal: AbortSignal;
-  approve: (request: Omit<ApprovalRequest, "id">) => Promise<boolean>;
-  denied: (message: string) => string;
+  approve: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   onActivity: (title: string, detail?: string) => void;
   onEvidence?: (evidence: TaskExecutionEvidence) => void;
   onInternetBlocked?: (target: string) => void;
@@ -1199,7 +1195,7 @@ export function createDesktopBrowserTools(options: {
       description: "Selecione uma opção pelo valor real do option usando a referência da inspeção atual.",
       schema: z.object({ ref: z.string().regex(/^e\d+$/), value: z.string().max(1_000) }),
     }),
-    tool(async ({ ref }) => {
+    tool(async ({ ref }, runtime) => {
       const intent = await invoke({ action: "describe_click", ref }) as DesktopBrowserClickIntent;
       if (intent.kind === "button" || intent.kind === "submit") {
         const submit = intent.kind === "submit";
@@ -1211,7 +1207,8 @@ export function createDesktopBrowserTools(options: {
           detail: `${intent.pageUrl}\nO navegador está visível. Revise os campos antes de autorizar esta ação.`,
           confirmLabel: submit ? "Enviar formulário" : "Acionar botão",
         });
-        if (!approved) return options.denied(submit ? "The user declined submitting the form." : "The user declined clicking the button.");
+        if (approved !== true)
+          return rejectedDesktopTool(runtime, submit ? "Envio do formulário recusado." : "Acionamento do botão recusado.", approved);
       }
       const snapshot = await invoke({ action: "click", token: intent.token }) as DesktopBrowserSnapshot;
       if (intent.kind === "submit" || intent.kind === "button") observe(snapshot, true);
@@ -1238,11 +1235,10 @@ export function createDesktopBrowserTools(options: {
 function createNativeProcessTools(options: {
   mode: DesktopRunMode;
   signal: AbortSignal;
-  approve: (request: Omit<ApprovalRequest, "id">) => Promise<boolean>;
+  approve: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   openPreview: (url: string) => Promise<void>;
   recordExecutionEvidence: (evidence: TaskExecutionEvidence) => void;
   workspaceProcesses?: DesktopRuntimeRunOptions["workspaceProcesses"];
-  denied: (message: string) => string;
   dockerSandboxEnabled: boolean;
 }) {
   const port = options.workspaceProcesses;
@@ -1262,7 +1258,7 @@ function createNativeProcessTools(options: {
   const fallbackRequired = "This native command was not started. Use Docker or explain why the prepared Docker environment cannot be used.";
   const processId = z.object({ id: z.string().min(1).max(64) });
   return [
-    tool(async (input) => {
+    tool(async (input, runtime) => {
       if (options.dockerSandboxEnabled && !input.nativeFallbackReason) return fallbackRequired;
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
@@ -1272,7 +1268,7 @@ function createNativeProcessTools(options: {
         detail: `${input.nativeFallbackReason ? `Motivo do fallback nativo: ${input.nativeFallbackReason}\n` : ""}Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}${policy.warning ? `\n\n${policy.warning}` : ""}`,
         confirmLabel: policy.level === "destructive" ? "Executar comando sensível" : "Executar comando",
       });
-      if (!approved) return options.denied("The user declined this command.");
+      if (approved !== true) return rejectedDesktopTool(runtime, "Execução do comando recusada.", approved);
       const { nativeFallbackReason: _reason, ...command } = input;
       const result = await invoke("run_command", command);
       try {
@@ -1285,7 +1281,7 @@ function createNativeProcessTools(options: {
       description: "Fallback: run one approved executable directly on the Mac, without a shell, inside the selected workspace. When Docker is enabled, nativeFallbackReason must explain why the prepared Docker environment cannot be used.",
       schema: commandInput,
     }),
-    tool(async (input) => {
+    tool(async (input, runtime) => {
       if (options.dockerSandboxEnabled && !input.nativeFallbackReason) return fallbackRequired;
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
@@ -1296,7 +1292,7 @@ function createNativeProcessTools(options: {
         detail: `${input.nativeFallbackReason ? `Motivo do fallback nativo: ${input.nativeFallbackReason}\n` : ""}Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}`,
         confirmLabel: "Iniciar processo",
       });
-      if (!approved) return options.denied("The user declined starting this process.");
+      if (approved !== true) return rejectedDesktopTool(runtime, "Inicialização do processo recusada.", approved);
       const { nativeFallbackReason: _reason, ...command } = input;
       return invoke("start_local_process", command);
     }, {
@@ -1326,15 +1322,17 @@ function createNativeProcessTools(options: {
       description: "Wait for a managed Mac HTTP process and open its verified localhost URL in Companion Context.",
       schema: processId.extend({ readiness_url: z.string().max(2_048).optional(), timeout_ms: z.number().int().min(500).max(60_000).optional() }),
     }),
-    tool(async (input) => {
+    tool(async (input, runtime) => {
       const approved = await options.approve({ kind: "command", scope: "native-process", risk: "destructive", title: `Encerrar processo local · ${input.id}`, detail: "O processo gerenciado e sua árvore serão encerrados.", confirmLabel: "Encerrar processo" });
-      return approved ? invoke("stop_local_process", input) : options.denied("The user declined stopping this process.");
+      return approved === true ? invoke("stop_local_process", input)
+        : rejectedDesktopTool(runtime, "Encerramento do processo recusado.", approved);
     }, {
       name: "stop_local_process", description: "Stop one managed Mac process tree after approval.", schema: processId,
     }),
-    tool(async (input) => {
+    tool(async (input, runtime) => {
       const approved = await options.approve({ kind: "command", scope: "native-process", risk: "standard", title: `Reiniciar processo local · ${input.id}`, detail: "O processo será encerrado e reiniciado com o mesmo comando direto.", confirmLabel: "Reiniciar processo" });
-      return approved ? invoke("restart_local_process", input) : options.denied("The user declined restarting this process.");
+      return approved === true ? invoke("restart_local_process", input)
+        : rejectedDesktopTool(runtime, "Reinício do processo recusado.", approved);
     }, {
       name: "restart_local_process", description: "Restart one managed Mac process after a new approval.", schema: processId,
     }),
@@ -1462,11 +1460,12 @@ export async function consumeToolCallActivities(
       try { publish(started); } catch (error) { publishFailure ??= { error }; }
       const task = outcome.then(([output, status, error]) => {
         const value = output.status === "fulfilled" ? output.value : undefined;
-        const errorMessage = isToolMessage(value) && value.status === "error"
+        const toolFailed = isToolMessage(value) && value.status === "error";
+        const errorMessage = toolFailed
           ? toolMessageErrorDetail(value.content)
           : undefined;
         const failed = status.status === "rejected" || status.value === "error" ||
-          output.status === "rejected" || Boolean(errorMessage);
+          output.status === "rejected" || toolFailed;
         publish({
           ...started,
           status: failed ? "failed" : "complete",

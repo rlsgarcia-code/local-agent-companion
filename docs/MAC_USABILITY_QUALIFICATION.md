@@ -638,3 +638,32 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   e manifesto do motor ativo com SHA-256
   `823bfc13c4a562dfc6be2a9bb1efa1316786b69dc38a94a62a36d2678e19b20e`.
   O aceite com a OpenAI real segue pendente.
+
+### Propostas de correção na conversa
+
+- **Objetivo e fonte.** Entregar o diagnóstico e a correção proposta na
+  conversa, preservando os arquivos. Blocos `engine` e `companion-macos`,
+  repositório Companion, branch `fix/macos-usability`, base `31cc35b`.
+- **Causa.** A rodada instalada com OpenAI foi classificada como `plan`.
+  Após a primeira verificação, a orientação genérica de recuperação pedia
+  uma alteração e as ferramentas de escrita ainda estavam disponíveis.
+  O usuário recusou a edição, que apareceu concluída porque a recusa foi
+  registrada como saída bem-sucedida. A rodada registrou zero alterações.
+  O chat comum acrescentava também uma instrução de Game Studio ao pedido.
+- **Entrega.** O motor usa o contrato semântico para restringir propostas
+  às ferramentas de inspeção registradas no Mac e avaliar a resposta
+  escrita. Recusas das ferramentas desktop são resultados de erro no
+  grafo e em seus recibos, com a orientação livre associada à chamada
+  correspondente. O chat comum envia o texto e as fontes compartilhadas
+  pelo usuário. O catálogo do perfil de produção contém a orientação
+  específica de Game Studio. O contrato de IPC e o catálogo dos outros
+  clientes foram preservados.
+- **Verificação.** 67 testes direcionados e 42 testes de repositório
+  passaram. A regressão simula o diagnóstico, a revisão da proposta e uma
+  tentativa indevida de edição. Confirma leitura, ausência de aprovação,
+  arquivo intacto e proposta entregue. O teste de reconexão confirma o
+  recibo de recusa e a orientação livre para uma edição solicitada.
+- **Instalação Test.** `0.13.8.32` aberta com assinatura local verificada
+  e manifesto de motor ativo com SHA-256
+  `da5c026dfe2fb0ffe7d608d61461f1953b46edf2dd97a747a1f119266120d731`.
+  A rodada corrigida com OpenAI real segue pendente.
