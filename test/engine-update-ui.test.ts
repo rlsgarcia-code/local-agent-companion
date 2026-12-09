@@ -42,7 +42,7 @@ test("desktop also guards new conversations with the authoritative workspace lea
   assert.match(desktopMain, /runtime\.workspaceStatus\(state\.workspacePath\)/);
   assert.match(desktopMain, /Abra a execução preservada/);
   assert.match(desktopRenderer, /snapshot\.workspaceRun\?\.busy/);
-  assert.match(desktopRenderer, /Execução preservada em outra conversa/);
+  assert.match(desktopRenderer, /el\["execution-rail-status"\]\.textContent = snapshot\?\.workspaceRun\?\.busy \? "Execução preservada"/);
   assert.match(desktopHtml, /id="workspace-run-recovery"/);
   assert.match(desktopHtml, /id="cancel-workspace-run"/);
   assert.match(desktopRenderer, /appState\.snapshot\.workspaceRun\?\.busy/);
