@@ -103,6 +103,14 @@ export const desktopDecisionRequestSchema = z.object({
 
 export type DesktopDecisionRequest = z.infer<typeof desktopDecisionRequestSchema>;
 
+export const desktopBrowserBlocker = z.object({
+  capability: z.enum(["browser_control", "browser_internet"]),
+  objective: z.string().min(1).max(1000),
+  target: z.string().min(1).max(2048).optional(),
+}).strict();
+
+export type DesktopBrowserBlocker = z.infer<typeof desktopBrowserBlocker>;
+
 export type DesktopRunOutputs = {
   activityCount: number;
   commandCount: number;
@@ -145,6 +153,8 @@ export type DesktopMessage = {
   executionSteps?: DesktopExecutionStep[];
   outputs?: DesktopRunOutputs;
   decisionRequest?: DesktopDecisionRequest;
+  browserBlocker?: DesktopBrowserBlocker;
+  outcome?: "verified" | "blocked" | "failed";
   humanInput?: {
     interruptId: string;
     request: HumanInputRequest;
@@ -328,6 +338,7 @@ export type DesktopActivity = {
   memoryId?: string;
   status: "active" | "complete" | "failed";
   createdAt: number;
+  phase?: "interpretation" | "memory_lookup" | "reading_question" | "execution" | "answer" | "verification";
 };
 
 export type DesktopChange = {

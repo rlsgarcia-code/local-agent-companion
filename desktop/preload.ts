@@ -59,6 +59,7 @@ const api = {
   pullRecommended: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:pull-recommended"),
   pullModel: (model: string): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:pull-model", model),
   send: (request: SendRequest): Promise<void> => ipcRenderer.invoke("companion:send", request),
+  continueBrowserTask: (messageId: string): Promise<void> => ipcRenderer.invoke("companion:continue-browser-task", messageId),
   cancel: (): Promise<void> => ipcRenderer.invoke("companion:cancel"),
   openContext: (value: string): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-open", value),
   selectContextTab: (id: string): Promise<DesktopContextSnapshot> => ipcRenderer.invoke("companion:context-select", id),

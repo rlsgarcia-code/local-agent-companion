@@ -12,6 +12,7 @@ export function workspaceMemoryPanel(openLink) {
   const clearButton = document.getElementById("memory-clear");
   const deleteButton = document.getElementById("memory-delete");
   const status = document.getElementById("memory-status");
+  const indexing = document.getElementById("memory-indexing");
   const entryError = document.getElementById("memory-entry-error");
   const switches = Array.from(panel.querySelectorAll("[data-memory-kind]"));
   const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -22,6 +23,8 @@ export function workspaceMemoryPanel(openLink) {
   let cursor = null;
   let generation = 0;
   let timer;
+  let refreshTimer;
+  let entryTimer;
   let entryRequest = 0;
   let currentEntry = null;
   let deleting = false;
@@ -117,6 +120,9 @@ export function workspaceMemoryPanel(openLink) {
   }
 
   function renderAnswers(entry) {
+    clearTimeout(entryTimer);
+    if (entry.analysisStatus === "pending" || entry.analysisStatus === "analyzing")
+      entryTimer = setTimeout(() => refreshEntry(entry.id), 1000);
     document.getElementById("memory-source-question").textContent = entry.sourceQuestion ||
       (entry.runInProgress ? "Aguardando a pergunta específica desta leitura…" : "Este registro não tem uma pergunta específica.");
     const context = document.getElementById("memory-document-context");
@@ -126,7 +132,11 @@ export function workspaceMemoryPanel(openLink) {
       : "O contexto detalhado ainda não foi salvo.";
     const sourceAnswer = document.getElementById("memory-entry-source-answer");
     if (entry.sourceAnswer) updateMarkdownContent(sourceAnswer, entry.sourceAnswer);
-    else sourceAnswer.textContent = entry.runInProgress ? "Aguardando a análise deste trecho…" : "Esta leitura não tem uma resposta específica salva.";
+    else sourceAnswer.textContent = ({
+      pending: "Análise deste trecho na fila.",
+      analyzing: "Analisando este trecho…",
+      unavailable: "A análise ficou indisponível. O trecho continua salvo.",
+    })[entry.analysisStatus] || (entry.runInProgress ? "Aguardando a análise deste trecho…" : "Esta leitura não tem uma resposta específica salva.");
     const answer = document.getElementById("memory-entry-answer");
     if (entry.answer) updateMarkdownContent(answer, entry.answer);
     else answer.textContent = entry.runInProgress ? "A rodada ainda está em andamento." : "Nenhuma resposta foi registrada.";
@@ -142,10 +152,10 @@ export function workspaceMemoryPanel(openLink) {
     }).catch(() => { /* Keep the displayed snapshot if the engine is reconnecting. */ });
   }
 
-  async function load(append = false) {
+  async function load(append = false, quiet = false) {
     const request = ++generation;
     more.disabled = true;
-    if (!append) tree.replaceChildren(element("p", "Carregando memória…", "workspace-tree-message"));
+    if (!append && !quiet) tree.replaceChildren(element("p", "Carregando memória…", "workspace-tree-message"));
     try {
       if (!workspace) {
         tree.replaceChildren(element("p", "Escolha um workspace para consultar a memória.", "workspace-tree-message"));
@@ -156,6 +166,14 @@ export function workspaceMemoryPanel(openLink) {
         kind, query: search.value, ...(append ? { before: cursor } : {}),
       });
       if (request !== generation) return;
+      if (indexing) {
+        indexing.hidden = !page.analysisPending;
+        indexing.textContent = page.analysisPending ? `Atualizando memória · ${page.analysisPending} leitura(s)` : "";
+      }
+      clearTimeout(refreshTimer);
+      if (page.analysisPending && visible) refreshTimer = setTimeout(() => {
+        if (visible) void load(false, true);
+      }, 1000);
       items = append ? [...items, ...page.items] : page.items;
       cursor = page.next;
       render();
@@ -214,6 +232,7 @@ export function workspaceMemoryPanel(openLink) {
     dialog.close();
     openLink(link);
   });
+  dialog.addEventListener("close", () => clearTimeout(entryTimer));
   for (const button of switches) button.addEventListener("click", () => {
     kind = button.dataset.memoryKind;
     for (const choice of switches) choice.setAttribute("aria-pressed", String(choice === button));
@@ -231,6 +250,9 @@ export function workspaceMemoryPanel(openLink) {
     show(nextVisible, nextWorkspace) {
       panel.classList.toggle("hidden", !nextVisible);
       if (workspace !== nextWorkspace) {
+        clearTimeout(refreshTimer);
+        clearTimeout(entryTimer);
+        if (indexing) indexing.hidden = true;
         items = [];
         cursor = null;
         search.value = "";

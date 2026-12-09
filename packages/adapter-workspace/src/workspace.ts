@@ -63,6 +63,12 @@ export async function resolveWritablePath(
   return candidate;
 }
 
+export async function readableFileVersion(target: string): Promise<string | null> {
+  const file = await stat(target, { bigint: true });
+  if (!file.isFile()) return null;
+  return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(":");
+}
+
 export async function readWorkspaceFile(
   workspaceRoot: string,
   requestedPath: string,

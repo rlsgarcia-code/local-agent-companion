@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import { desktopDecisionRequestSchema, type DesktopAgentRuntime, type DesktopMessage, type DesktopRunMode, type DesktopRunOutputs, type DesktopState, type DesktopThread } from "./contracts";
+import { desktopBrowserBlocker, desktopDecisionRequestSchema, type DesktopAgentRuntime, type DesktopMessage, type DesktopRunMode, type DesktopRunOutputs, type DesktopState, type DesktopThread } from "./contracts";
 import { redactSensitiveText } from "../src/redaction";
 import {
   OLLAMA_RECOMMENDATION_SCHEMA_VERSION,
@@ -278,6 +278,8 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
     : undefined;
   const outputs = normalizeRunOutputs(message.outputs);
   const decision = desktopDecisionRequestSchema.safeParse(message.decisionRequest);
+  const blocker = desktopBrowserBlocker.safeParse(message.browserBlocker);
+  const outcome = message.outcome;
   const input = message.humanInput && typeof message.humanInput === "object"
     ? humanInputRequest.safeParse(message.humanInput.request)
     : undefined;
@@ -293,6 +295,8 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
     ...(executionSteps?.length ? { executionSteps } : {}),
     ...(outputs ? { outputs } : {}),
     ...(decision.success ? { decisionRequest: decision.data } : {}),
+    ...(blocker.success ? { browserBlocker: blocker.data } : {}),
+    ...(outcome === "verified" || outcome === "failed" || outcome === "blocked" ? { outcome } : {}),
     ...(input?.success && typeof message.humanInput?.interruptId === "string" ? { humanInput: {
       interruptId: message.humanInput.interruptId.slice(0, 256),
       request: input.data,

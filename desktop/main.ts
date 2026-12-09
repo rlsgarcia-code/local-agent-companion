@@ -666,12 +666,25 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas. 
     await store.update({ modelRoles: roles });
     return publishSnapshot(true);
   });
-  ipcMain.handle("companion:send", async (_event, request: SendRequest) => {
+  const sendExclusively = async (request: SendRequest) => {
     if (acceptingRequest || runtime.running) throw new Error("Já há uma execução em andamento.");
     cancellationRequested = false;
     acceptingRequest = true;
     try { await send(request); }
     finally { acceptingRequest = false; cancellationRequested = false; }
+  };
+  ipcMain.handle("companion:send", (_event, request: SendRequest) => sendExclusively(request));
+  ipcMain.handle("companion:continue-browser-task", async (event, messageId: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("Janela não autorizada.");
+    if (acceptingRequest || runtime.running) throw new Error("Já há uma execução em andamento.");
+    const thread = store.activeThread();
+    const last = thread.messages.at(-1);
+    if (!last?.browserBlocker || last.id !== messageId) throw new Error("Esta solicitação não está mais pendente.");
+    const context = last.browserBlocker.capability === "browser_internet"
+      ? contextBrowser.setExternalAccess(true) : await contextBrowser.setAgentControl(true);
+    if (!context.agentControl || store.activeThread().id !== thread.id || store.activeThread().messages.at(-1)?.id !== messageId) return;
+    await sendExclusively({ threadId: thread.id, text: "Continue a tarefa pendente com as permissões atuais do navegador." });
   });
   ipcMain.handle("companion:cancel", async () => {
     cancellationRequested = true;

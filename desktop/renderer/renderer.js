@@ -317,7 +317,9 @@ function renderComposerStatus() {
   el["execution-status"].classList.toggle("hidden", !active);
   if (!active) return;
   const waiting = snapshot.runState?.startsWith("awaiting_");
-  const currentActivity = appState.activities.find((activity) => activity.status === "active");
+  const currentActivity = appState.activities.find((activity) => activity.status === "active" && activity.phase !== undefined)
+    || appState.activities.find((activity) => activity.status === "active");
+  const draft = appState.draftMessages.get(snapshot.activeThreadId);
   const stage = ({
     awaiting_approval: "Aguardando sua aprovação",
     awaiting_input: "Aguardando sua direção",
@@ -325,7 +327,9 @@ function renderComposerStatus() {
     awaiting_credentials: "Aguardando credenciais",
     awaiting_reconciliation: "Verificando o resultado",
     cancelling: "Interrompendo",
-  })[snapshot.runState] || (currentActivity ? activityTitle(currentActivity)
+  })[snapshot.runState] || (currentActivity?.phase === "verification" ? activityTitle(currentActivity)
+    : draft?.text && currentActivity?.kind === "thinking" ? "Respondendo"
+    : currentActivity ? activityTitle(currentActivity)
     : snapshot.running ? "Agente trabalhando" : "Preparando o pedido");
   const seconds = appState.lastProgressAt ? Math.max(0, Math.floor((Date.now() - appState.lastProgressAt) / 1000)) : 0;
   const elapsed = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
@@ -518,6 +522,7 @@ function renderConversation(thread, effect) {
       if (stepGroup !== position) el.conversation.insertBefore(stepGroup, position);
       position = stepGroup.nextSibling;
     } else {
+      if (stepGroup && stepGroup === position) position = stepGroup.nextSibling;
       stepGroup?.remove();
     }
     let article = existing.get(message.id);
@@ -531,6 +536,11 @@ function renderConversation(thread, effect) {
       updateHumanInputElement(decision, message.humanInput);
       if (decision !== position) el.conversation.insertBefore(decision, position);
       position = decision.nextSibling;
+    } else if (message.role === "assistant" && message.browserBlocker && messageIndex === messages.length - 1) {
+      if (!decision) decision = createDecisionRequestElement(message.id);
+      updateBrowserContinuation(decision, message);
+      if (decision !== position) el.conversation.insertBefore(decision, position);
+      position = decision.nextSibling;
     } else if (message.role === "assistant" && message.decisionRequest) {
       if (!decision) decision = createDecisionRequestElement(message.id);
       const answered = messages.slice(messageIndex + 1).some((candidate) => candidate.role === "user");
@@ -538,6 +548,7 @@ function renderConversation(thread, effect) {
       if (decision !== position) el.conversation.insertBefore(decision, position);
       position = decision.nextSibling;
     } else {
+      if (decision && decision === position) position = decision.nextSibling;
       decision?.remove();
     }
     let outputs = existingOutputGroups.get(message.id);
@@ -547,6 +558,7 @@ function renderConversation(thread, effect) {
       if (outputs !== position) el.conversation.insertBefore(outputs, position);
       position = outputs.nextSibling;
     } else {
+      if (outputs && outputs === position) position = outputs.nextSibling;
       outputs?.remove();
     }
   }
@@ -715,6 +727,28 @@ async function submitDecision(value, section) {
     section.classList.remove("submitting");
     render();
   }
+}
+
+function updateBrowserContinuation(section, message) {
+  if (section.classList.contains("submitting")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "decision-option";
+  const internet = message.browserBlocker.capability === "browser_internet";
+  const enabled = internet ? appState.snapshot.context?.externalAccess : appState.snapshot.context?.agentControl;
+  button.textContent = enabled ? "Continuar tarefa" : internet ? "Ativar internet e continuar" : "Ativar controle e continuar";
+  button.disabled = Boolean(appState.snapshot.running || appState.snapshot.workspaceRun?.busy);
+  button.addEventListener("click", async () => {
+    section.classList.add("submitting");
+    button.disabled = true;
+    try { await window.companion.continueBrowserTask(message.id); }
+    catch (error) { showError(error.message); }
+    finally { section.classList.remove("submitting"); render(); }
+  });
+  const objective = document.createElement("p");
+  objective.className = "decision-prompt";
+  objective.textContent = message.browserBlocker.objective;
+  section.replaceChildren(objective, button);
 }
 
 function decisionSelectionText(request, option) {

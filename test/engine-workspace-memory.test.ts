@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import { Store } from "../packages/agent-service/src/store";
 import { WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
 import { queueFileMemoryAnalysis, createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
 import type { WorkspaceMemoryPage } from "../packages/contracts/src/workspace-memory";
+import { readableFileVersion } from "../packages/adapter-workspace/src/workspace";
 import type { Registration } from "../packages/contracts/src/index";
 
 test("workspace memory indexes captured reads and research once, supports paging and keeps history workspace-scoped", async () => {
@@ -149,6 +150,49 @@ test("memory deletion removes associated answers, preserves other workspaces and
     assert.equal(store.run(reg, run.id).state, "completed");
   } finally {
     await service.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("relevant memory beats recency, reuses exact answers, and distinguishes a changed source", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "companion-memory-reuse-"));
+  const store = new Store(":memory:");
+  try {
+    const reg = { id: "desktop", profile: "fixture", product: "companion-mac" as const, workspace: directory, providers: [], hostTools: [] };
+    const memory = new WorkspaceMemory(store);
+    const run = store.start(reg, store.createSession(reg, "Files").id, "memory-reuse", {}).run;
+    const relative = "architecture.md";
+    const file = path.join(directory, relative);
+    const excerpt = "A captura usa ARKit e exporta o scan para o Mac.";
+    await writeFile(file, excerpt);
+    const captured = (await readableFileVersion(file))!;
+    const source = { kind: "file" as const, path: relative, source: "read_file", excerpt, fileVersion: captured };
+    const reading = { ...source, question: "Explique a arquitetura", sourceQuestion: "Como o ARKit exporta o scan?" };
+    const first = memory.record(reg, run.id, "first", reading)!;
+    memory.claimFileRead(reg, run.id, first);
+    memory.completeFileRead(reg, run.id, first, { answer: "Exporta para o Mac.", sourceQuestion: reading.sourceQuestion });
+    const duplicate = memory.record(reg, run.id, "duplicate", reading)!;
+    assert.equal(memory.reuseAnswer(reg, run.id, duplicate), true);
+    const distinct = memory.record(reg, run.id, "different", { ...reading, sourceQuestion: "Onde os scans são salvos?" })!;
+    assert.equal(memory.reuseAnswer(reg, run.id, distinct), false);
+    for (let i = 0; i < 8; i++) memory.record(reg, run.id, `unrelated-${i}`, {
+      ...source, path: `news-${i}.md`, question: "Previsão para o tempo",
+    });
+    assert.equal(memory.match(reg, "Arquitetura da exportação ARKit", "Como funciona architecture.md?")[0]?.path, relative);
+    assert.deepEqual(memory.match({ ...reg, workspace: path.join(directory, "other") }, "architecture.md", "ARKit"), []);
+    const tool = createWorkspaceMemoryTool({
+      list: query => memory.list(reg, query), get: id => memory.get(reg, id), recordHostedSearch: () => {},
+      isCurrent: async record => !!record.path && memory.version(reg, record.id) === await readableFileVersion(path.join(directory, record.path)),
+    });
+    assert.equal((await tool.invoke({ id: first, view: "source_answer" }) as { current?: boolean }).current, true);
+    await writeFile(file, "O arquivo foi alterado.");
+    assert.equal((await tool.invoke({ id: first })).historical, true);
+    memory.enqueue(reg, run.id, distinct);
+    assert.equal(memory.list(reg, {}).analysisPending, 1);
+    memory.recoverAnalyses();
+    assert.equal(memory.get(reg, distinct)?.analysisStatus, "unavailable");
+  } finally {
+    store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

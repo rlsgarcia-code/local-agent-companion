@@ -278,7 +278,7 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
         sourceQuestion: "The pre-reading question remains authoritative",
         answer: sourceAnswer, documentContext: "README containing the read recovery fixture.",
       }))]);
-    }, json);
+    }, json).delay(200);
     const answer = "README lido após a retomada.";
     const message = outputMessage("restart_answer", answer);
     let resumedBody: string | undefined;
@@ -314,11 +314,19 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
       task: "Read the README.", path: relative, fileName: "README.md", directories: ["docs"],
       extension: ".md", savedDocumentContext: hasSavedContext ? savedContext : null, suggestedQuestion: null,
     });
-    const entry = await after.dispatch(reg, "workspace.memory.get", { id: records.items[0]!.id }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryEntry;
+    const getReading = async () => await after!.dispatch(reg, "workspace.memory.get", { id: records.items[0]!.id }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryEntry;
+    let entry = await getReading();
     assert.equal(entry.question, "Read the README.");
     assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);
+    assert.equal(entry.sourceAnswer, null, "A slow analysis cannot delay the terminal response");
+    assert.ok(entry.analysisStatus === "pending" || entry.analysisStatus === "analyzing");
+    for (let i = 0; !entry.sourceAnswer && i < 400; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      entry = await getReading();
+    }
     assert.equal(entry.sourceAnswer, sourceAnswer);
+    assert.equal(entry.analysisStatus, "ready");
     assert.equal(entry.sourceQuestion, expectedQuestion);
     assert.ok(isolatedBody?.includes(expectedQuestion));
     assert.equal(entry.documentContext, "README containing the read recovery fixture.");
@@ -330,9 +338,9 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     assert.equal((savedReading.data as { status?: string }).status, "complete");
     const terminal = events.find(event => event.type === "run.state" &&
       (event.data as { state?: string }).state === "completed");
-    const ready = events.find(event => event.type === "desktop.activity" && event.sequence > savedReading.sequence &&
+    const ready = events.find(event => event.type === "desktop.activity" && event.sequence > (terminal?.sequence ?? Infinity) &&
       (event.data as { memoryId?: string }).memoryId === entry.id);
-    assert.ok(terminal && ready && ready.sequence < terminal.sequence);
+    assert.ok(terminal && ready && savedReading.sequence < terminal.sequence);
     assert.ok(isolatedBody?.includes(fileContent));
     assert.ok(isolatedBody?.includes("Read the README."));
     assert.ok(!isolatedBody?.includes(answer));

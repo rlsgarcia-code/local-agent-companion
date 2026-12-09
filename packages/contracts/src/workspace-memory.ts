@@ -23,7 +23,10 @@ export type WorkspaceMemoryItem = {
   query: string | null;
   source: string;
   createdAt: number;
+  analysisStatus?: WorkspaceMemoryAnalysisStatus;
 };
+
+export type WorkspaceMemoryAnalysisStatus = "pending" | "analyzing" | "ready" | "unavailable";
 export type WorkspaceMemoryEntry = WorkspaceMemoryItem & {
   excerpt: string;
   sourceAnswer?: string | null;
@@ -32,4 +35,4 @@ export type WorkspaceMemoryEntry = WorkspaceMemoryItem & {
   answer: string | null;
   truncated: boolean;
 };
-export type WorkspaceMemoryPage = { items: WorkspaceMemoryItem[]; next: number | null };
+export type WorkspaceMemoryPage = { items: WorkspaceMemoryItem[]; next: number | null; analysisPending?: number };

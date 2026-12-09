@@ -167,3 +167,100 @@ test("the shared service suspends for a typed Mac browser host action and resume
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const agentRuntime of ["standard", "deep"] as const) {
+  test(`${agentRuntime} continues the pending browser task after control is enabled and verifies the change`, async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "desktop-browser-continuation-"));
+    const registration: Registration = {
+      id: "browser-continuation", product: "companion-mac", profile: "fixture", workspace: directory, providers: ["ollama"], hostTools: [],
+    };
+    const store = new Store(path.join(directory, "state.sqlite"));
+    const service = new AgentService(store, directory);
+    const url = "https://example.org/repositories/demo/settings";
+    const executor = new FakeToolCallingModel({ toolCalls: [
+      [{ name: "browser_open", args: { url }, id: "open-repository" }],
+      [{ name: "browser_click", args: { ref: "e2" }, id: "change-visibility" }],
+      [{ name: "browser_inspect", args: {}, id: "verify-visibility" }],
+      [],
+    ] });
+    const evaluator = new FakeToolCallingModel();
+    const contract = {
+      outcome: "execution", objective: "Tornar o repositório demo privado", reason: "Objetivo identificado",
+      requiredEvidence: "browser_verified", acceptanceCriteria: ["A página indica visibilidade privada"],
+    };
+    let sawPendingTask = false;
+    let sawVerified = false;
+    evaluator.withStructuredOutput = (_schema: unknown, config?: { name?: string }) => ({ invoke: async (messages: Array<{ content: unknown }>) => {
+      const input = JSON.stringify(messages.map(message => message.content));
+      if (config?.name === "completion_verdict") {
+        sawVerified = input.includes("browser_verified") && input.includes("Visibilidade privada");
+        return { verdict: sawVerified ? "satisfied" : "blocked", reason: "Resultado observado" };
+      }
+      if (config?.name === "uncertainty_review") return { ...contract, decision: "reclassify", missingContext: "" };
+      if (input.includes("já permiti")) {
+        sawPendingTask = input.includes("pendingTask") && input.includes("browser_control");
+        return { ...contract, outcome: "uncertain" };
+      }
+      return contract;
+    } }) as never;
+    t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+    const session = store.createSession(registration, "Browser continuation");
+    const start = (key: string, request: string, enabled: boolean, messages: unknown[]) =>
+      service.dispatch(registration, "desktop.start", { sessionId: session.id, key, spec: {
+        thread: { id: "thread", title: "Browser continuation", messages, createdAt: 1, updatedAt: 1 },
+        request, workspacePath: directory, modelRoles: { executor: "fixture" }, dockerSandboxEnabled: false,
+        mode: "review", agentRuntime, assistantMessageId: key, contextPages: [],
+        browser: { enabled, externalAccess: enabled },
+      } }, "mac") as Promise<Run>;
+    const waitUntilTerminal = async (run: Run, poll = async () => {}) => {
+      for (let i = 0; i < 500; i++) {
+        await poll();
+        const current = store.run(registration, run.id);
+        if (["completed", "failed", "awaiting_reconciliation"].includes(current.state)) return current;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      assert.fail("Browser task did not settle");
+    };
+    try {
+      const request = "Torne o repositório demo privado.";
+      const blocked = await waitUntilTerminal(await start("blocked", request, false, []));
+      const { message } = blocked.result as { message: { outcome: string; browserBlocker: { capability: string } } };
+      assert.equal(message.outcome, "blocked");
+      assert.equal(message.browserBlocker.capability, "browser_control");
+      const actions: string[] = [];
+      let privacy = "Visibilidade pública";
+      let approved = false;
+      const result = await waitUntilTerminal(await start("resumed", "já permiti o controle do agente", true, [
+        { id: "request", role: "user", text: request, createdAt: 1 }, message,
+      ]), async () => {
+        const waits = await service.dispatch(registration, "host.poll", {}, "mac") as Array<{ id: string; kind: string; payload: { action?: DesktopBrowserAction } }>;
+        for (const wait of waits) {
+          if (wait.kind === "approval") {
+            assert.equal((wait.payload as { scope?: string }).scope, "browser-submit");
+            approved = true;
+            await service.dispatch(registration, "approvals.respond", { id: wait.id, value: true }, "mac");
+            continue;
+          }
+          const action = wait.payload.action!;
+          actions.push(action.action);
+          if (action.action === "click") {
+            assert.ok(approved);
+            privacy = "Visibilidade privada";
+          }
+          const value = action.action === "describe_click"
+            ? { token: "8dc8c4c1-c76e-4f13-b693-d67400703030", kind: "submit", label: "Alterar visibilidade", pageUrl: url }
+            : snapshot({ url, visibleText: privacy });
+          await service.dispatch(registration, "host.respond", { id: wait.id, value }, "mac");
+        }
+      });
+      assert.equal(result.state, "completed", JSON.stringify(result.result));
+      assert.equal((result.result as { message: { outcome: string } }).message.outcome, "verified");
+      assert.ok(sawPendingTask);
+      assert.ok(sawVerified);
+      assert.deepEqual(actions, ["open", "describe_click", "click", "inspect"]);
+    } finally {
+      await service.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}

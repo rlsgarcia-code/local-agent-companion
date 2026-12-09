@@ -528,3 +528,37 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
 - **Instalação Test.** `0.13.8.26` aberta, com assinatura local verificada
   e motor ativo com SHA-256 de manifesto
   `4ac931d07f9e3d66403ffe33e20ea4521bebe41d1bc6e3be84202499026817b1`.
+
+### Continuidade, recuperação de memória e progresso
+
+- **Fonte e escopo.** Blocos `engine` e `companion-macos`, branch
+  `fix/macos-usability`, base `f01c176`. O motor considera o objetivo
+  pendente e as capacidades atuais do navegador na interpretação. O Mac
+  oferece continuação no mesmo chat após habilitar a capacidade indicada.
+  Aprovações em uma execução ativa mantêm os recibos e o checkpoint existentes.
+  O verificador da execução distingue inspeção, clique e observação posterior.
+- **Memória.** O executor recebe até seis registros relevantes filtrados
+  pelo objetivo e pelo pedido da rodada. A recuperação valida a identidade
+  do arquivo quando o registro contém metadados de versão. Registros antigos
+  continuam históricos. O serviço reaproveita a resposta específica para
+  trecho e pergunta iguais e preserva ambos os registros no histórico.
+- **Progresso.** O Mac recebe atividades de interpretação, busca de memória,
+  preparação da leitura e verificação. O motor libera a conversa quando
+  salva a resposta. A fila opcional de análise roda no serviço usando a
+  alocação existente. A aba Memória mostra as análises pendentes e o modal
+  atualiza o registro. Após reinício, análises interrompidas aparecem como
+  indisponíveis e mantêm o trecho, a pergunta e qualquer resultado já salvo.
+- **Compatibilidade.** Campos opcionais e colunas aditivas preservam
+  conversas e registros existentes. Eventos de texto e cursores mantêm
+  o contrato. O perfil Mac continua responsável pelas permissões do navegador.
+  Referências de implementação: [streaming](https://docs.langchain.com/oss/javascript/langchain/streaming)
+  e [HITL](https://docs.langchain.com/oss/javascript/langchain/human-in-the-loop).
+- **Verificação.** A suíte aprovou 938 testes e pulou um teste opcional.
+  O motor exercitou navegador simulado nos agentes Standard e Deep,
+  recuperação de leitura após reinício e análise que termina depois da
+  resposta. O Electron conferiu o botão de continuação, mudança de fase,
+  atualização da memória e Markdown ao vivo com dados simulados.
+- **Instalação Test.** `0.13.8.27` aberta, com assinatura local verificada
+  e manifesto ativo com SHA-256
+  `fdb68306a4977469982e9223e6eaba2b86f1d006d50c6ca567d2dbde80221554`.
+  A latência com provedores reais depende de uma rodada de aceite.

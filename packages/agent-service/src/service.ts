@@ -1,9 +1,10 @@
-import type { FileReadingPlanner } from "../../agent-core/src/workspace-memory";
+import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingPlanner } from "../../agent-core/src/workspace-memory";
+import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
 import { WorkspaceMemory } from "./workspace-memory";
 import { workspaceMemoryQuery, workspaceMemoryRead } from "../../contracts/src/workspace-memory";
 import { redactSensitiveText } from "../../agent-core/src/redaction";
 import { isSensitiveWorkspacePath } from "../../adapter-workspace/src/sensitive-files";
-import { resolveReadablePath } from "../../adapter-workspace/src/workspace";
+import { readableFileVersion, resolveReadablePath } from "../../adapter-workspace/src/workspace";
 import {contextWorkingBudget,type ModelContextWindows} from '../../contracts/src/model-context';
 import { createHash, randomUUID } from "node:crypto";
 import type { InstalledAdapter, InstalledToolInvocation, InstalledToolReconciliation } from "../../agent-core/src/installed-adapter";
@@ -104,6 +105,12 @@ export type GraphExecutor = (
 export class AgentService {
   private readonly running = new Map<string, AbortController>();
   private readonly runningTasks = new Map<string, Promise<void>>();
+  private readonly memoryJobs: Array<{
+    controller: AbortController;
+    next: () => Promise<boolean>;
+    finish: () => void;
+  }> = [];
+  private memoryWorker?: Promise<void>;
   private readonly pending = new Map<string, Pending>();
   private readonly workspaceProcesses=new WorkspaceProcesses();
   private readonly credentials = new CredentialVault();
@@ -192,6 +199,7 @@ export class AgentService {
     this.models.recover();
     this.gameProduction.recover();
     this.inferenceBudgets.recover();
+    this.workspaceMemory.recoverAnalyses();
     this.recovered = true;
   }
   private checkpoint(reg: Registration): SqliteSaver {
@@ -301,7 +309,7 @@ export class AgentService {
       ...(this.gameProduction.busy ? { gameOperations: 1 } : {}),
       ...(this.toolInspections.size ? { toolInspections: this.toolInspections.size } : {}),
       managedProcesses: this.workspaceProcesses.runningCount,
-      modelOperations: this.advisors.size + this.modelTasks.size + (this.models.busy ? 1 : 0),
+      modelOperations: this.advisors.size + this.modelTasks.size + (this.models.busy ? 1 : 0) + (this.memoryWorker ? 1 : 0),
       desktopResources: [...this.desktopRuntimes.values()].filter((runtime) => runtime.hasActiveResources).length,
     };
   }
@@ -1271,6 +1279,70 @@ export class AgentService {
   private start(reg: Registration, run: Run, spec: DurableSpec): void {
     this.launch(reg, run, spec);
   }
+
+  private queueMemoryAnswers(
+    reg: Registration, run: Run, spec: DesktopSpec, clean: (value: string) => string,
+    changed: (reading: { id: string; path: string | null }) => void,
+  ): void {
+    const readings = this.workspaceMemory.unansweredFileReads(reg, run.id);
+    if (!readings.length) return;
+    const controller = new AbortController();
+    const provider = spec.spec.provider ?? {
+      kind: "ollama" as const, endpoint: "http://127.0.0.1:11434/v1",
+      roles: spec.spec.modelRoles, authHeader: "authorization" as const,
+    };
+    const lease = `workspace-memory:${run.id}`;
+    const credential = provider.credentialRef && this.credentials.acquire(reg, provider.credentialRef, lease);
+    const models = new ProviderModels(provider, credential, controller.signal, "desktop");
+    const budget = new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false));
+    this.memoryJobs.push({
+      controller,
+      next: async () => {
+        const reading = readings.shift();
+        if (!reading) return false;
+        if (!this.workspaceMemory.claimFileRead(reg, run.id, reading.id)) return readings.length > 0;
+        changed(reading);
+        try {
+          if (controller.signal.aborted || provider.credentialRef && !credential) throw new Error("Memory analysis unavailable.");
+          const model = models.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
+          const analysis = await model.withStructuredOutput(fileMemoryAnalysisSchema, {
+            method: "jsonSchema", name: "workspace_file_analysis",
+          }).invoke(fileMemoryAnalysisMessages(reading), {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), callbacks: [budget],
+          });
+          controller.signal.throwIfAborted();
+          this.workspaceMemory.completeFileRead(reg, run.id, reading.id, {
+            answer: clean(analysis.answer), sourceQuestion: clean(reading.sourceQuestion || analysis.sourceQuestion),
+            documentContext: clean(analysis.documentContext),
+          });
+        } catch {
+          this.workspaceMemory.finishWithoutAnswer(reg, run.id, reading.id);
+        }
+        changed(reading);
+        return readings.length > 0;
+      },
+      finish: () => {
+        for (const reading of readings) this.workspaceMemory.finishWithoutAnswer(reg, run.id, reading.id);
+        this.credentials.release(lease);
+        return models.close();
+      },
+    });
+  }
+
+  private pumpMemoryAnswers(): void {
+    if (this.closed || this.quiescing || this.running.size || this.memoryWorker || !this.memoryJobs.length) return;
+    const job = this.memoryJobs[0]!;
+    this.memoryWorker = Promise.resolve().then(() => job.next()).catch(() => false).then(async more => {
+      if (!more) {
+        this.memoryJobs.shift();
+        await job.finish();
+      }
+    }).finally(() => {
+      this.memoryWorker = undefined;
+      this.pumpMemoryAnswers();
+    });
+    void this.memoryWorker.catch(() => {});
+  }
   private launch(reg: Registration, run: Run, spec: DurableSpec): void {
     const provider = "profile" in spec ? spec.spec.provider : spec.provider;
     const credential = provider?.credentialRef
@@ -1304,7 +1376,6 @@ export class AgentService {
         });
       } catch { /* Optional history cannot turn a completed read into an execution failure. */ }
     };
-    let wakeFileMemory: (() => void) | undefined;
     let planReading: FileReadingPlanner | undefined;
     const questions = new Map<string, Promise<string | null>>();
     const readingQuestionKey = (relative: string, suggestion: string | null) =>
@@ -1322,13 +1393,14 @@ export class AgentService {
         this.store.saveReceipt(reg, run.id, key, "configuration", null);
         const segments = relative.split("/");
         const fileName = segments.pop()!;
-        const answer = await planReading({
+        const savedDocumentContext = this.workspaceMemory.contextForPath(reg, relative);
+        const answer = suggestion && savedDocumentContext ? suggestion : await planReading({
           task: cleanMemoryText(question).slice(0, 8000),
           path: cleanMemoryText(relative),
           fileName: cleanMemoryText(fileName),
           directories: segments.map(cleanMemoryText),
           extension: cleanMemoryText(path.extname(fileName)),
-          savedDocumentContext: this.workspaceMemory.contextForPath(reg, relative),
+          savedDocumentContext,
           suggestedQuestion: suggestion,
         });
         if (this.closed || controller.signal.aborted) return null;
@@ -1357,6 +1429,18 @@ export class AgentService {
           ...(reg.workspace ? { workspaceMemory: {
             list: (query: Parameters<WorkspaceMemory["list"]>[1]) => this.workspaceMemory.list(reg, query),
             get: (id: string) => this.workspaceMemory.get(reg, id),
+            match: async (objective, request) => this.workspaceMemory.match(reg, objective, cleanMemoryText(request)),
+            isCurrent: async (record) => {
+              if (!record.path || isSensitiveWorkspacePath(record.path)) return false;
+              const version = this.workspaceMemory.version(reg, record.id);
+              if (!version) return false;
+              try {
+                const target = await resolveReadablePath(reg.workspace, record.path);
+                const root = await realpath(reg.workspace);
+                if (isSensitiveWorkspacePath(path.relative(root, target))) return false;
+                return await readableFileVersion(target) === version && this.workspaceMemory.version(reg, record.id) === version;
+              } catch { return false; }
+            },
             recordHostedSearch: ({ id, queries, sources }: import("../../agent-core/src/workspace-memory").HostedWebObservation) => {
               const query = queries.join("\n");
               const memoryId = recordMemory(`hosted-web:${id}`, { kind: "web", source: "OpenAI Web Search", question,
@@ -1364,24 +1448,8 @@ export class AgentService {
               memoryActivity(memoryId, "Pesquisa web registrada", "search", query);
             },
           } } : {}),
-          ...(reg.product === "companion-mac" && reg.workspace ? { fileMemoryAnalysis: {
-            subscribe: (wake, planner) => {
-              wakeFileMemory = wake;
-              planReading = planner;
-            },
-            pending: () => this.workspaceMemory.unansweredFileReads(reg, run.id),
-            claim: (id: string) => !this.closed && this.workspaceMemory.claimFileRead(reg, run.id, id),
-            save: (id, analysis) => {
-              if (this.closed || controller.signal.aborted) return;
-              if (this.workspaceMemory.completeFileRead(reg, run.id, id, {
-                answer: cleanMemoryText(analysis.answer), sourceQuestion: cleanMemoryText(analysis.sourceQuestion),
-                documentContext: cleanMemoryText(analysis.documentContext),
-              })) {
-                const reading = memoryReadActivities.get(id) ?? this.workspaceMemory.get(reg, id);
-                if (reading?.path) memoryActivity(id, "Arquivo lido", "read", reading.path,
-                  "callId" in reading ? reading.callId : undefined);
-              }
-            },
+          ...(reg.product === "companion-mac" && reg.workspace ? { fileReading: {
+            subscribe: planner => { planReading = planner; },
             inferenceBudget: this.inferencePort(reg, run, controller.signal, false),
           } } : {}),
           completedReadReceipts: () => (this.store.db.prepare(`SELECT i.tool,r.value FROM receipts r
@@ -1421,10 +1489,19 @@ export class AgentService {
               const suggested = typeof input?.readingQuestion === "string"
                 ? cleanMemoryText(input.readingQuestion).trim().slice(0, 600) || null : null;
               let sourceQuestion: string | null = null;
+              const fileVersionKey = `private:${run.id}:file-version:${id}`;
               const result = await this.operation(reg, run, id, tool, args, async () => {
                 if (relative && !sensitive) sourceQuestion = await focusReading(relative, suggested);
                 controller.signal.throwIfAborted();
-                return perform();
+                if (!verifiedTarget || !relative || sensitive) return perform();
+                const currentTarget = typeof requested === "string"
+                  ? await resolveReadablePath(reg.workspace, requested).catch(() => null) : null;
+                const before = currentTarget === verifiedTarget ? await readableFileVersion(verifiedTarget).catch(() => null) : null;
+                const result = await perform();
+                const after = await readableFileVersion(verifiedTarget).catch(() => null);
+                if (before && before === after)
+                  this.store.saveReceipt(reg, run.id, fileVersionKey, "configuration", before);
+                return result;
               }, "note", isDesktopWorkspaceRead(reg, spec, tool));
               const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string } } });
               const reply = data?.value?.data;
@@ -1452,13 +1529,17 @@ export class AgentService {
                 const readingQuestion = sourceQuestion ?? suggested;
                 const offset = deep ? input.offset : input.start;
                 const unit = deep ? "linhas" : "UTF-16";
+                const version = this.store.receipt(reg, fileVersionKey)?.value;
                 const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
                   ...(readingQuestion ? { sourceQuestion: readingQuestion } : {}),
+                  ...(typeof version === "string" ? { fileVersion: version } : {}),
                   ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
                 if (memoryId) {
                   memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
                   memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
-                  wakeFileMemory?.();
+                  try {
+                    if (!this.workspaceMemory.reuseAnswer(reg, run.id, memoryId)) this.workspaceMemory.enqueue(reg, run.id, memoryId);
+                  } catch { /* Optional analysis cannot invalidate an observed read. */ }
                 }
               } else if (tool === "web_search" && typeof input?.query === "string") {
                 const memoryId = recordMemory(id, { kind: "web", question, query: input.query, source: "SearXNG", excerpt: text });
@@ -1589,12 +1670,24 @@ export class AgentService {
                 catch { /* Keep the run result available if memory recording fails. */ }
               }
             }
-            this.store.updateRun(reg, run.id, "completed", {
+            const message = "profile" in spec ? (result as { message?: { outcome?: string } }).message : undefined;
+            this.store.updateRun(reg, run.id, message?.outcome === "failed" ? "failed" : "completed", {
               result: Buffer.byteLength(JSON.stringify(result)) > 512 * 1024
                 ? { kind: "agent-result-transfer", ...this.persistTransfer(reg, `result:${run.id}`, this.protect(reg, result)) }
                 : this.protect(reg, result),
-            });
+          });
           })();
+          if ("profile" in spec && reg.product === "companion-mac" && reg.workspace) {
+            try {
+              this.queueMemoryAnswers(reg, run, spec, cleanMemoryText, reading => {
+                const saved = memoryReadActivities.get(reading.id);
+                if (reading.path) memoryActivity(reading.id, "Arquivo lido", "read", reading.path, saved?.callId);
+              });
+            } catch {
+              for (const reading of this.workspaceMemory.unansweredFileReads(reg, run.id))
+                this.workspaceMemory.finishWithoutAnswer(reg, run.id, reading.id);
+            }
+          }
         }
       })
       .catch(async (error) => {
@@ -1660,6 +1753,7 @@ export class AgentService {
         this.running.delete(run.id);
         this.runningTasks.delete(run.id);
         this.credentials.release(run.id);
+        this.pumpMemoryAnswers();
       });
     this.runningTasks.set(run.id, task);
     // A failed metadata write must never become an unhandled promise or start
@@ -1988,15 +2082,17 @@ export class AgentService {
     for (const memory of this.semanticMemory.values()) memory.dispose();
     this.semanticMemory.clear();
     for (const controller of this.running.values()) controller.abort();
+    for (const job of this.memoryJobs) job.controller.abort();
     for (const wait of this.pending.values())
       wait.reject(new Error("Service stopping."));
     this.pending.clear();
     const resources = [...this.desktopRuntimes.values()].map((runtime) => runtime.shutdown());
     resources.push(this.models.close(),this.workspaceProcesses.close(),this.gameProduction.close(),
-      ...this.runningTasks.values(), ...[...this.modelTasks.values()].map(task=>task.promise.then(()=>{},()=>{})),
+      ...this.runningTasks.values(), ...(this.memoryWorker ? [this.memoryWorker] : []), ...[...this.modelTasks.values()].map(task=>task.promise.then(()=>{},()=>{})),
       ...[...this.toolInspections.values()].map(task=>task.promise.then(()=>{},()=>{})));
     for (const controller of this.advisors.values()) controller.abort();
-    this.closing = Promise.allSettled(resources).then(() => {
+    this.closing = Promise.allSettled(resources).then(async () => {
+      await Promise.allSettled(this.memoryJobs.splice(0).map(job => job.finish()));
       for (const saver of this.checkpointers.values()) saver.db.close();
       this.store.close();
     });

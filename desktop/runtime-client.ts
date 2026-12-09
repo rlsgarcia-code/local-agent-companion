@@ -421,7 +421,7 @@ export class OllamaDesktopRuntime {
       const result = await this.observe(client, run, session.id, callbacks, openPreview, browserAction);
       if (["awaiting_host", "awaiting_credentials", "awaiting_reconciliation"].includes(result.state))
         throw new DesktopRunPaused(result.state);
-      if (result.state !== "completed")
+      if (result.state !== "completed" && !(result.state === "failed" && (result.result as { message?: unknown } | undefined)?.message))
         throw new Error(result.error || "Execution did not complete.");
       return result.result as {
         message: DesktopMessage;
@@ -545,7 +545,7 @@ export class OllamaDesktopRuntime {
           if (run.state === "awaiting_host" || run.state === "awaiting_approval" || run.state === "awaiting_credentials")
             await client.call("runs.resume", { id: run.id });
           const result = await this.observe(client, run, session.id, projection.callbacks, projection.openPreview, projection.browserAction);
-          if (result.state === "completed")
+          if (result.state === "completed" || result.state === "failed" && (result.result as { message?: unknown } | undefined)?.message)
             await projection.complete(result.result as { message: DesktopMessage; changes: DesktopChange[] });
           else if (terminalStates.has(result.state)) await projection.complete({ message: {
             id: description.assistantMessageId, role: "assistant", text: result.error || "A execução foi interrompida.",
