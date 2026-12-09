@@ -598,3 +598,22 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
 - **Instalação Test.** `0.13.8.29` aberta com assinatura local verificada
   e motor ativo com manifesto SHA-256
   `3a6965217bc534dc3692aee6abf80cd68830ad6c30944ec246518647463fbca1`.
+
+### Recuperação de conexão na interpretação
+
+- **Fonte e escopo.** Bloco `engine`, cliente desktop, branch
+  `fix/macos-usability`, base `88949e5`. O recibo da rodada no Mac
+  registrou `connection_interrupted` com `ECONNRESET` antes de acionar
+  qualquer ferramenta. A origem da queda não foi identificada.
+- **Correção.** O runtime reutiliza a segunda tentativa da interpretação
+  inicial com OpenAI quando a conexão cai. A coluna de execução mostra a
+  nova tentativa na fase de interpretação. A rodada continua com a mesma
+  configuração e a regra se limita à etapa anterior ao uso de ferramentas.
+- **Verificação.** 93 testes passaram. O transporte simulado confirmou
+  resposta em streaming e conclusão após a reconexão, falha terminal após
+  duas quedas e erro HTTP 400 sem nova tentativa. A validação também cobriu
+  o timeout existente e a classificação de falhas do motor.
+- **Instalação Test.** `0.13.8.30` aberta com assinatura local verificada
+  e motor ativo com manifesto SHA-256
+  `ae12ad254feabadb92f562faf998e08e3fdad6e5b57a23f41dbe27bb632bef8c`.
+  O aceite com uma chamada real à OpenAI segue pendente.

@@ -8,6 +8,7 @@ import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
 import { errors as UndiciErrors, MockAgent } from "undici";
 import { OllamaDesktopRuntime } from "../packages/agent-core/src/desktop-runtime";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
+import { ModelTransportError } from "../packages/agent-core/src/model-failure";
 import type { ProviderSpec } from "../packages/contracts/src/index";
 import { webResearchConfiguration } from "../packages/contracts/src/models";
 
@@ -44,6 +45,73 @@ test("desktop opts into Responses for the documented exact families without chan
     await Promise.all([desktop.close(), shared.close()]);
   }
 });
+
+for (const scenario of ["recovered", "persistent", "http-error"] as const) {
+  test(`Mac OpenAI evaluator on Chat Completions handles ${scenario} interpretation failure`, async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), "desktop-interpretation-reset-"));
+    const saver = SqliteSaver.fromConnString(path.join(directory, "graph.sqlite"));
+    const runtime = new OllamaDesktopRuntime(saver);
+    const agent = new MockAgent();
+    agent.disableNetConnect();
+    t.mock.method(ProviderModels.prototype as unknown as { dispatcher: () => MockAgent }, "dispatcher", () => agent);
+    const pool = agent.get(origin);
+    const evaluator = "gpt-4.1-mini-2025-04-14";
+    const roles = { executor: model, evaluator };
+    const chat = { method: "POST", path: "/v1/chat/completions",
+      body: (body: string) => body.includes(evaluator) && body.includes("task_contract") };
+    const json = { headers: { "content-type": "application/json" } };
+    const reset = () => Object.assign(new Error("connection reset fixture"), { code: "ECONNRESET" });
+    if (scenario === "http-error") pool.intercept(chat).reply(400, { error: { message: "Invalid fixture request" } }, json);
+    else pool.intercept(chat).replyWithError(reset());
+    if (scenario === "persistent") pool.intercept(chat).replyWithError(reset());
+    if (scenario === "recovered") {
+      pool.intercept(chat).reply(200, {
+        id: "chatcmpl_fixture", object: "chat.completion", created: 1, model: evaluator,
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({
+          outcome: "answer", objective: "Answer the question", reason: "", requiredEvidence: "none", acceptanceCriteria: [], target: null,
+        }) } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }, json);
+      const message = outputMessage("recovered", "Resultado após reconexão.");
+      pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, eventStream(
+        { type: "response.created", response: responseBody("recovered", []) },
+        { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: message.id, delta: message.content[0]!.text },
+        { type: "response.output_item.done", output_index: 0, item: message },
+        { type: "response.completed", response: responseBody("recovered", [message]) },
+      ), { headers: { "content-type": "text/event-stream" } });
+    }
+    try {
+      const titles: string[] = [];
+      const deltas: string[] = [];
+      const result = runtime.run({
+        thread: { id: "fixture", title: "Retomada", messages: [], createdAt: 1, updatedAt: 1 },
+        request: "Responda à pergunta.", workspacePath: directory, modelRoles: roles,
+        provider: { ...provider, roles }, credential: "fixture-key", dockerSandboxEnabled: false,
+        mode: "plan", agentRuntime: "standard", assistantMessageId: "answer", contextPages: [],
+        openPreview: async () => assert.fail("No preview"),
+        callbacks: { approval: async () => assert.fail("No approval"), activity: ({ title }) => titles.push(title),
+          step: () => {}, reset: () => {}, delta: (_id, text) => deltas.push(text) },
+      });
+      if (scenario === "recovered") {
+        assert.equal((await result).message.text, "Resultado após reconexão.");
+        assert.equal(deltas.join(""), "Resultado após reconexão.");
+      } else if (scenario === "persistent") {
+        await assert.rejects(result, (error: unknown) => error instanceof ModelTransportError &&
+          error.failure.category === "connection_interrupted" && error.failure.code === "ECONNRESET");
+      } else {
+        await assert.rejects(result, (error: unknown) =>
+          Boolean(error && typeof error === "object" && "status" in error && error.status === 400));
+      }
+      assert.equal(titles.filter(title => title === "Tentando interpretar o pedido novamente").length, scenario === "http-error" ? 0 : 1);
+      agent.assertNoPendingInterceptors();
+    } finally {
+      await runtime.shutdown();
+      saver.db.close();
+      await agent.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
 
 for (const webEnabled of [false, true]) {
   test(`Mac OpenAI Responses reads a file, continues streaming and checks structured evidence with web ${webEnabled}`, async (t) => {
@@ -115,6 +183,7 @@ for (const webEnabled of [false, true]) {
     try {
       const deltas: string[] = [];
       const modelActivities: string[] = [];
+      const interpretationRetries: string[] = [];
       const webObservations: unknown[] = [];
       const result = await runtime.run({
         thread: { id: "fixture", title: "Arquitetura", messages: [], createdAt: 1, updatedAt: 1 },
@@ -129,6 +198,7 @@ for (const webEnabled of [false, true]) {
         assistantMessageId: "answer", contextPages: [], openPreview: async () => assert.fail("No preview"),
         callbacks: { approval: async () => assert.fail("No approval"), activity: ({ title, detail }) => {
           if (title === "OpenAI respondeu") modelActivities.push(detail ?? "");
+          if (title === "Tentando interpretar o pedido novamente") interpretationRetries.push(detail ?? "");
         },
           delta: (_id, text) => deltas.push(text), step: () => {}, reset: () => {} },
       });
@@ -136,6 +206,7 @@ for (const webEnabled of [false, true]) {
       assert.equal(result.message.text, answer);
       assert.equal(deltas.join(""), answer);
       assert.deepEqual(modelActivities, [model, model]);
+      assert.deepEqual(interpretationRetries, retryInterpretation ? [model] : []);
       assert.doesNotMatch(JSON.stringify(requests[1]?.input), /selected local Ollama model/);
       agent.assertNoPendingInterceptors();
       assert.equal(requests.length, 4);

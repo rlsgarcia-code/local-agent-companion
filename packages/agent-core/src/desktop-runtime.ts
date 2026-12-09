@@ -369,10 +369,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           : ({ changes: [], projects: [] }),
         retryInitialInterpretation: provider.kind === "openai" ? (error) => {
           const failure = modelFailures.terminalError(error, signal);
-          if (!(failure instanceof ModelTransportError) || failure.failure.category !== "request_timeout")
+          if (!(failure instanceof ModelTransportError) ||
+              !["request_timeout", "connection_interrupted"].includes(failure.failure.category))
             return false;
           if (interpretationActivity)
-            updateActivity(interpretationActivity, "thinking", "Tentando interpretar o pedido novamente", evaluatorModel.model, "active");
+            updateActivity(interpretationActivity, "thinking", "Tentando interpretar o pedido novamente", evaluatorModel.model, "active", "interpretation");
           return true;
         } : undefined,
         onContract: async (contract) => {
@@ -644,7 +645,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       }).catch(error => {
         const failure = modelFailures.terminalError(error, signal);
         if (!interpreted && interpretationActivity && failure instanceof ModelTransportError)
-          updateActivity(interpretationActivity, "thinking", `Falha ao interpretar o pedido · ${providerName}`, evaluatorModel.model, "failed");
+          updateActivity(interpretationActivity, "thinking", `Falha ao interpretar o pedido · ${providerName}`, evaluatorModel.model, "failed", "interpretation");
         throw failure;
       });
       signal.throwIfAborted();
