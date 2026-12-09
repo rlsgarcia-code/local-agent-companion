@@ -8,8 +8,10 @@ const appState = {
   draftMessages: new Map(),
   approval: null,
   approvalQueue: [],
-  inspectorMode: "activity",
+  inspectorMode: "context",
   inspectorOpen: false,
+  executionMode: "activity",
+  executionOpen: false,
   sidebarCollapsed: localStorage.getItem("companion.sidebarCollapsed") === "true",
   threadQuery: "",
   recommendationBusy: false,
@@ -50,8 +52,8 @@ const el = Object.fromEntries([
   "thread-title", "refresh-button", "model-button", "model-label", "web-research-toggle", "settings-button", "conversation", "welcome", "prompt",
   "runtime-button", "runtime-label", "runtime-popover", "close-runtimes", "context-button", "context-launcher",
   "jump-latest",
-  "execution-status", "execution-stage", "execution-age", "execution-details",
-  "mode-control", "cancel-button", "send-button", "composer-hint", "attach-source", "composer-sources", "run-state", "run-pulse", "setup-panel", "setup-title", "setup-copy",
+  "execution-status", "execution-stage", "execution-age", "execution-details", "execution-rail", "execution-rail-status", "execution-toggle", "execution-close", "execution-modes",
+  "mode-control", "cancel-button", "send-button", "composer-hint", "attach-source", "composer-sources", "context-title", "run-pulse", "setup-panel", "setup-title", "setup-copy",
   "workspace-run-recovery", "workspace-run-title", "workspace-run-message", "open-workspace-run", "resume-workspace-run", "cancel-workspace-run",
   "thread-workspace-binding", "bind-thread-workspace", "workspace-files-shortcut",
   "setup-action", "activity-count", "activity-list",
@@ -83,10 +85,15 @@ document.getElementById("open-game-studio").addEventListener("click",async(event
 async function initialize() {
   applyUiPreferences();
   appState.snapshot = await window.companion.snapshot();
-  if (appState.snapshot.running) appState.lastProgressAt = Date.now();
+  if (appState.snapshot.running) {
+    appState.lastProgressAt = Date.now();
+    appState.executionOpen = true;
+  }
   render();
   const contextObserver = new ResizeObserver(syncContextBounds);
   contextObserver.observe(el["context-browser-host"]);
+  const memoryDialog = document.getElementById("memory-entry");
+  new MutationObserver(syncContextBounds).observe(memoryDialog, { attributeFilter: ["open"] });
   window.addEventListener("resize", syncContextBounds);
   window.companion.onEvent(handleEvent);
   window.companion.onApproval(showApproval);
@@ -121,8 +128,8 @@ function handleEvent(event) {
     appState.changes = [];
     appState.selectedOutputs = null;
     appState.snapshot.running = true;
-    appState.inspectorMode = "activity";
-    appState.inspectorOpen = true;
+    appState.executionMode = "activity";
+    appState.executionOpen = true;
     const thread = appState.snapshot.threads.find((candidate) => candidate.id === event.threadId);
     if (thread && !thread.messages.some((message) => message.id === event.message.id)) {
       thread.messages.push(event.message);
@@ -169,7 +176,7 @@ function handleEvent(event) {
         activity.status === "active" ? { ...activity, status: "failed" } : activity);
     }
     if (event.message.humanInput) {
-      appState.inspectorOpen = true;
+      appState.executionOpen = true;
     }
     appState.draftMessages.delete(event.threadId);
     appState.changes = event.changes;
@@ -235,8 +242,8 @@ function render(conversationEffect = null) {
     appState.changes = [];
     appState.selectedOutputs = null;
     appState.lastProgressAt = snapshot.running ? Date.now() : 0;
-    if (["changes", "commands", "preview"].includes(appState.inspectorMode))
-      appState.inspectorMode = "activity";
+    appState.executionMode = "activity";
+    if (appState.inspectorMode === "preview") appState.inspectorMode = "context";
     appState.threadQuery = "";
     el["thread-search"].value = "";
     el["thread-list"].scrollTop = 0;
@@ -247,6 +254,7 @@ function render(conversationEffect = null) {
     thread.id === snapshot.activeThreadId && (thread.workspacePath ?? "") === snapshot.workspacePath);
   const shell = document.querySelector(".app-shell");
   shell.classList.toggle("inspector-open", appState.inspectorOpen);
+  shell.classList.toggle("execution-open", appState.executionOpen);
   shell.classList.toggle("sidebar-collapsed", appState.sidebarCollapsed);
   syncWorkspaceTreeIdentity(snapshot.workspacePath);
   el["workspace-label"].textContent = snapshot.workspacePath ? basename(snapshot.workspacePath) : "Escolher projeto";
@@ -294,28 +302,24 @@ function render(conversationEffect = null) {
   document.querySelectorAll("[data-runtime]").forEach((button) => button.classList.toggle("active", button.dataset.runtime === snapshot.agentRuntime));
   const activeContext = snapshot.context?.tabs.find((tab) => tab.id === snapshot.context.activeTabId);
   const inspectorTitles = {
-    activity: ({
-      running: "Agente trabalhando", cancelling: "Encerrando a execução…",
-      awaiting_approval: "Aguardando sua aprovação", awaiting_host: "Aguardando o aplicativo",
-      awaiting_credentials: "Aguardando credenciais", awaiting_input: "Aguardando sua direção", awaiting_reconciliation: "Aguardando verificação do resultado",
-    })[snapshot.runState] || (snapshot.running ? "Agente trabalhando" : snapshot.workspaceRun?.busy ? "Execução preservada em outra conversa" : "Execução"),
     context: activeContext?.title || "Páginas e pesquisa",
     preview: activeContext?.title || "Preview local",
     files: snapshot.workspacePath ? basename(snapshot.workspacePath) : "Arquivos do workspace",
-    memory: "Memória do workspace",
-    changes: `${appState.selectedOutputs?.changeCount ?? appState.changes.length} arquivo${(appState.selectedOutputs?.changeCount ?? appState.changes.length) === 1 ? "" : "s"}`,
-    commands: "Auditoria de comandos"
+    memory: "Memória do workspace"
   };
-  el["run-state"].textContent = inspectorTitles[appState.inspectorMode] || "Bancada";
+  el["context-title"].textContent = inspectorTitles[appState.inspectorMode];
   renderComposerStatus();
-  el["run-pulse"].classList.toggle("active", (snapshot.running && (!snapshot.runState || snapshot.runState === "running")) || (["context", "preview"].includes(appState.inspectorMode) && activeContext?.status === "loading"));
+  el["run-pulse"].classList.toggle("active", snapshot.running && (!snapshot.runState || snapshot.runState === "running"));
 }
 
 function renderComposerStatus() {
   const snapshot = appState.snapshot;
   const active = Boolean(snapshot && (snapshot.running || appState.sending));
   el["execution-status"].classList.toggle("hidden", !active);
-  if (!active) return;
+  if (!active) {
+    el["execution-rail-status"].textContent = snapshot?.workspaceRun?.busy ? "Execução preservada" : "";
+    return;
+  }
   const waiting = snapshot.runState?.startsWith("awaiting_");
   const currentActivity = appState.activities.find((activity) => activity.status === "active" && activity.phase !== undefined)
     || appState.activities.find((activity) => activity.status === "active");
@@ -334,6 +338,7 @@ function renderComposerStatus() {
   const seconds = appState.lastProgressAt ? Math.max(0, Math.floor((Date.now() - appState.lastProgressAt) / 1000)) : 0;
   const elapsed = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
   if (el["execution-stage"].textContent !== stage) el["execution-stage"].textContent = stage;
+  if (el["execution-rail-status"].textContent !== stage) el["execution-rail-status"].textContent = stage;
   el["execution-age"].textContent = seconds >= 5 && !waiting ? `${elapsed} sem atualização` : "";
 }
 
@@ -1034,6 +1039,23 @@ function renderInspector() {
   el["surface-changes-count"].textContent = String(changeCount);
   el["commands-mode-button"].classList.toggle("hidden", !commandCount);
   el["commands-count"].textContent = String(commandCount);
+  el["execution-rail"].classList.toggle("hidden", !appState.executionOpen);
+  el["execution-toggle"].classList.toggle("active", appState.executionOpen);
+  el["execution-toggle"].setAttribute("aria-expanded", String(appState.executionOpen));
+  const executionToggleLabel = appState.executionOpen ? "Ocultar execução" : "Mostrar execução";
+  el["execution-toggle"].setAttribute("aria-label", executionToggleLabel);
+  el["execution-toggle"].title = executionToggleLabel;
+  el["execution-modes"].classList.toggle("hidden", !changeCount && !commandCount);
+  if ((appState.executionMode === "changes" && !changeCount) || (appState.executionMode === "commands" && !commandCount))
+    appState.executionMode = "activity";
+  document.querySelectorAll("[data-execution-mode]").forEach(button => {
+    const selected = button.dataset.executionMode === appState.executionMode;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+  el["activity-view"].classList.toggle("hidden", appState.executionMode !== "activity");
+  el["surface-changes-view"].classList.toggle("hidden", appState.executionMode !== "changes");
+  el["commands-view"].classList.toggle("hidden", appState.executionMode !== "commands");
   el["surface-change-list"].replaceChildren(...(changes.length ? changes.map((change) => {
     const item = document.createElement("div");
     item.className = "surface-row change-surface-row";
@@ -1345,18 +1367,14 @@ function renderContext() {
   const filesVisible = appState.inspectorOpen && appState.inspectorMode === "files";
   const memoryVisible = appState.inspectorOpen && appState.inspectorMode === "memory";
   memoryPanel.show(memoryVisible, appState.snapshot.workspacePath);
-  const shell = document.querySelector(".app-shell");
-  shell.classList.toggle("context-mode", browserVisible || filesVisible);
-  shell.classList.toggle("surface-wide", browserVisible || filesVisible || memoryVisible);
   document.querySelector(".inspector").classList.toggle("preview-mode", appState.inspectorMode === "preview");
   document.querySelectorAll("[data-inspector-mode]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.inspectorMode === appState.inspectorMode);
+    const selected = button.dataset.inspectorMode === appState.inspectorMode;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
   });
-  el["activity-view"].classList.toggle("hidden", appState.inspectorMode !== "activity");
   el["context-view"].classList.toggle("hidden", !browserVisible);
   el["workspace-files-view"].classList.toggle("hidden", !filesVisible);
-  el["surface-changes-view"].classList.toggle("hidden", appState.inspectorMode !== "changes");
-  el["commands-view"].classList.toggle("hidden", appState.inspectorMode !== "commands");
   el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files", "memory"].includes(appState.inspectorMode)));
   el["context-button"].setAttribute("aria-expanded", String(appState.contextLauncherOpen));
   el["context-launcher"].classList.toggle("hidden", !appState.contextLauncherOpen);
@@ -1436,10 +1454,16 @@ async function performContextAction(action) {
 }
 
 function setInspectorMode(mode, outputs = null) {
+  if (["activity", "changes", "commands"].includes(mode)) {
+    appState.executionMode = mode;
+    appState.executionOpen = true;
+    appState.selectedOutputs = outputs;
+    render();
+    return;
+  }
   appState.inspectorMode = mode;
   appState.inspectorOpen = true;
   appState.contextLauncherOpen = false;
-  appState.selectedOutputs = outputs;
   localStorage.setItem("companion.inspectorMode", mode);
   render();
 }
@@ -1622,6 +1646,8 @@ function syncContextBounds() {
     && ["context", "preview"].includes(appState.inspectorMode)
     && Boolean(active)
     && !el["context-view"].classList.contains("hidden")
+    && !appState.contextLauncherOpen
+    && !document.getElementById("memory-entry").open
     && el["model-popover"].classList.contains("hidden")
     && el["model-picker"].classList.contains("hidden")
     && el["approval-modal"].classList.contains("hidden");
@@ -1723,7 +1749,7 @@ function applyUiPreferences() {
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(savedWidth)}px`);
   }
   const savedMode = localStorage.getItem("companion.inspectorMode");
-  if (["activity", "context", "preview", "files", "memory", "changes", "commands"].includes(savedMode)) appState.inspectorMode = savedMode;
+  if (["context", "preview", "files", "memory"].includes(savedMode)) appState.inspectorMode = savedMode;
   document.querySelectorAll("[data-theme]").forEach((button) => button.classList.toggle("active", button.dataset.theme === theme));
 }
 
@@ -1782,6 +1808,18 @@ el["new-thread"].addEventListener("click", async () => {
 });
 el["workspace-files-shortcut"].addEventListener("click", () => setInspectorMode("files"));
 el["execution-details"].addEventListener("click", () => setInspectorMode("activity"));
+el["execution-toggle"].addEventListener("click", () => {
+  appState.executionOpen = !appState.executionOpen;
+  render();
+});
+el["execution-close"].addEventListener("click", () => {
+  appState.executionOpen = false;
+  render();
+  el["execution-toggle"].focus();
+});
+document.querySelectorAll("[data-execution-mode]").forEach(button => {
+  button.addEventListener("click", () => setInspectorMode(button.dataset.executionMode, appState.selectedOutputs));
+});
 el["attach-source"].addEventListener("click", async () => {
   const threadId = appState.snapshot.activeThreadId;
   try {
@@ -1921,8 +1959,13 @@ document.addEventListener("pointerdown", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && appState.contextLauncherOpen) setContextLauncherOpen(false);
 });
-el["context-close"].addEventListener("click", () => { appState.inspectorOpen = false; appState.contextLauncherOpen = false; render(); });
-document.querySelectorAll("[data-inspector-mode]").forEach((button) => button.addEventListener("click", () => setInspectorMode(button.dataset.inspectorMode, appState.selectedOutputs)));
+el["context-close"].addEventListener("click", () => {
+  appState.inspectorOpen = false;
+  appState.contextLauncherOpen = false;
+  render();
+  el["context-button"].focus();
+});
+document.querySelectorAll("[data-inspector-mode]").forEach((button) => button.addEventListener("click", () => setInspectorMode(button.dataset.inspectorMode)));
 el.conversation.addEventListener("click", (event) => {
   const link = event.target.closest("button.message-link");
   if (link) openMessageLink(link);
@@ -1965,22 +2008,27 @@ el["inspector-resizer"].addEventListener("pointerdown", (event) => {
   if (!appState.inspectorOpen || window.innerWidth <= 980) return;
   const startX = event.clientX;
   const startWidth = document.querySelector(".inspector").getBoundingClientRect().width;
+  const canvasMin = parseFloat(getComputedStyle(document.querySelector(".app-shell")).getPropertyValue("--canvas-min"));
   document.body.classList.add("resizing-inspector");
   const move = (moveEvent) => {
-    const maximum = Math.min(900, window.innerWidth - 640);
-    const minimum = ["context", "preview", "files"].includes(appState.inspectorMode) ? 450 : 310;
+    const sidebar = document.querySelector(".sidebar").getBoundingClientRect().width;
+    const execution = el["execution-rail"].getBoundingClientRect().width;
+    const maximum = Math.min(900, window.innerWidth - sidebar - execution - canvasMin);
+    const minimum = Math.min(300, maximum);
     const width = Math.max(minimum, Math.min(maximum, startWidth + startX - moveEvent.clientX));
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(width)}px`);
   };
   const stop = () => {
     const width = Math.round(document.querySelector(".inspector").getBoundingClientRect().width);
-    if (width > 0) localStorage.setItem("companion.inspectorWidth", String(width));
+    if (width >= 310) localStorage.setItem("companion.inspectorWidth", String(width));
     document.body.classList.remove("resizing-inspector");
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", stop);
+    window.removeEventListener("pointercancel", stop);
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", stop);
+  window.addEventListener("pointercancel", stop);
 });
 el["model-button"].addEventListener("click", () => {
   setModelPickerOpen(el["model-picker"].classList.contains("hidden"));

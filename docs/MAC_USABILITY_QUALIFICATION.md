@@ -565,3 +565,18 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   e manifesto ativo com SHA-256
   `fdb68306a4977469982e9223e6eaba2b86f1d006d50c6ca567d2dbde80221554`.
   A latência com provedores reais depende de uma rodada de aceite.
+
+### Coluna de execução ao lado da conversa
+
+- **Fonte e escopo.** Bloco `companion-macos`, branch
+  `fix/macos-usability`, base `8c8aa0a`. A coluna de execução fica entre
+  a conversa e o painel de contexto. Abre ao iniciar uma rodada ou pelo
+  botão de execução no cabeçalho. Cada painel tem controle de fechamento
+  próprio. Atividade, alterações e comandos ficam na coluna de execução,
+  incluindo os atalhos nos resultados salvos.
+- **Verificação.** 61 testes direcionados passaram. O Electron demonstrou
+  coexistência com Web, Arquivos e Memória, fechamento independente,
+  acesso aos resultados salvos e Markdown ao vivo. A geometria foi
+  verificada na janela ampla e na largura mínima de 980 px.
+- **Instalação Test.** `0.13.8.28` aberta com assinatura local verificada.
+  Reutiliza o manifesto de motor da versão anterior.

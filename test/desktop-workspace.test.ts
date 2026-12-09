@@ -443,8 +443,11 @@ test("desktop evolves into an adaptive workbench with durable outputs and progre
   assert.match(html, /id="thread-search"/);
   assert.match(html, /id="sidebar-collapse"/);
   assert.match(html, /data-inspector-mode="preview"/);
-  assert.match(html, /data-inspector-mode="changes"/);
-  assert.match(html, /data-inspector-mode="commands"/);
+  assert.match(html, /id="execution-rail"/);
+  assert.match(html, /data-execution-mode="activity"/);
+  assert.match(html, /data-execution-mode="changes"/);
+  assert.match(html, /data-execution-mode="commands"/);
+  assert.doesNotMatch(html, /data-inspector-mode="(?:activity|changes|commands)"/);
   assert.match(html, /id="model-scrim"/);
   assert.match(html, /data-theme="system"/);
   assert.match(renderer, /outputDescriptors/);
@@ -786,7 +789,7 @@ test("desktop context view is explicit, visual, isolated and bounded", async () 
   assert.match(renderer, /setContextBounds/);
   assert.match(renderer, /toggleContextIncluded/);
   assert.match(renderer, /Internet permitida nesta sessão/);
-  assert.match(styles, /\.app-shell\.context-mode/);
+  assert.match(styles, /\.app-shell\.execution-open\.inspector-open/);
   assert.match(styles, /\.context-browser-host/);
   assert.match(preload, /companion:context-open/);
   assert.match(main, /contextBrowser\.selectedPages\(\)/);

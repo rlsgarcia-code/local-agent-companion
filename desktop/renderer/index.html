@@ -50,7 +50,10 @@
               <span>Web</span>
             </button>
             <button class="icon-button settings-button" id="settings-button" title="Configurar ambiente" aria-label="Configurar ambiente">⚙</button>
-            <button class="icon-button context-button" id="context-button" title="Abrir Web ou Arquivos" aria-label="Abrir Web ou Arquivos" aria-haspopup="menu" aria-expanded="false">▣</button>
+            <button class="icon-button execution-toggle" id="execution-toggle" type="button" title="Mostrar execução" aria-label="Mostrar execução" aria-controls="execution-rail" aria-expanded="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M6 5v14M11 6h7m-7 6h7m-7 6h7"></path><circle cx="6" cy="6" r="1.5"></circle><circle cx="6" cy="12" r="1.5"></circle><circle cx="6" cy="18" r="1.5"></circle></svg>
+            </button>
+            <button class="icon-button context-button" id="context-button" title="Abrir painel de contexto" aria-label="Abrir painel de contexto" aria-haspopup="menu" aria-expanded="false">▣</button>
           </div>
         </header>
 
@@ -117,26 +120,22 @@
         </section>
       </main>
 
-      <aside class="inspector">
-        <div class="inspector-resizer" id="inspector-resizer" aria-hidden="true"></div>
+      <aside class="execution-rail hidden" id="execution-rail" aria-labelledby="execution-title">
         <div class="inspector-head">
-          <div>
-            <nav class="inspector-modes" aria-label="Painel lateral">
-              <button class="active" data-inspector-mode="activity">EXECUÇÃO</button>
-              <button data-inspector-mode="context">WEB <span id="context-count">0</span></button>
-              <button data-inspector-mode="files">ARQUIVOS</button>
-              <button data-inspector-mode="memory">MEMÓRIA</button>
-              <button class="hidden" data-inspector-mode="preview" id="preview-mode-button">PREVIEW <span id="preview-count">0</span></button>
-              <button class="hidden" data-inspector-mode="changes" id="changes-mode-button">ALTERAÇÕES <span id="surface-changes-count">0</span></button>
-              <button class="hidden" data-inspector-mode="commands" id="commands-mode-button">COMANDOS <span id="commands-count">0</span></button>
-            </nav>
-            <h2 id="run-state">Pronto</h2>
+          <div class="execution-heading">
+            <h2 id="execution-title">Execução</h2>
+            <span id="execution-rail-status"></span>
           </div>
           <div class="inspector-head-actions">
             <span class="pulse" id="run-pulse"></span>
-            <button class="context-close" id="context-close" aria-label="Fechar bancada">×</button>
+            <button type="button" class="context-close" id="execution-close" aria-label="Fechar execução" title="Fechar execução">×</button>
           </div>
         </div>
+        <nav class="inspector-modes execution-modes hidden" id="execution-modes" aria-label="Detalhes da execução">
+          <button type="button" class="active" data-execution-mode="activity">ATIVIDADE</button>
+          <button type="button" class="hidden" data-execution-mode="changes" id="changes-mode-button">ALTERAÇÕES <span id="surface-changes-count">0</span></button>
+          <button type="button" class="hidden" data-execution-mode="commands" id="commands-mode-button">COMANDOS <span id="commands-count">0</span></button>
+        </nav>
         <div class="inspector-scroll" id="activity-view">
           <section class="setup-panel" id="setup-panel">
             <p class="section-label">INÍCIO RÁPIDO</p>
@@ -148,6 +147,28 @@
             <div class="section-heading"><span>AÇÕES DO AGENTE</span><small id="activity-count">0 eventos</small></div>
             <div class="activity-list" id="activity-list"><p class="empty-copy">A leitura de arquivos, buscas, alterações e comandos aparecerão aqui.</p></div>
           </section>
+        </div>
+        <section class="surface-list hidden" id="surface-changes-view" aria-label="Arquivos alterados">
+          <div class="surface-list-body" id="surface-change-list"></div>
+        </section>
+        <section class="surface-list hidden" id="commands-view" aria-label="Comandos executados">
+          <div class="surface-list-body" id="command-list"></div>
+        </section>
+      </aside>
+
+      <aside class="inspector" aria-label="Contexto">
+        <div class="inspector-resizer" id="inspector-resizer" aria-hidden="true"></div>
+        <div class="inspector-head">
+          <div>
+            <nav class="inspector-modes" aria-label="Abas do painel de contexto">
+              <button type="button" class="active" data-inspector-mode="context">WEB <span id="context-count">0</span></button>
+              <button type="button" data-inspector-mode="files">ARQUIVOS</button>
+              <button type="button" data-inspector-mode="memory">MEMÓRIA</button>
+              <button type="button" class="hidden" data-inspector-mode="preview" id="preview-mode-button">PREVIEW <span id="preview-count">0</span></button>
+            </nav>
+            <h2 id="context-title">Páginas e pesquisa</h2>
+          </div>
+          <button type="button" class="context-close" id="context-close" aria-label="Fechar contexto" title="Fechar contexto">×</button>
         </div>
         <section class="context-view hidden" id="context-view" aria-label="Contexto visual">
           <form class="context-open" id="context-open-form">
@@ -217,14 +238,6 @@
             <div id="memory-tree" aria-live="polite"></div>
             <button id="memory-more" type="button" hidden>Carregar mais</button>
           </div>
-        </section>
-        <section class="surface-list hidden" id="surface-changes-view" aria-label="Arquivos alterados">
-          <header><span class="section-label">RESULTADO LOCAL</span><h3>Arquivos alterados</h3><p>Arquivos observados na execução selecionada.</p></header>
-          <div class="surface-list-body" id="surface-change-list"></div>
-        </section>
-        <section class="surface-list hidden" id="commands-view" aria-label="Comandos executados">
-          <header><span class="section-label">AUDITORIA LOCAL</span><h3>Comandos</h3><p>Somente o comando e seu estado; saídas brutas não são persistidas.</p></header>
-          <div class="surface-list-body" id="command-list"></div>
         </section>
         <footer class="privacy-note"><span>◉</span><p><strong id="privacy-title">Local por padrão</strong><br><span id="privacy-copy">Projeto e conversas permanecem neste Mac.</span></p></footer>
       </aside>
