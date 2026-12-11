@@ -191,6 +191,9 @@ for (const agentRuntime of ["standard", "deep"] as const) {
     let sawVerified = false;
     evaluator.withStructuredOutput = (_schema: unknown, config?: { name?: string }) => ({ invoke: async (messages: Array<{ content: unknown }>) => {
       const input = JSON.stringify(messages.map(message => message.content));
+      if (config?.name === "workspace_work_synthesis") return {
+        frontId: null, frontTitle: "Navegação de teste", title: "Fluxo no navegador", summary: "Rodada de teste.", records: [],
+      };
       if (config?.name === "completion_verdict") {
         sawVerified = input.includes("browser_verified") && input.includes("Visibilidade privada");
         return { verdict: sawVerified ? "satisfied" : "blocked", reason: "Resultado observado" };

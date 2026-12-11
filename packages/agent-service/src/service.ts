@@ -2,6 +2,10 @@ import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingP
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
 import { withStrictStructuredOutput } from "../../agent-core/src/structured-output";
 import { WorkspaceMemory } from "./workspace-memory";
+import { WorkMemory } from "./work-memory";
+import { workMemoryMessages, workMemorySynthesis } from "../../agent-core/src/work-memory";
+import { workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "../../contracts/src/work-memory";
+import type { WorkspaceMemoryRange } from "../../contracts/src/workspace-memory";
 import { workspaceMemoryQuery, workspaceMemoryRead } from "../../contracts/src/workspace-memory";
 import { redactSensitiveText } from "../../agent-core/src/redaction";
 import { isSensitiveWorkspacePath } from "../../adapter-workspace/src/sensitive-files";
@@ -125,6 +129,7 @@ export class AgentService {
   private readonly goals: Goals;
   private readonly memory: ProductMemory;
   private readonly workspaceMemory: WorkspaceMemory;
+  private readonly workMemory: WorkMemory;
   private readonly models: Models;
   private readonly games: GameProjects;
   private readonly gameProduction: GameProduction;
@@ -156,6 +161,7 @@ export class AgentService {
     this.goals = new Goals(store);
     this.memory = new ProductMemory(store);
     this.workspaceMemory = new WorkspaceMemory(store);
+    this.workMemory = new WorkMemory(store);
     this.models = new Models(store, directory);
     this.games = new GameProjects(store, (reg, file) => {
       const transfer = this.transfers.get(reg, file.transferId);
@@ -201,6 +207,7 @@ export class AgentService {
     this.gameProduction.recover();
     this.inferenceBudgets.recover();
     this.workspaceMemory.recoverAnalyses();
+    this.workMemory.recover();
     this.recovered = true;
   }
   private checkpoint(reg: Registration): SqliteSaver {
@@ -689,6 +696,10 @@ export class AgentService {
         const spec: DesktopSpec = { profile: "desktop", spec: this.protect(reg, desktopSpec) };
         const created = this.store.db.transaction(()=>{
           const admitted=this.store.start(reg,v.sessionId,v.key,spec);
+          if (admitted.created && reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production") {
+            const request = spec.spec.userQuestion ?? spec.spec.request.split("\n\nUser-selected sources.", 1)[0]!;
+            this.workMemory.admit(reg, admitted.run, spec.spec.thread.id, redactSensitiveText(request, this.secrets(reg)).slice(0, 8000));
+          }
           if(admitted.created){const windows=this.models.configuration(reg)?.contextWindows;if(windows&&Object.keys(windows).length)this.store.saveReceipt(reg,admitted.run.id,`private:${admitted.run.id}:model-context-windows`,"configuration",windows);this.captureContextWorkingBudget(reg,admitted.run);}
           return admitted;
         })();
@@ -990,7 +1001,11 @@ export class AgentService {
           }
         if (!this.running.has(id)) {
           const unknown = this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND status='started' LIMIT 1").get(id)||this.hasPendingInference(reg,run);
-          this.store.updateRun(reg, id, unknown ? "awaiting_reconciliation" : "cancelled");
+          this.store.db.transaction(() => {
+            const updated = this.store.updateRun(reg, id, unknown ? "awaiting_reconciliation" : "cancelled");
+            if (!unknown) this.workMemory.finish(reg, updated, updated.state, false,
+              Boolean(this.store.receipt(reg, `private:${id}:memory-sensitive-read`)));
+          })();
         }
         return this.store.run(reg, id);
       }
@@ -1007,7 +1022,12 @@ export class AgentService {
           controller.abort(new Error("Cancelled by user with an unconfirmed operation result."));
           await this.runningTasks.get(id);
         }
-        return this.store.cancelUnknownRun(reg, id);
+        return this.store.db.transaction(() => {
+          const cancelled = this.store.cancelUnknownRun(reg, id);
+          this.workMemory.finish(reg, cancelled, cancelled.state, false,
+            Boolean(this.store.receipt(reg, `private:${id}:memory-sensitive-read`)));
+          return cancelled;
+        })();
       }
       case "runs.resume": {
         const { id } = z.object({ id: identifier }).strict().parse(p);
@@ -1225,10 +1245,33 @@ export class AgentService {
           throw new AgentError(errors.forbidden, "Workspace reading memory belongs to the desktop workspace.");
         if (this.store.workspaceStatus(reg.workspace).busy)
           throw new AgentError(errors.conflict, "Conclua ou cancele a execução deste workspace antes de apagar a memória.");
-        if (method === "workspace.memory.delete")
-          return this.workspaceMemory.remove(reg, workspaceMemoryRead.parse(p).id);
-        z.object({}).strict().parse(p);
-        return this.workspaceMemory.remove(reg);
+        if (method === "workspace.memory.clear") z.object({}).strict().parse(p);
+        const id = method === "workspace.memory.delete" ? workspaceMemoryRead.parse(p).id : undefined;
+        return this.store.db.transaction(() => {
+          const result = this.workspaceMemory.remove(reg, id);
+          if (result.deleted) this.workMemory.invalidateSources(reg, id);
+          return result;
+        })();
+      }
+      case "workspace.workMemory.overview":
+      case "workspace.workMemory.list":
+      case "workspace.workMemory.get":
+      case "workspace.workMemory.correct":
+      case "workspace.workMemory.remove": {
+        if (reg.product !== "companion-mac" || !reg.workspace)
+          throw new AgentError(errors.forbidden, "Work memory belongs to the Mac workspace.");
+        if (method === "workspace.workMemory.overview") return this.workMemory.overview(reg, workMemoryQuery.parse(p));
+        if (method === "workspace.workMemory.list") return this.workMemory.list(reg, workMemoryQuery.parse(p));
+        if (method === "workspace.workMemory.get") return this.workMemory.get(reg, workMemoryRead.parse(p).id);
+        if (this.store.workspaceStatus(reg.workspace).busy)
+          throw new AgentError(errors.conflict, "Aguarde o término da execução para alterar a memória de trabalho.");
+        if (method === "workspace.workMemory.remove") return this.workMemory.remove(reg, workMemoryRemove.parse(p));
+        const correction = workMemoryCorrect.parse(this.protect(reg, p));
+        const cleaned = workMemoryCorrect.parse({ ...correction,
+          ...(correction.title ? { title: redactSensitiveText(correction.title) } : {}),
+          ...(correction.summary ? { summary: redactSensitiveText(correction.summary) } : {}),
+        });
+        return this.workMemory.correct(reg, cleaned);
       }
       case "memory.list":
         z.object({}).strict().parse(p);
@@ -1279,6 +1322,59 @@ export class AgentService {
   }
   private start(reg: Registration, run: Run, spec: DurableSpec): void {
     this.launch(reg, run, spec);
+  }
+
+  private queueWorkMemory(reg: Registration, run: Run, spec: DesktopSpec, answer: string, clean: (value: string) => string) {
+    const round = this.workMemory.forRun(reg, run.id);
+    if (round?.status !== "queued") return;
+    const controller = new AbortController();
+    const provider = spec.spec.provider ?? {
+      kind: "ollama" as const, endpoint: "http://127.0.0.1:11434/v1",
+      roles: spec.spec.modelRoles, authHeader: "authorization" as const,
+    };
+    const lease = `work-memory:${run.id}`;
+    const credential = provider.credentialRef && this.credentials.acquire(reg, provider.credentialRef, lease);
+    this.memoryJobs.push({
+      controller,
+      next: async () => {
+        const current = this.workMemory.get(reg, round.id);
+        if (current?.status !== "queued" || current.revision !== round.revision ||
+            controller.signal.aborted || provider.credentialRef && !credential) return false;
+        const fronts = this.workMemory.frontsFor(reg, current.threadId, current.request ?? current.title);
+        const evidence = current.sources.slice(0, 12).flatMap(({ id }) => {
+          const entry = this.workspaceMemory.get(reg, id);
+          return entry ? [{ id, kind: entry.kind, path: entry.path, query: entry.query,
+            sourceQuestion: entry.sourceQuestion, sourceAnswer: entry.sourceAnswer?.slice(0, 900),
+            excerpt: entry.excerpt.slice(0, 2000) }] : [];
+        });
+        const models = new ProviderModels(provider, credential, controller.signal, "desktop");
+        try {
+          const model = models.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
+          const result = await withStrictStructuredOutput(model, workMemorySynthesis, "workspace_work_synthesis")
+            .invoke(workMemoryMessages({
+              request: current.request ?? current.title, response: clean(answer).slice(0, 6500), outcome: current.outcome ?? "unknown",
+              fronts: fronts.map(({ id, title, summary }) => ({ id, title, summary: summary.slice(0, 500) })), evidence,
+            }), {
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+              callbacks: [new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false))],
+            });
+          controller.signal.throwIfAborted();
+          const parsed = workMemorySynthesis.parse(this.protect(reg, result));
+          const synthesis = workMemorySynthesis.parse({ ...parsed, frontTitle: clean(parsed.frontTitle),
+            title: clean(parsed.title), summary: clean(parsed.summary), records: parsed.records.map(record => ({
+              ...record, title: clean(record.title), summary: clean(record.summary),
+              userQuote: record.userQuote ? clean(record.userQuote) : null,
+            })),
+          });
+          this.workMemory.apply(reg, round.id, round.revision, synthesis, fronts.map(front => front.id), evidence.map(entry => entry.id));
+        } finally { await models.close(); }
+        return false;
+      },
+      finish: () => {
+        this.credentials.release(lease);
+        this.workMemory.unavailable(reg, round.id);
+      },
+    });
   }
 
   private queueMemoryAnswers(
@@ -1427,10 +1523,17 @@ export class AgentService {
           ...spec.spec,
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
+          ...(reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production" ? { workMemory: {
+            overview: () => this.workMemory.overview(reg, { limit: 8 }),
+            list: (query: Parameters<WorkMemory["list"]>[1]) => this.workMemory.list(reg, { ...query, limit: Math.min(query.limit ?? 8, 10) }),
+            get: (id: string) => this.workMemory.get(reg,id),
+            context: (query: string) => this.workMemory.context(reg, spec.spec.thread.id, cleanMemoryText(query)),
+          } } : {}),
           ...(reg.workspace ? { workspaceMemory: {
             list: (query: Parameters<WorkspaceMemory["list"]>[1]) => this.workspaceMemory.list(reg, query),
             get: (id: string) => this.workspaceMemory.get(reg, id),
             match: async (objective, request) => this.workspaceMemory.match(reg, objective, cleanMemoryText(request)),
+            onRecall: (id: string) => this.workMemory.link(reg, run.id, id),
             isCurrent: async (record) => {
               if (!record.path || isSensitiveWorkspacePath(record.path)) return false;
               const version = this.workspaceMemory.version(reg, record.id);
@@ -1446,6 +1549,7 @@ export class AgentService {
               const query = queries.join("\n");
               const memoryId = recordMemory(`hosted-web:${id}`, { kind: "web", source: "OpenAI Web Search", question,
                 query, excerpt: sources.join("\n") });
+              if (memoryId) this.workMemory.link(reg, run.id, memoryId);
               memoryActivity(memoryId, "Pesquisa web registrada", "search", query);
             },
           } } : {}),
@@ -1504,7 +1608,7 @@ export class AgentService {
                   this.store.saveReceipt(reg, run.id, fileVersionKey, "configuration", before);
                 return result;
               }, "note", isDesktopWorkspaceRead(reg, spec, tool));
-              const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string } } });
+              const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string; artifact?: WorkspaceMemoryRange } } });
               const reply = data?.value?.data;
               if (data?.kind !== "tool-message" || reply?.status === "error") return result;
               const blocks: unknown[] = Array.isArray(reply?.content) ? reply.content : [];
@@ -1531,11 +1635,15 @@ export class AgentService {
                 const offset = deep ? input.offset : input.start;
                 const unit = deep ? "linhas" : "UTF-16";
                 const version = this.store.receipt(reg, fileVersionKey)?.value;
+                const range = reply?.artifact?.unit === "utf16" ? reply.artifact : typeof offset === "number"
+                  ? { start: offset, end: null, total: null, unit: deep ? "lines" as const : "utf16" as const } : undefined;
                 const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
                   ...(readingQuestion ? { sourceQuestion: readingQuestion } : {}),
                   ...(typeof version === "string" ? { fileVersion: version } : {}),
+                  ...(range ? { range } : {}),
                   ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
                 if (memoryId) {
+                  this.workMemory.link(reg, run.id, memoryId);
                   memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
                   memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
                   try {
@@ -1544,6 +1652,7 @@ export class AgentService {
                 }
               } else if (tool === "web_search" && typeof input?.query === "string") {
                 const memoryId = recordMemory(id, { kind: "web", question, query: input.query, source: "SearXNG", excerpt: text });
+                if (memoryId) this.workMemory.link(reg, run.id, memoryId);
                 memoryActivity(memoryId, "Pesquisa web registrada", "search", input.query, reply?.tool_call_id);
               }
               return result;
@@ -1672,13 +1781,27 @@ export class AgentService {
               }
             }
             const message = "profile" in spec ? (result as { message?: { outcome?: string } }).message : undefined;
-            this.store.updateRun(reg, run.id, message?.outcome === "failed" ? "failed" : "completed", {
+            const terminal = this.store.updateRun(reg, run.id, message?.outcome === "failed" ? "failed" : "completed", {
               result: Buffer.byteLength(JSON.stringify(result)) > 512 * 1024
                 ? { kind: "agent-result-transfer", ...this.persistTransfer(reg, `result:${run.id}`, this.protect(reg, result)) }
                 : this.protect(reg, result),
           });
+            if ("profile" in spec) {
+              const answer = (result as { message?: { text?: string } })?.message?.text;
+              this.workMemory.finish(reg, terminal, message?.outcome ?? terminal.state, Boolean(answer),
+                Boolean(this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`)),
+                answer ? cleanMemoryText(answer).slice(0, 2400) : undefined);
+            }
           })();
           if ("profile" in spec && reg.product === "companion-mac" && reg.workspace) {
+            const response = (result as { message?: { text?: string } })?.message?.text;
+            if (response) {
+              try { this.queueWorkMemory(reg, run, spec, response, cleanMemoryText); }
+              catch {
+                const round = this.workMemory.forRun(reg, run.id);
+                if (round) this.workMemory.unavailable(reg, round.id);
+              }
+            }
             try {
               this.queueMemoryAnswers(reg, run, spec, cleanMemoryText, reading => {
                 const saved = memoryReadActivities.get(reading.id);
@@ -1750,6 +1873,11 @@ export class AgentService {
         if (!this.closed && controller.signal.aborted) {
           const unknown = this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND status='started' LIMIT 1").get(run.id)||this.hasPendingInference(reg,run);
           this.store.updateRun(reg, run.id, unknown ? "awaiting_reconciliation" : "cancelled");
+        }
+        if (!this.closed && "profile" in spec) {
+          const current = this.store.run(reg, run.id);
+          if (terminalStates.has(current.state)) this.store.db.transaction(() => this.workMemory.finish(reg, current, current.state, false,
+            Boolean(this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`))))();
         }
         this.running.delete(run.id);
         this.runningTasks.delete(run.id);

@@ -27,6 +27,7 @@ import {
 } from "../../contracts/src/index";
 import { MAX_TRANSFER_BYTES, TRANSFER_CHUNK_BYTES, type Transfer } from "../../contracts/src/transfers";
 import { contentHash } from "../../contracts/src/identity";
+import type { WorkMemoryCorrect, WorkMemoryNode, WorkMemoryOverview, WorkMemoryPage, WorkMemoryQuery, WorkMemoryRemove } from "../../contracts/src/work-memory";
 import { gameProjectArchive, gameMutationInspection, type GameMutationInspection, type GameDocument, type GameFile, type GameProject,
   type GameRevision, type GameProjectArchive, type GameProjectSnapshot, type GameProjectEvent, type LegacyGameDesignConversion } from "../../contracts/src/games";
 import type { GameArtifact, GameProductionJob, GameProductionCapabilities, GameQualityAssessment, GameValidationReport } from "../../contracts/src/game-production";
@@ -153,6 +154,21 @@ export class AgentClient {
       ? {transferId:(await this.upload(`model-assistance:${randomUUID()}`,bytes,"application/json")).id}
       : request;
     return this.call<ModelAssistanceResult>("models.assist",params,100_000);
+  }
+  workMemoryOverview(query: WorkMemoryQuery = {}): Promise<WorkMemoryOverview> {
+    return this.call("workspace.workMemory.overview", query);
+  }
+  workMemoryList(query: WorkMemoryQuery): Promise<WorkMemoryPage> {
+    return this.call("workspace.workMemory.list", query);
+  }
+  workMemoryGet(id: string): Promise<WorkMemoryNode | null> {
+    return this.call("workspace.workMemory.get", { id });
+  }
+  workMemoryCorrect(input: WorkMemoryCorrect): Promise<WorkMemoryNode> {
+    return this.call("workspace.workMemory.correct", input);
+  }
+  workMemoryRemove(input: WorkMemoryRemove): Promise<{ deleted: number }> {
+    return this.call("workspace.workMemory.remove", input);
   }
   engineInfo(): Promise<EngineInfo> {
     return this.call("engine.info");

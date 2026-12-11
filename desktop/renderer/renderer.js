@@ -78,7 +78,19 @@ const el = Object.fromEntries([
   "approval-modal", "approval-title", "approval-detail", "approval-guidance", "approval-auto-note", "deny-approval", "approve-for-me", "allow-approval", "toast"
 ].map((id) => [id, document.getElementById(id)]));
 
-const memoryPanel = workspaceMemoryPanel(openMessageLink);
+const memoryPanel = workspaceMemoryPanel(openMessageLink, selectMemoryThread);
+
+async function selectMemoryThread(id, valid) {
+  if (!appState.snapshot.threads.some(thread => thread.id === id))
+    throw new Error("Conversa indisponível no histórico deste workspace.");
+  const next = await window.companion.selectThread(id);
+  if (!valid()) return;
+  appState.selectedOutputs = null;
+  appState.snapshot = next;
+  appState.activities = [];
+  appState.changes = [];
+  render({ type: "reset" });
+}
 initialize().catch(showError);
 document.getElementById("open-game-studio").addEventListener("click",async(event)=>{const button=event.currentTarget;button.disabled=true;try{await window.companion.openGameStudio();}catch(error){showError(error);}finally{button.disabled=Boolean(appState.snapshot?.threads.find(thread=>thread.id===appState.snapshot.activeThreadId)?.archived);}});
 

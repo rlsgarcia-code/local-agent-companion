@@ -27,6 +27,12 @@ export type WorkspaceMemoryItem = {
 };
 
 export type WorkspaceMemoryAnalysisStatus = "pending" | "analyzing" | "ready" | "unavailable";
+export type WorkspaceMemoryRange = {
+  start: number;
+  end: number | null;
+  total: number | null;
+  unit: "utf16" | "lines";
+};
 export type WorkspaceMemoryEntry = WorkspaceMemoryItem & {
   excerpt: string;
   sourceAnswer?: string | null;
@@ -34,5 +40,8 @@ export type WorkspaceMemoryEntry = WorkspaceMemoryItem & {
   runInProgress?: boolean;
   answer: string | null;
   truncated: boolean;
+  range?: WorkspaceMemoryRange;
+  versionRecorded?: boolean;
+  versionId?: string;
 };
 export type WorkspaceMemoryPage = { items: WorkspaceMemoryItem[]; next: number | null; analysisPending?: number };

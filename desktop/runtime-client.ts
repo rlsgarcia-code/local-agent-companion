@@ -32,6 +32,7 @@ import type {
   DesktopRuntimeRunOptions,
   DesktopRuntimeRunResult,
   PullProgress,
+  WorkMemoryCorrect, WorkMemoryQuery, WorkMemoryRemove,
 } from "./contracts";
 
 type RuntimeOptions = DesktopRuntimeRunOptions;
@@ -203,6 +204,16 @@ export class OllamaDesktopRuntime {
   }
   async workspaceMemory(workspace: string, method: "list" | "get" | "delete" | "clear", input: unknown) {
     return (await this.connect(workspace)).call(`workspace.memory.${method}`, input);
+  }
+  async workMemory(workspace: string) {
+    const client = await this.connect(workspace);
+    return {
+      overview: (query: WorkMemoryQuery) => client.workMemoryOverview(query),
+      list: (query: WorkMemoryQuery) => client.workMemoryList(query),
+      get: (id: string) => client.workMemoryGet(id),
+      correct: (input: WorkMemoryCorrect) => client.workMemoryCorrect(input),
+      remove: (input: WorkMemoryRemove) => client.workMemoryRemove(input),
+    };
   }
   async workspaceStatus(workspace = ""): Promise<DesktopWorkspaceRunStatus> {
     const client = await this.connect(workspace);

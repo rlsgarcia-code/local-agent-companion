@@ -9,7 +9,8 @@ import type {
   DesktopSnapshot,
   DesktopModelSettingsInput,
   PullProgress,
-  SendRequest, WorkspaceMemoryEntry, WorkspaceMemoryPage, WorkspaceMemoryQuery
+  SendRequest, WorkspaceMemoryEntry, WorkspaceMemoryPage, WorkspaceMemoryQuery,
+  WorkMemoryCorrect, WorkMemoryNode, WorkMemoryOverview, WorkMemoryPage, WorkMemoryQuery, WorkMemoryRemove,
 } from "./contracts";
 import type { DesktopWorkspaceDirectory } from "./workspace-browser";
 
@@ -24,6 +25,16 @@ const api = {
   chooseTextSources: (threadId: string): Promise<Array<{ name: string; text: string }>> =>
     ipcRenderer.invoke("companion:choose-text-sources", threadId),
   listWorkspaceDirectory: (relativePath = ""): Promise<DesktopWorkspaceDirectory> => ipcRenderer.invoke("companion:workspace-list", relativePath),
+  workMemoryOverview: (query: WorkMemoryQuery): Promise<WorkMemoryOverview> =>
+    ipcRenderer.invoke("companion:work-memory-overview", query),
+  workMemoryList: (query: WorkMemoryQuery): Promise<WorkMemoryPage> =>
+    ipcRenderer.invoke("companion:work-memory-list", query),
+  workMemoryGet: (id: string): Promise<WorkMemoryNode | null> =>
+    ipcRenderer.invoke("companion:work-memory-get", { id }),
+  workMemoryCorrect: (input: WorkMemoryCorrect): Promise<WorkMemoryNode> =>
+    ipcRenderer.invoke("companion:work-memory-correct", input),
+  workMemoryRemove: (input: WorkMemoryRemove): Promise<{ deleted: number } | null> =>
+    ipcRenderer.invoke("companion:work-memory-remove", input),
   listWorkspaceMemory: (query: WorkspaceMemoryQuery): Promise<WorkspaceMemoryPage> =>
     ipcRenderer.invoke("companion:workspace-memory-list", query),
   readWorkspaceMemory: (id: string): Promise<WorkspaceMemoryEntry | null> =>

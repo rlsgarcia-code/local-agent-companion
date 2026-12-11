@@ -1,7 +1,7 @@
 import { contentHash } from "../../contracts/src/identity";
 import type { Registration } from "../../contracts/src/index";
 import type {
-  WorkspaceMemoryEntry, WorkspaceMemoryItem, WorkspaceMemoryKind, WorkspaceMemoryPage, WorkspaceMemoryQuery,
+  WorkspaceMemoryEntry, WorkspaceMemoryItem, WorkspaceMemoryKind, WorkspaceMemoryPage, WorkspaceMemoryQuery, WorkspaceMemoryRange,
 } from "../../contracts/src/workspace-memory";
 import { namespace } from "./security";
 import type { Store } from "./store";
@@ -42,6 +42,8 @@ export class WorkspaceMemory {
       this.store.db.exec("ALTER TABLE workspace_memory ADD COLUMN reading_question TEXT");
     if (!readings.some(({ name }) => name === "file_version"))
       this.store.db.exec("ALTER TABLE workspace_memory ADD COLUMN file_version TEXT");
+    if (!readings.some(({ name }) => name === "reading_range"))
+      this.store.db.exec("ALTER TABLE workspace_memory ADD COLUMN reading_range TEXT");
     const answers = this.store.db.pragma("table_info(workspace_memory_source_answers)") as { name: string }[];
     if (!answers.some(({ name }) => name === "source_question"))
       this.store.db.exec("ALTER TABLE workspace_memory_source_answers ADD COLUMN source_question TEXT");
@@ -52,18 +54,18 @@ export class WorkspaceMemory {
   }
 
   record(reg: Registration, run: string, key: string, record: {
-    kind: WorkspaceMemoryKind; path?: string; question: string; sourceQuestion?: string; query?: string; source: string; excerpt: string; fileVersion?: string;
+    kind: WorkspaceMemoryKind; path?: string; question: string; sourceQuestion?: string; query?: string; source: string; excerpt: string; fileVersion?: string; range?: WorkspaceMemoryRange;
   }): string | undefined {
     if (!reg.workspace || reg.product !== "companion-mac") return;
     const scope = namespace(reg);
     const id = contentHash({ scope, run, key });
     this.store.db.prepare(`INSERT INTO workspace_memory
-      (id, namespace, run, kind, path, question, query, source, created, excerpt, truncated, reading_question, file_version)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+      (id, namespace, run, kind, path, question, query, source, created, excerpt, truncated, reading_question, file_version, reading_range)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
       .run(id, scope, run, record.kind, record.path ?? null,
         record.question.slice(0, 8000), record.query?.slice(0, 2048) ?? null, record.source, Date.now(),
         record.excerpt.slice(0, 24_000), Number(record.excerpt.length > 24_000), record.sourceQuestion?.trim().slice(0, 600) || null,
-        record.fileVersion ?? null);
+        record.fileVersion ?? null, record.range ? JSON.stringify(record.range) : null);
     return id;
   }
 
@@ -80,32 +82,37 @@ export class WorkspaceMemory {
     if (!terms.length) return [];
     const rows = this.store.db.prepare(`SELECT m.id, m.path, m.kind, m.question, m.query,
       coalesce(a.source_question,m.reading_question,'') AS sourceQuestion,
-      substr(coalesce(a.answer,a.document_context,''),1,700) AS summary
+      substr(coalesce(a.answer,'') || ' ' || coalesce(a.document_context,''),1,3000) AS summary,
+      substr(m.excerpt,1,8000) AS excerpt
       FROM workspace_memory m LEFT JOIN workspace_memory_source_answers a ON a.id=m.id
       WHERE m.namespace=? ORDER BY m.rowid DESC LIMIT 1000`).all(namespace(reg)) as Array<{
-        id: string; path: string | null; kind: string; question: string; query: string | null; sourceQuestion: string; summary: string;
+        id: string; path: string | null; kind: string; question: string; query: string | null; sourceQuestion: string; summary: string; excerpt: string;
       }>;
     const frequencies = new Map(terms.map(term => [term, 0]));
     const candidates = rows.map(row => {
       const target = new Set(searchWords(row.path || row.query || ""));
-      const subject = new Set(searchWords(`${row.question} ${row.sourceQuestion} ${row.summary}`));
-      const matches = terms.filter(term => target.has(term) || subject.has(term));
+      const subject = new Set(searchWords(`${row.sourceQuestion} ${row.summary}`));
+      const background = new Set(searchWords(`${row.question} ${row.excerpt}`));
+      const matches = terms.filter(term => target.has(term) || subject.has(term) || background.has(term));
       for (const term of matches) frequencies.set(term, frequencies.get(term)! + 1);
-      return { row, target, matches };
+      return { row, target, subject, matches };
     });
     const normalizedInput = input.toLowerCase();
-    const scored = candidates.flatMap(({ row, target, matches }) => {
+    const scored = candidates.flatMap(({ row, target, subject, matches }) => {
       const exactPath = row.path && normalizedInput.includes(row.path.toLowerCase());
       const score = matches.reduce((total, term) =>
-        total + (target.has(term) ? 2 : 1) * Math.log2(1 + rows.length / frequencies.get(term)!), 0);
+        total + (target.has(term) ? 2 : subject.has(term) ? 1.5 : 0.5) * Math.log2(1 + rows.length / frequencies.get(term)!), 0);
       return exactPath || score >= 2 ? [{ row, score: score + (exactPath ? 100 : 0) }] : [];
     }).sort((a, b) => b.score - a.score);
-    const sources = new Set<string>();
+    const sources = new Map<string, Set<string>>();
     const results: WorkspaceMemoryEntry[] = [];
     for (const { row } of scored) {
       const source = row.path ?? row.query ?? row.id;
-      if (sources.has(source)) continue;
-      sources.add(source);
+      const pages = sources.get(source) ?? new Set<string>();
+      const evidence = row.kind === "file" ? contentHash(row.excerpt || row.sourceQuestion || row.id) : source;
+      if (pages.has(evidence) || pages.size >= 2) continue;
+      pages.add(evidence);
+      sources.set(source, pages);
       const record = this.get(reg, row.id);
       if (record) results.push(record);
       if (results.length === 6) break;
@@ -212,9 +219,10 @@ export class WorkspaceMemory {
     if (query.before !== undefined) { clauses.push("rowid < ?"); parameters.push(query.before); }
     if (query.query) {
       for (const term of query.query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10)) {
-        clauses.push(`instr(lower(coalesce(path, '') || ' ' || question || ' ' || coalesce(query, '') || ' ' ||
+        clauses.push(`instr(lower(coalesce(path, '') || ' ' || question || ' ' || coalesce(query, '') || ' ' || excerpt || ' ' ||
           coalesce(reading_question, '') || ' ' || coalesce((SELECT a.source_question FROM workspace_memory_source_answers a
-            WHERE a.id=workspace_memory.id), '')), ?) > 0`);
+            WHERE a.id=workspace_memory.id), '') || ' ' || coalesce((SELECT coalesce(a.answer,'') || ' ' || coalesce(a.document_context,'')
+            FROM workspace_memory_source_answers a WHERE a.id=workspace_memory.id), '')), ?) > 0`);
         parameters.push(term);
       }
     }
@@ -233,11 +241,19 @@ export class WorkspaceMemory {
   get(reg: Registration, id: string): WorkspaceMemoryEntry | null {
     if (!reg.workspace || reg.product !== "companion-mac") return null;
     const record = this.store.db.prepare(`SELECT ${fields}, excerpt, truncated, ${documentContext} AS documentContext,
+      reading_range AS rangeJSON, file_version AS savedVersion,
       EXISTS(SELECT 1 FROM runs r WHERE r.id=workspace_memory.run AND r.state IN ('running', 'awaiting_input', 'awaiting_approval', 'awaiting_host', 'awaiting_credentials', 'awaiting_reconciliation')) AS runInProgress,
       (SELECT answer FROM workspace_memory_answers a WHERE a.run = workspace_memory.run) AS answer,
       (SELECT answer FROM workspace_memory_source_answers a WHERE a.id = workspace_memory.id) AS sourceAnswer
       FROM workspace_memory WHERE namespace=? AND id=?`)
-      .get(namespace(reg), id) as (Omit<WorkspaceMemoryEntry, "truncated" | "runInProgress"> & { truncated: number; runInProgress: number }) | undefined;
-    return record ? { ...record, truncated: Boolean(record.truncated), runInProgress: Boolean(record.runInProgress) } : null;
+      .get(namespace(reg), id) as (Omit<WorkspaceMemoryEntry, "truncated" | "runInProgress"> & { truncated: number; runInProgress: number; rangeJSON: string | null; savedVersion: string | null }) | undefined;
+    if (!record) return null;
+    const { rangeJSON, savedVersion, ...data } = record;
+    const legacy = data.query?.match(/^Offset (\d+) · (UTF-16|linhas)$/);
+    const range = rangeJSON ? JSON.parse(rangeJSON) as WorkspaceMemoryRange : legacy && data.kind === "file"
+      ? { start: Number(legacy[1]), end: null, total: null, unit: legacy[2] === "linhas" ? "lines" as const : "utf16" as const } : undefined;
+    return { ...data, ...(range ? { range } : {}), ...(data.kind === "file" ? { versionRecorded: Boolean(savedVersion) } : {}),
+      ...(savedVersion ? { versionId: contentHash({ workspace: namespace(reg), version: savedVersion }) } : {}),
+      truncated: Boolean(data.truncated), runInProgress: Boolean(data.runInProgress) };
   }
 }

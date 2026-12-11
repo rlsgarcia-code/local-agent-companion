@@ -691,3 +691,36 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
 - **Instalação Test.** `0.13.8.33` aberta com assinatura local verificada
   e manifesto ativo `1dcaa4d85a716e663c948b1b2175bc539f1e699ab06f857a6e876f0aac98f3a0`.
   O novo comportamento ainda aguarda uma rodada com a OpenAI real.
+
+### Memória de trabalho do workspace
+
+- **Objetivo e fonte.** Organizar a evolução do trabalho em uma árvore de
+  frentes, rodadas e registros vinculados a evidências. Blocos `engine`,
+  `contracts-sdk` e `companion-macos`, branch `fix/macos-usability`,
+  base `d1a787b`. A captura começa nas próximas rodadas do perfil de
+  workspace do Mac. Uma rodada pode referenciar uma fonte anterior ao
+  recuperar explicitamente seu registro.
+- **Motor.** O serviço guarda uma entrada por rodada. A síntese agendada
+  usa o avaliador configurado e o orçamento existente. Sem credencial,
+  orçamento ou após interrupção, a rodada segue navegável com síntese
+  indisponível. O índice local combina associação à conversa e termos
+  do histórico. Só um trecho declarado pelo usuário pode constar como
+  direção. A ferramenta `recall_workspace_work` navega a árvore e
+  `recall_workspace_context` consulta as evidências. Leituras novas do
+  Standard guardam o intervalo exato. Registros antigos ou leituras
+  sem intervalo completo declaram cobertura desconhecida.
+- **Mac e compatibilidade.** A aba **Memória → Trabalho** expõe o panorama,
+  a linha do tempo, correções e remoção com revisão. Excluir uma fonte
+  invalida a síntese dependente. A migração SQLite é aditiva. Os métodos
+  privados de outros perfis e as permissões de ferramentas preservam
+  o contrato existente.
+- **Validação.** 104 testes direcionados e 42 de repositório passaram.
+  O Electron com perfil descartável confirmou o estado inicial vazio,
+  navegação, correção e abertura de evidência no modal. O teste do
+  serviço confirmou a conclusão antes da síntese e o reaproveitamento
+  da direção em outra conversa.
+- **Instalação Test.** `0.13.8.34` aberta com assinatura local verificada
+  e motor ativo com manifesto SHA-256
+  `c7d7d260fb2d9254b098169cc499ef9f753e5bc966911f148d63a7092ca03387`.
+  As 89 fontes instaladas continuam no banco, e a nova árvore começa
+  vazia. A qualidade da organização com o provedor real aguarda aceite.

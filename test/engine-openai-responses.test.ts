@@ -475,6 +475,8 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     });
     const getReading = async () => await after!.dispatch(reg, "workspace.memory.get", { id: records.items[0]!.id }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryEntry;
     let entry = await getReading();
+    assert.deepEqual(entry.range, { start: 0, end: fileContent.length, total: fileContent.length, unit: "utf16" });
+    assert.equal(entry.versionRecorded, true);
     assert.equal(entry.question, "Read the README.");
     assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);

@@ -705,6 +705,22 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .memory-reading { width: calc(100% - 12px); display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 7px 6px; border: 0; border-radius: 6px; text-align: left; background: transparent; color: var(--text); font-size: 11px; cursor: pointer; }
 .memory-reading span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memory-reading small { flex: none; color: var(--muted); }
+.memory-kinds { flex-wrap: wrap; }
+.work-memory-overview, .work-memory-body { padding: 6px 8px 9px; overflow-wrap: anywhere; }
+.work-memory-overview { margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.work-memory-overview h3, .work-memory-overview p, .work-memory-body p { margin: 4px 0 8px; font-size: 12px; white-space: pre-wrap; }
+.work-memory-body small { color: var(--muted); }
+.work-memory-actions { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0; }
+.work-memory-actions button, .work-memory-body > button, .work-memory-edit button {
+  border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text);
+  padding: 4px 7px; font-size: 11px; cursor: pointer;
+}
+.work-memory-edit label { display: block; margin: 6px 0; font-size: 11px; }
+.work-memory-edit :is(input, textarea, select) {
+  display: block; width: 100%; margin-top: 3px; padding: 5px; font: inherit;
+  border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text);
+}
+.work-memory-edit textarea { min-height: 90px; resize: vertical; }
 #memory-more { margin: 12px 5px 0; }
 .memory-dialog { width: min(760px, calc(100vw - 48px)); max-height: 82vh; padding: 0; color: var(--text); border: 1px solid var(--line-strong); border-radius: 15px; background: var(--surface); box-shadow: 0 24px 80px var(--shadow); }
 .memory-dialog::backdrop { background: rgba(0, 0, 0, .48); }

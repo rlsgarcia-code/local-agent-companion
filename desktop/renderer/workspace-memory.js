@@ -1,6 +1,7 @@
 import { updateMarkdownContent } from "./message-markdown.ts";
+import { renderWorkMemory } from "./work-memory.js";
 
-export function workspaceMemoryPanel(openLink) {
+export function workspaceMemoryPanel(openLink, openThread) {
   const panel = document.getElementById("workspace-memory-view");
   const tree = document.getElementById("memory-tree");
   const search = document.getElementById("memory-search");
@@ -27,6 +28,7 @@ export function workspaceMemoryPanel(openLink) {
   let entryTimer;
   let entryRequest = 0;
   let currentEntry = null;
+  let workPage = null;
   let deleting = false;
   const expanded = new Set();
 
@@ -162,20 +164,36 @@ export function workspaceMemoryPanel(openLink) {
         more.hidden = true;
         return;
       }
-      const page = await window.companion.listWorkspaceMemory({
+      const work = kind === "work";
+      const query = search.value;
+      const page = work ? await window.companion.workMemoryOverview({ query, ...(append ? { before: cursor } : {}) })
+        : await window.companion.listWorkspaceMemory({
         kind, query: search.value, ...(append ? { before: cursor } : {}),
       });
       if (request !== generation) return;
       if (indexing) {
-        indexing.hidden = !page.analysisPending;
-        indexing.textContent = page.analysisPending ? `Atualizando memória · ${page.analysisPending} leitura(s)` : "";
+        const pending = work ? page.pending : page.analysisPending;
+        indexing.hidden = !pending;
+        indexing.textContent = pending ? `Atualizando memória · ${pending} ${work ? "rodada(s)" : "leitura(s)"}` : "";
       }
       clearTimeout(refreshTimer);
-      if (page.analysisPending && visible) refreshTimer = setTimeout(() => {
+      if ((work ? page.pending : page.analysisPending) && visible) refreshTimer = setTimeout(() => {
         if (visible) void load(false, true);
       }, 1000);
       items = append ? [...items, ...page.items] : page.items;
       cursor = page.next;
+      if (work) {
+        const nextPage = { ...page, items };
+        if (quiet && JSON.stringify(workPage) === JSON.stringify(nextPage)) return;
+        workPage = nextPage;
+        renderWorkMemory(tree, workPage, {
+          search: query.trim(), openSource: open, openThread,
+          valid: () => visible && kind === "work" && workPage === nextPage, reload: () => void load(),
+        });
+        more.hidden = cursor === null;
+        return;
+      }
+      workPage = null;
       render();
     } catch (error) {
       if (request !== generation) return;
@@ -235,6 +253,8 @@ export function workspaceMemoryPanel(openLink) {
   dialog.addEventListener("close", () => clearTimeout(entryTimer));
   for (const button of switches) button.addEventListener("click", () => {
     kind = button.dataset.memoryKind;
+    workPage = null;
+    clearButton.hidden = kind === "work";
     for (const choice of switches) choice.setAttribute("aria-pressed", String(choice === button));
     void load();
   });
@@ -254,6 +274,7 @@ export function workspaceMemoryPanel(openLink) {
         clearTimeout(entryTimer);
         if (indexing) indexing.hidden = true;
         items = [];
+        workPage = null;
         cursor = null;
         search.value = "";
         expanded.clear();

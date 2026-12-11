@@ -487,3 +487,4 @@ export type DesktopRuntimeRunResult = {
 };
 
 export * from "./workspace-memory";
+export * from "./work-memory";
