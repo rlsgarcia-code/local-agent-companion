@@ -661,6 +661,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         answer = formatDesktopIncompleteResult(
           gate.completionReason,
           changes.map((change) => change.path),
+          gate.writtenDeliverable ? { draft: answer } : undefined,
         );
       }
       if (!answer) throw new Error("O agente terminou sem uma resposta final.");

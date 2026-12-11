@@ -551,7 +551,7 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(html, /id="deny-approval">Recusar/);
   assert.match(renderer, /Recusar e orientar/);
   assert.match(renderer, /answerApproval\(id, approved, approveForRun, guidance\)/);
-  assert.match(runtime, /userDirection: guidance/);
+  assert.match(runtime, /userDirection: approval\.guidance/);
   assert.match(runtime, /scope: "sensitive-file-read"/);
   assert.match(runtime, /risk: "sensitive"/);
   assert.match(preload, /companion:set-docker-sandbox/);

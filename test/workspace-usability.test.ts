@@ -68,7 +68,7 @@ test("a workspace inspection exposes only read tools and rejects an unsolicited 
   assert.equal(completionGateResult(result).completionOutcome, "complete");
 });
 
-test("the Mac delivers a grounded proposal after review feedback without requesting a file edit", async (t) => {
+for (const verifierBlocked of [false, true]) test(`the Mac keeps a grounded proposal without requesting a file edit (verifier blocked: ${verifierBlocked})`, async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "companion-proposal-"));
   const saver = SqliteSaver.fromConnString(path.join(root, "graph.sqlite"));
   const runtime = new OllamaDesktopRuntime(saver);
@@ -96,6 +96,15 @@ test("the Mac delivers a grounded proposal after review feedback without request
       }
       assert.equal(name, "completion_verdict");
       assert.ok(messages.some(message => message.text.includes("Evaluate the written deliverable")));
+      assert.ok(messages.every(message => !message.text.includes("satisfied requires relevant actual file changes")));
+      const evidence = JSON.parse(messages.at(-1)!.text);
+      assert.equal(evidence.currentRequest, requestWithSource);
+      assert.equal(evidence.observedRead, true);
+      assert.equal(Object.hasOwn(evidence, "changedFiles"), false);
+      if (verifierBlocked) {
+        reviews++;
+        return { verdict: "blocked", reason: "The verifier asked for a diff." };
+      }
       return ++reviews === 1
         ? { verdict: "needs_work", reason: "The proposed fix is still missing." }
         : { verdict: "satisfied", reason: "The answer includes a concrete proposal grounded in worker.ts." };
@@ -114,10 +123,18 @@ test("the Mac delivers a grounded proposal after review feedback without request
       callbacks: { approval: async () => { approvals++; return false; }, activity: item => phases.push(item.title),
         delta: () => {}, step: () => {}, reset: () => {} },
     });
-    assert.equal(result.message.status, "complete", result.message.text);
-    assert.equal(result.message.text, proposal);
-    assert.equal(reviews, 2);
-    assert.ok(phases.includes("Continuando após verificar evidências (1/2)"));
+    if (verifierBlocked) {
+      assert.equal(result.message.status, "failed");
+      assert.equal(result.message.outcome, "blocked");
+      assert.match(result.message.text, /Resposta não verificada/);
+      assert.match(result.message.text, /O worker tem um problema/);
+      assert.doesNotMatch(result.message.text, /Nenhuma alteração verificável/);
+    } else {
+      assert.equal(result.message.status, "complete", result.message.text);
+      assert.equal(result.message.text, proposal);
+    }
+    assert.equal(reviews, verifierBlocked ? 1 : 2);
+    assert.equal(phases.includes("Continuando após verificar evidências (1/2)"), !verifierBlocked);
     assert.equal(approvals, 0);
     assert.equal(executor.boundTools.includes("replace_in_file"), false);
     assert.ok(executor.boundTools.includes("read_file"));
@@ -128,6 +145,41 @@ test("the Mac delivers a grounded proposal after review feedback without request
     saver.db.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a declined optional inspection does not block a proposal supported by another file", async () => {
+  let denied = false;
+  let observedRead = false;
+  const executor = new ScriptedModel([
+    new AIMessage({ content: "", tool_calls: [{ name: "read_file", args: { path: "private" }, id: "private" }] }),
+    new AIMessage({ content: "", tool_calls: [{ name: "read_file", args: { path: "public" }, id: "public" }] }),
+    new AIMessage("O código público indica que vale propor uma fila."),
+  ]);
+  const classifier = { invoke: async (messages: BaseMessage[]) => ({ text: JSON.stringify(
+    messages.some(message => message.text.includes("Evaluate the written deliverable"))
+      ? { verdict: "satisfied", reason: "The public source supports the proposal." }
+      : { outcome: "plan", objective: "Propose a design", requiredEvidence: "workspace_read" }
+  ) }) } as unknown as BaseChatModel;
+  const agent = createAgent({
+    model: executor,
+    tools: [tool(({ path }: { path: string }) => {
+      if (path === "private") {
+        denied = true;
+        return "The user declined sharing this source.";
+      }
+      observedRead = true;
+      return "Public source";
+    }, { name: "read_file", schema: z.object({ path: z.string() }) })],
+    middleware: [createTaskCompletionMiddleware({
+      model: classifier, mode: "review", conversation: [{ role: "user", content: "Propose a design" }],
+      workspaceInspectionTools: new Set(["read_file"]),
+      approvalWasDenied: () => denied, hasObservedRead: () => observedRead,
+      signal: AbortSignal.timeout(10_000), onRetry: async () => assert.fail("The written proposal has evidence"),
+    })],
+  });
+  const result = await agent.invoke({ messages: [{ role: "user", content: "Propose a design" }] });
+  assert.ok(denied && observedRead);
+  assert.equal(completionGateResult(result).completionOutcome, "complete");
 });
 
 test("a textual tool call is repaired through the real graph, and only the structured call reads the workspace", async () => {

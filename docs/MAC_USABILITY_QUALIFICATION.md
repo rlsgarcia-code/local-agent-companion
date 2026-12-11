@@ -667,3 +667,27 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   e manifesto de motor ativo com SHA-256
   `da5c026dfe2fb0ffe7d608d61461f1953b46edf2dd97a747a1f119266120d731`.
   A rodada corrigida com OpenAI real segue pendente.
+
+### Conclusão de propostas após uma recusa
+
+- **Objetivo e fonte.** Preservar a resposta escrita e as restrições da
+  decisão do usuário. Bloco `engine`, perfil macOS, repositório Companion,
+  branch `fix/macos-usability`, base `4f8f41b`. Mudanças internas ao motor,
+  sem migração nem API pública nova.
+- **Causa observada.** Uma recusa abortava a verificação mesmo quando a
+  resposta escrita já podia ser sustentada por outras evidências. Em uma
+  rodada instalada posterior, sem recusa, o verificador ainda exigiu uma
+  implementação de uma proposta já classificada como plano. O Mac
+  descartou a resposta escrita ao apresentar o resultado incompleto.
+- **Correção.** No Mac, propostas e respostas de inspeção continuam
+  sujeitas às permissões da rodada e podem usar outras evidências após
+  uma recusa. A verificação recebe o pedido e evidências pertinentes ao
+  texto. Quando a verificação falha, o Mac conserva a resposta disponível,
+  sinalizada como não verificada. Implementações com aprovação recusada
+  mantêm o bloqueio.
+- **Verificação.** 111 testes direcionados e 42 do repositório passaram.
+  Regressões cobrem evidência alternativa depois de recusa, preservação
+  de proposta quando a revisão bloqueia e reconexão em edição recusada.
+- **Instalação Test.** `0.13.8.33` aberta com assinatura local verificada
+  e manifesto ativo `1dcaa4d85a716e663c948b1b2175bc539f1e699ab06f857a6e876f0aac98f3a0`.
+  O novo comportamento ainda aguarda uma rodada com a OpenAI real.
