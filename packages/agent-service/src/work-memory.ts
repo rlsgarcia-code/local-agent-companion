@@ -13,6 +13,7 @@ const words = (query: string) => [...new Set(query.match(/[\p{L}\p{N}]{2,}/gu) ?
 export function roundProofs(id: string, report?: DesktopReport) {
   if (!report) return [];
   return [
+    ...(report.validations ?? []).map(detail => ({ id: contentHash({ id, validation: detail }), type: "validation", detail })),
     ...report.checks.map(detail => ({ id: contentHash({ id, check: detail.sequence }), type: "command", detail })),
     ...report.artifacts.map(detail => ({ id: contentHash({ id, artifact: detail.path, hash: detail.sha256 }), type: "artifact", detail })),
   ];

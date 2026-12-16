@@ -35,7 +35,10 @@ if (explicitOutput) {
   await rm(root, { recursive: true, force: true });
   await mkdir(root, { recursive: true });
 }
+const validator = process.env.COMPANION_VALIDATOR_IMAGE_ID || "";
+if (validator && !/^sha256:[a-f0-9]{64}$/.test(validator)) throw new Error("Expected immutable validator image ID");
 const built = await esbuild.build({
+  define: { COMPANION_VALIDATOR_IMAGE_ID: JSON.stringify(validator) },
   entryPoints: { service: "packages/agent-service/src/main.ts", "bootstrap-lock": "packages/agent-service/src/bootstrap-lock.ts", "adapter-kit": "packages/agent-core/src/adapter-kit.ts", "game-assets-worker":"packages/adapter-game-assets/src/worker.ts", "game-media-worker":"packages/adapter-game-assets/src/candidate.ts", "game-browser-worker":"packages/adapter-game-browser/src/worker.ts", "game-browser-candidate":"packages/adapter-game-browser/src/candidate-main.ts", "game-web-worker":"packages/adapter-game-web/src/worker.ts", "unity-output-inspector":"packages/adapter-game-unity/src/kit.ts" },
   outdir: root,
   outExtension: { ".js": ".cjs" },

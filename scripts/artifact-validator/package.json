@@ -1,0 +1,1 @@
+{"name":"companion-artifact-validator","private":true,"dependencies":{"@microsoft/powerbi-report-authoring-cli":"0.5.0","yauzl":"3.4.0"}}

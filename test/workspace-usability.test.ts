@@ -481,7 +481,8 @@ test("Docker evidence ignores sensitive paths and invalidates a regenerated vers
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("Power BI ZIP survives a pending Windows check without repeated identical verification", async t => {
+for (const verified of [false, true]) test(verified ? "Mac shows final validation before the earlier draft" :
+  "Power BI ZIP survives a pending Windows check without repeated identical verification", async t => {
   const dir = await mkdtemp(path.join(tmpdir(), "companion-zip-"));
   const saver = SqliteSaver.fromConnString(":memory:");
   const runtime = new OllamaDesktopRuntime(saver);
@@ -501,6 +502,10 @@ test("Power BI ZIP survives a pending Windows check without repeated identical v
       const evidence = JSON.parse(messages.at(-1)!.text);
       assert.equal(evidence.changedFiles[0].path, "Projeto.zip");
       assert.match(evidence.executionEvidence[0].detail, /41 schemas/);
+      if (verified) {
+        assert.equal(evidence.validation.status, "passed");
+        return { verdict: "satisfied", reason: "Local package checked." };
+      }
       return { verdict: "needs_work", reason: "Abrir no Power BI Desktop no Windows." };
     },
   }) };
@@ -510,6 +515,8 @@ test("Power BI ZIP survives a pending Windows check without repeated identical v
     await writeFile(path.join(dir, "Projeto.zip"), Buffer.from("504b0506" + "00".repeat(18), "hex"));
     return "41 schemas validados";
   });
+  t.mock.getter(DockerSandboxManager.prototype, "hasArtifactValidator", () => verified);
+  t.mock.method(DockerSandboxManager.prototype, "validateArtifacts", async () => ({ status: "passed", detail: "ZIP (CRC)" }));
   try {
     const result = await runtime.run({
       thread: { id: "powerbi", title: "Pacote", messages: [], createdAt: 1, updatedAt: 1 },
@@ -518,6 +525,13 @@ test("Power BI ZIP survives a pending Windows check without repeated identical v
       contextPages: [], openPreview: async () => {}, callbacks: { approval: async () => true, activity: () => {},
         delta: () => {}, step: () => {}, reset: () => {} },
     });
+    if (verified) {
+      assert.equal(result.message.outcome, "verified");
+      assert.match(result.message.text, /^\*\*Validação local concluída\*\* — ZIP \(CRC\)[\s\S]*Projeto.zip[\s\S]*antes da validação final[\s\S]*Windows/);
+      assert.equal(result.message.outputs?.report?.validations?.at(-1)?.status, "passed");
+      assert.equal(executor.calls, 2);
+      return;
+    }
     assert.match(result.message.text, /Entrega parcial/);
     assert.match(result.message.text, /Projeto.zip/);
     assert.match(result.message.text, /Power BI Desktop no Windows/);

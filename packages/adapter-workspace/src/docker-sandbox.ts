@@ -10,10 +10,22 @@ import { DOCKER_SANDBOX_PROXY_IMAGE, managedDockerImageAliases } from "../../age
 import { dockerResourceLimits } from "../../agent-core/src/docker-recommendation";
 import { resolveDockerExecutable } from "./local-executable";
 
+// Optional, pinned by the engine packager. Neither the model nor a project can choose the validator.
+declare const COMPANION_VALIDATOR_IMAGE_ID: string;
+const validatorImage = typeof COMPANION_VALIDATOR_IMAGE_ID === "string" ? COMPANION_VALIDATOR_IMAGE_ID : "";
+
 const SANDBOX_NETWORK = "local-companion-sandbox";
 const IMAGE_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$/;
 const CONTAINER_PATH = /^\/?(?:[A-Za-z0-9._-]+\/?)*$/;
 const MAX_OUTPUT = 80_000;
+
+// A private validator expects the snapshot mount and returns a structured
+// verdict even on failure. It cannot double as an ordinary command image.
+export function isExecutionImage(repository: string, id: string, validator = validatorImage) {
+  if (repository.split("/").at(-1) === "companion-artifact-validator") return false;
+  const hash = id.replace(/^sha256:/, "");
+  return !validator || !/^[a-f0-9]{12,64}$/.test(hash) || !validator.startsWith("sha256:" + hash);
+}
 
 export type DockerImageInfo = {
   alias: string;
@@ -94,7 +106,8 @@ export class DockerSandboxManager {
           !value.Repository ||
           value.Repository === "<none>" ||
           !value.Tag ||
-          value.Tag === "<none>"
+          value.Tag === "<none>" ||
+          !isExecutionImage(value.Repository, value.ID ?? "")
         )
           return [];
         return [
@@ -108,6 +121,19 @@ export class DockerSandboxManager {
         return [];
       }
     });
+  }
+
+  get hasArtifactValidator() { return /^sha256:[a-f0-9]{64}$/.test(validatorImage); }
+
+  public async validateArtifacts(snapshot: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (!this.hasArtifactValidator || !path.isAbsolute(snapshot) || snapshot.includes(","))
+      throw new Error("Validador de arquivos indisponível.");
+    const { output } = await runDocker([
+      "run", "--rm", "--pull=never", "--network=none", ...resourceArguments(),
+      "--mount", "type=bind,src=" + snapshot + ",dst=/input,readonly", validatorImage,
+    ], signal, 60_000);
+    return JSON.parse(output) as unknown;
   }
 
   public async prepareImage(image: string): Promise<DockerImageInfo> {
@@ -473,7 +499,7 @@ async function runDocker(
       signal?.removeEventListener("abort", abort);
       reject(error);
     });
-    child.once("exit", (code) => {
+    child.once("close", (code) => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       if (signal?.aborted)

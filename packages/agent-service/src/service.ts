@@ -1343,7 +1343,8 @@ export class AgentService {
             controller.signal.aborted || provider.credentialRef && !credential) return false;
         const fronts = this.workMemory.frontsFor(reg, current.threadId, current.request ?? current.title);
         const proofs = roundProofs(current.id, current.report);
-        const offered = [...proofs.filter(item => item.type === "command").slice(-8),
+        const offered = [...proofs.filter(item => item.type === "validation").slice(-1),
+          ...proofs.filter(item => item.type === "command").slice(-8),
           ...proofs.filter(item => item.type === "artifact").slice(0, 16)];
         const evidence = current.sources.slice(-16).reverse().flatMap(({ id }) => {
           const entry = this.workspaceMemory.get(reg, id);
@@ -1357,6 +1358,7 @@ export class AgentService {
           const result = await withStrictStructuredOutput(model, workMemorySynthesis, "workspace_work_synthesis")
             .invoke(workMemoryMessages({
               request: current.request ?? current.title, response: clean(answer).slice(0, 6500), outcome: current.outcome ?? "unknown",
+              ...(current.report?.validations?.length ? { deliveryObjective: current.report.objective } : {}),
               proofs: offered,
               fronts: fronts.map(({ id, title, summary }) => ({ id, title, summary: summary.slice(0, 500) })), evidence,
             }), {

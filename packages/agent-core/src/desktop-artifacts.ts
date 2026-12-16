@@ -9,11 +9,11 @@ import type { DesktopChange, DesktopReport } from "../../contracts/src/desktop";
 type Artifact = DesktopReport["artifacts"][number];
 type Snapshot = { files: Map<string, string>; complete: Set<string>; directories: Set<string> };
 const ignored = new Set([".git", "node_modules", ".venv", ".cache", ".ssh", ".aws"]);
-const eligible = (name: string) => name.length <= 4096 && !path.isAbsolute(name)
+export const eligible = (name: string) => name.length <= 4096 && !path.isAbsolute(name)
   && !name.split(/[\\/]/).some(part => ignored.has(part) || part === "..")
   && !isSensitiveWorkspacePath(name) && !/[\u0000-\u001f]/.test(name);
 
-async function local(root: string, name: string) {
+export async function local(root: string, name: string) {
   const resolved = await resolveReadablePath(root, name);
   if (resolved !== path.resolve(await realpath(root), name)) throw new Error("Indirect path");
   return resolved;
@@ -93,6 +93,9 @@ export class ArtifactLedger {
       while (dir !== "." && !before.directories.has(dir)) dir = path.dirname(dir);
       return before.complete.has(dir);
     });
+    // Keep delivery entry points even for generators producing hundreds of nested files.
+    const priority = (name: string) => /\.(pbip|zip)$/i.test(name) ? 1 : 0;
+    changed.sort(([a], [b]) => priority(b) - priority(a));
     await this.refresh(changed.map(([name]) => ({ path: name, kind: before.files.has(name) ? "modified" : "created" })), command);
   }
 

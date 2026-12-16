@@ -122,6 +122,10 @@ export const desktopReport = z.object({
     bytes: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
     origin: z.enum(["docker", "edit"]), command: z.number().optional(),
   })).max(100),
+  validations: z.array(z.object({
+    validator: z.string().max(100), snapshot: z.string().max(64),
+    status: z.enum(["passed", "failed", "warning", "blocked"]), detail: z.string().max(3200),
+  })).max(4).optional(),
   checks: z.array(z.object({
     sequence: z.number().int().positive(), command: z.string().max(500), image: z.string().max(256),
     cwd: z.string().max(4096), network: z.boolean(), success: z.boolean(), detail: z.string().max(600),

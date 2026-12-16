@@ -796,3 +796,94 @@ da prova de um procedimento e a visualização do relatório da rodada com
 dados sintéticos. Os ensaios de formulário local, prévia Docker e bloqueio
 de saída passaram. A geração integral de jogo por modelo, as APIs externas
 com credenciais reais e a aceitação humana continuam fora desta medição.
+
+### Validação de entregas geradas no Companion Test .36
+
+Base `0c7ec63`, branch `fix/macos-usability`. Blocos engine, contracts-sdk
+e cliente Mac. A versão anterior aceitou um pacote com erro de referência
+de tema e avisos de layout, embora os comandos do gerador tivessem sucesso.
+O aceite exige que defeitos detectados cheguem ao executor antes do parecer
+de conclusão e que uma entrega alterada perca a comprovação anterior.
+
+O middleware de conclusão oferece ao cliente uma etapa opcional para
+verificar os arquivos observados em `workspace_change`. O cliente desktop
+envia ao adaptador Docker uma cópia temporária dos arquivos selecionados.
+A ferramenta de validação é fixada pelo empacotador. A configuração do
+modelo, o pedido e os arquivos do usuário não escolhem o executável.
+O cliente mantém a aprovação de comando e o escopo da execução.
+O provedor continua recebendo somente os dados da tarefa e os diagnósticos
+limitados pelo fluxo normal. O verificador local não recebe credenciais.
+
+O contrato `DesktopReport.validations` é opcional. Guarda até quatro
+resultados com hash do conjunto, escopo e diagnóstico. A memória de trabalho
+pode referenciar essas provas separadamente dos comandos. Só um comando
+bem-sucedido e sem rede pode fundamentar um procedimento de uma rodada
+verificada. O VS Code mantém o fluxo anterior sem instalar o adaptador.
+
+#### Preparação e teste offline
+
+Com Docker e a imagem local `node:22-bookworm-slim`, em ambiente de build
+limpo, preparar dependências pelo lock com acesso ao npm uma vez. Usar o
+ID imutável retornado pelo Docker para a plataforma de destino.
+
+```sh
+npm ci --prefix scripts/artifact-validator --ignore-scripts --no-fund --no-audit
+export COMPANION_VALIDATOR_IMAGE_ID="$(docker build -q --network=none --pull=false -t companion-artifact-validator:1 scripts/artifact-validator)"
+node scripts/artifact-validator/smoke.mjs
+node scripts/build-engine.mjs --output=.cache/novo-candidato/engine-dist
+```
+
+O runtime usa `--pull=never`, sem rede e com montagem somente para leitura.
+A ausência da imagem configurada deixa a validação pendente. Builds sem
+ID preservam o fluxo comum para ZIP e sinalizam pendência para PBIP solto.
+A varredura usa os itens observados na rodada e pastas Report e SemanticModel
+irmãs do PBIP. A cópia é limitada a 96 MiB. O ZIP tem limites de extração,
+checagem de CRC e comparação dos projetos de mesmo nome na cópia e no pacote.
+Os diagnósticos da CLI PBIR 0.5.0 retornam como dados ao agente, dentro das
+duas tentativas de reparo já existentes. Um conjunto idêntico com erro ou aviso
+interrompe a repetição. A checagem offline usa `--no-schema`. Ela não comprova
+conformidade integral dos schemas, atualização das consultas, execução de DAX,
+renderização ou abertura no Power BI Desktop.
+
+#### Evidência local de 16 de dezembro
+
+Uma execução OpenAI autorizada no Electron .36, em diretório vazio e perfil
+isolado, com oito mensagens de contexto e o pedido original. Docker e
+aprovação padrão limitados à rodada. O executor gerou e revisou os arquivos
+sem intervenções externas. A primeira revisão encontrou ausência de
+`.platform` e risco de corte nos filtros. Após regeneração, a CLI indicou
+três avisos de altura de texto. A primeira candidata registrava também
+esse resultado como falha. O executor ajustou o gerador e refez o pacote.
+A terceira revisão passou, a mensagem terminou com `verified` e a memória
+chegou a `ready` com os três recibos.
+
+Duração até a conclusão de 672,727 s contra 269,036 s no ensaio .35 com
+defeito. Houve 55 chamadas registradas até o término, 54 com uso informado.
+Foram 1.683.593 tokens de entrada incluindo 1.354.730 de cache e 28.404 de
+saída. A síntese de memória posterior está fora dessa medição. Houve 62
+eventos de pesquisa registrada. O custo e as repetições continuam altos.
+
+A inspeção externa do pacote final conferiu 50 arquivos com schema disponível,
+seis expressões M, 33 referências, 39 visuais e cinco relações. O recurso
+de tema não declarava schema. Os 61 itens do ZIP passaram no CRC e a cópia
+do projeto coincidiu com a pasta. Essas verificações externas complementam
+o escopo do validador embarcado. Não houve execução em Windows.
+
+A revisão local final .36-r4 omite a imagem privada da lista de execução,
+evita repetir aprovação com conteúdo inválido inalterado, agrupa os
+diagnósticos por regra, distingue avisos de erros e apresenta o recibo
+antes do relato anterior do agente. A síntese recebe o objetivo da rodada
+e a prioridade da prova final. O ensaio anterior registrou na síntese uma
+pendência da CLI que já havia sido resolvida. Não houve nova inferência
+após esses ajustes. O adaptador final foi testado com Docker e as duas saídas
+intactas. Rejeitou a .35 e aprovou a .36 com o mesmo SHA-256 de conjunto
+`8e2ad5b8324e9dddaf80973acbeebf41754489d9a4529095b10ced04c64c5de3`.
+
+Suíte na revisão intermediária com 916 testes aprovados e 42 de repositório,
+um opcional de navegador exercitado separadamente. Na revisão final passaram
+os 26 casos focados, build, verificação de tipos e controles offline.
+Instalação local ad hoc apenas no Local Companion Test 0.13.8.36, assinatura
+conferida e manifesto ativo
+`508667d8b64af2955819a55caa615a393583cb885a6981c56ec4a032cec2e93a`.
+A imagem local da revisão final é
+`sha256:597b4049b65fa9031bd5820588c65df3a8af796bb0fd77e7814ce1771d100251`.
