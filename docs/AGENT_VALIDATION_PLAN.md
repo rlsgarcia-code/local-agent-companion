@@ -1,6 +1,6 @@
 # Plano de validação descoberta pelo agente e memória de procedimentos
 
-**Proposta de implementação** · Companion · `fix/macos-usability` · base `50749ce` · worktree `worktrees/companion/macos-usability`. Implementação pendente. Responsável pela coordenação técnica, bloco `engine`. Integração com `contracts-sdk` e `companion-macos`.
+**Implementação experimental no Local Companion Test 0.13.8.37** · Companion · `fix/macos-usability` · base `50749ce` · worktree `worktrees/companion/macos-usability`. Resultados e pendências em [qualificação da .37](MAC_USABILITY_QUALIFICATION.md#validacao-37). Responsável pela coordenação técnica, bloco `engine`. Integração com `contracts-sdk` e `companion-macos`.
 
 **Critério de saída** — Apresentar ao Companion uma tecnologia que a equipe não cadastrou. O agente deve descobrir como verificar uma entrega, detectar um defeito real, corrigi-lo, testar novamente e recuperar o procedimento em outra conversa do mesmo workspace. A equipe não pode mudar código, instruções, imagens dedicadas ou cadastro de formatos para passar nesse teste.
 

@@ -887,3 +887,84 @@ conferida e manifesto ativo
 `508667d8b64af2955819a55caa615a393583cb885a6981c56ec4a032cec2e93a`.
 A imagem local da revisão final é
 `sha256:597b4049b65fa9031bd5820588c65df3a8af796bb0fd77e7814ce1771d100251`.
+
+<a id="validacao-37"></a>
+## 16/12/2026 · Test 0.13.8.37 · Validação descoberta pelo agente
+
+[Plano e critérios de promoção](AGENT_VALIDATION_PLAN.md). Branch `fix/macos-usability`, base de implementação `3c5a895`.
+O cliente macOS verifica a capacidade `workspace-validation-procedures-v1`.
+Contratos de relatório mantêm os campos anteriores e aceitam registros sem prova estruturada.
+Não há método novo no SDK Python nem ampliação de permissão para VS Code ou KidOS.
+
+### Como usar
+
+Com Docker ativo e uma imagem local adequada, peça ao agente padrão ou Deep para
+verificar uma propriedade observável do projeto. Em Revisar, confira os alvos,
+o comando e a imagem antes de autorizar. O modo Plano continua sem execução.
+Para conferir de novo, abra outra conversa no mesmo workspace e peça a reexecução
+do teste sem editar arquivos. Procure o novo evento de validação e a prova
+da rodada. Em **Memória → Trabalho → Procedimentos**, consulte origem, escopo,
+limites e provas, corrija a descrição, desative, reative ou apague o registro.
+
+O modelo identifica critérios, examina testes, CI, documentação, arquivos e
+imagens locais e decide qual verificação propor. A memória fornece até três
+sugestões e `recall_workspace_work` permite buscar procedimentos ativos e
+expandir cada um por ID. Uma sugestão antiga não dá permissão nem prova um
+resultado atual. Imagens ausentes ou diferentes ficam sinalizadas.
+
+O motor executa `run_validation` sem rede ou download, com argumentos diretos,
+imagem por digest, cópia delimitada somente leitura e área temporária descartável.
+A cópia admite até 96 MiB e 3.000 entradas visitadas, com limite de 60 s no
+contêiner. A seleção de dependências é explícita. O agente precisa escolher um
+recorte menor se atingir esses limites. O recibo liga rodada, chamada, critérios,
+ambiente, comando, observação e versões das entradas e dos alvos. A revisão
+semântica deve reconhecer os IDs exatos e o motor confere novamente as versões.
+Só provas aceitas em rodada verificada podem originar procedimentos na síntese.
+Tentativas de reparo são limitadas e falhas repetidas sem progresso interrompem o ciclo.
+
+### Evidências
+
+- Compilação, checagem de tipos, verificação do motor e empacotamento passaram.
+  A suíte principal teve 920 aprovados e um teste opcional de captura real
+  ignorado. Mais 42 testes de repositório e o teste de roteamento passaram.
+  Os 51 casos focados integram a suíte principal.
+- Para repetir os controles, depois de `npm run compile:tests`, rode
+  `node scripts/smoke-agent-validation.mjs` com Docker, imagem Node local e
+  Chromium disponíveis. Nove cenários passaram, com planos prescritos e
+  ferramentas reais. Três módulos com a mesma extensão exercitam resultado
+  de API, clique de interface e revisão empacotada. Cada caso inclui defeito,
+  conserto, recuperação pela ferramenta em sessão nova e alteração do teste
+  que invalida a prova. Chromium conferiu o clique de forma independente.
+- A imagem histórica externa de regressão rejeitou o PBIP defeituoso,
+  aceitou o corrigido e rejeitou uma cópia empacotada desatualizada. Isso
+  preserva a referência para comparação. A descoberta autônoma de cobertura
+  equivalente para esse projeto continua sem demonstração.
+- Prova cega com OpenAI, em dois chats sintéticos sem web na primeira build
+  .37, antes da revisão r3. O agente encontrou o teste local de uma agenda
+  iCalendar, mediu −30 minutos, preservou o início, corrigiu o término e
+  confirmou 30 minutos. Dois procedimentos foram gravados. A primeira rodada
+  levou 38,304 s. A segunda levou 11,869 s, recuperou a memória e conferiu
+  os horários por leitura, sem reexecutar o teste. Foram 22 chamadas incluindo
+  síntese, 72.597 tokens de entrada, 45.735 deles em cache, e 3.672 de saída.
+- Na r3, pedidos de revalidação com critérios de validação estruturados
+  seguem pelo fluxo de execução isolada, sem ferramentas de edição.
+  Casos com modelo controlado cobrem agente padrão e Deep, inclusive recusa
+  de ID de prova alheio. A interface abriu os procedimentos e o detalhe de
+  prova sem credenciais. Em cópia do banco sintético, um teste dirigido
+  recuperou o procedimento pela ferramenta, comparou comando, imagem e
+  hashes de entradas e alvos, mediu 30 minutos em Docker e obteve outro
+  recibo com a agenda intacta. O cálculo do hash do comando mudou desde a
+  primeira build experimental. As dependências entram no hash da cópia.
+
+### Ativação e pendências
+
+Local Companion Test 0.13.8.37 aberto e verificado com assinatura local ad hoc,
+motor 1.1.8 e manifesto `93dcc68361f8de38ac12bfdadfa480bb5758f7349e408cd1eae9fc208167fef6`.
+A .36 permanece disponível para reversão com o motor ocioso, sem apagar a
+memória ou repetir pedidos. O aplicativo principal permanece inalterado.
+
+A classificação da intenção e a suficiência do teste ainda dependem dos modelos.
+Falta repetir a decisão autônoma de reexecução com inferência na r3, demonstrar
+paridade de descoberta nos casos históricos e medir pesquisas em amostras
+pareadas. A contagem de buscas hospedadas ocorre após a chamada. O ensaio
+sem web não mede a meta de redução de 30%. Promoção pendente.

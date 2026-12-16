@@ -338,6 +338,10 @@ function renderComposerStatus() {
   const objective = active ? appState.activities.find(item => item.phase === "interpretation" && item.status === "complete")?.detail : report?.objective;
   const summary = [objective, ...(report?.criteria || []).map(item => "• " + item)];
   if (report) summary.push(report.artifacts.length + " arquivo(s) · " + report.checks.length + " comando(s)", report.pending);
+  if (report?.validations?.length) {
+    const confirmed = report.validations.filter(item => item.proof?.accepted).length;
+    summary.push(confirmed + " verificação(ões) confirmada(s) · " + report.validations.length + " tentativa(s)");
+  }
   if (!active) {
     appState.waitSince = undefined;
     el["run-summary"].textContent = summary.filter(Boolean).join("\n");

@@ -207,11 +207,21 @@ export class OllamaDesktopRuntime {
   }
   async workMemory(workspace: string) {
     const client = await this.connect(workspace);
+    const requireProcedures = async () => {
+      if (!(await client.call<{ capabilities: string[] }>("engine.info")).capabilities.includes("workspace-validation-procedures-v1"))
+        throw Error("Atualize o motor para gerenciar procedimentos de validação.");
+    };
     return {
       overview: (query: WorkMemoryQuery) => client.workMemoryOverview(query),
-      list: (query: WorkMemoryQuery) => client.workMemoryList(query),
+      list: async (query: WorkMemoryQuery) => {
+        if (query.procedures) await requireProcedures();
+        return client.workMemoryList(query);
+      },
       get: (id: string) => client.workMemoryGet(id),
-      correct: (input: WorkMemoryCorrect) => client.workMemoryCorrect(input),
+      correct: async (input: WorkMemoryCorrect) => {
+        if (input.disabled !== undefined) await requireProcedures();
+        return client.workMemoryCorrect(input);
+      },
       remove: (input: WorkMemoryRemove) => client.workMemoryRemove(input),
     };
   }

@@ -6,6 +6,7 @@ const title = z.string().trim().min(1).max(160);
 const summary = z.string().trim().min(1).max(2400);
 export const workMemoryQuery = z.object({
   parentId: workMemoryId.optional(),
+  procedures: z.enum(["active", "all"]).optional(),
   query: z.string().trim().max(500).optional(),
   before: z.number().int().positive().optional(),
   limit: z.number().int().min(1).max(40).optional(),
@@ -14,10 +15,11 @@ export const workMemoryRead = z.object({ id: workMemoryId }).strict();
 const revision = z.number().int().positive();
 export const workMemoryRemove = workMemoryRead.extend({ revision });
 export const workMemoryCorrect = workMemoryRemove.extend({
+  disabled: z.boolean().optional(),
   title: title.optional(),
   summary: summary.optional(),
   frontId: workMemoryId.optional(),
-}).refine(value => value.title !== undefined || value.summary !== undefined || value.frontId !== undefined);
+}).refine(value => value.disabled !== undefined || value.title !== undefined || value.summary !== undefined || value.frontId !== undefined);
 export type WorkMemoryQuery = z.infer<typeof workMemoryQuery>;
 export type WorkMemoryCorrect = z.infer<typeof workMemoryCorrect>;
 export type WorkMemoryRemove = z.infer<typeof workMemoryRemove>;
@@ -28,6 +30,12 @@ export type WorkMemoryNode = {
   kind: "front" | "round" | "direction" | "finding" | "proposal" | "question" | "blocker" | "hypothesis" | "procedure";
   report?: DesktopReport;
   proofIds?: string[];
+  disabled?: boolean;
+  procedure?: {
+    objective: string; criteria: string[]; dimension: string; targets: string[]; inputs: string[];
+    image: string; imageId: string; executable: string; method: string; expected: string;
+    step: string[]; limits: string; testHash: string; confirmedAt: number; successes: number; failures: number;
+  };
   state?: { id: string; kind: string; title: string; summary: string }[];
   title: string;
   summary: string;

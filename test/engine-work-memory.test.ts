@@ -209,7 +209,7 @@ test("Mac captures chat-only work outside the response path and injects it into 
   } finally { release(); await service.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("front recovers a supported procedure, version and pending check across chats", () => {
+test("a successful build alone cannot promote a procedure across chats", () => {
   const store = new Store(":memory:");
   try {
     new WorkspaceMemory(store);
@@ -229,7 +229,8 @@ test("front recovers a supported procedure, version and pending check across cha
       ] }, [], proofs));
     const current = memory.context(reg, "new", "tabelas");
     assert.equal(current?.lastDelivery?.historicalArtifacts?.[0]?.path, "tables.zip");
-    assert.deepEqual(current?.state.map(item => item.title), ["Windows", "Gerar tabelas"]);
+    assert.deepEqual(current?.state.map(item => item.title), ["Windows"]);
+    assert.deepEqual(memory.list(reg, { procedures: "active" }).items, []);
     assert.deepEqual(memory.get(reg, round.id)?.proofIds, proofs);
     assert.equal(memory.context({ ...reg, workspace: "/other" }, "new", "tabelas"), null);
   } finally { store.close(); }

@@ -27,7 +27,7 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
   function displayNode(target, node, expanded = false) {
     const details = element("details", "", "memory-branch work-memory-node");
     const heading = element("summary");
-    heading.append(element("span", node.title), element("small", statuses[node.status] || labels[node.kind]));
+    heading.append(element("span", node.title), element("small", node.disabled ? "Desativado" : statuses[node.status] || labels[node.kind]));
     details.append(heading);
     target.append(details);
     let loaded = false;
@@ -56,13 +56,22 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
           }));
           body.append(state);
         }
+        if (entry.procedure) {
+          const p = entry.procedure;
+          body.append(element("h4", "Como verificar"), element("p", p.method),
+            element("p", p.step?.join(" ")),
+            element("p", [...p.criteria, ...p.targets, ...p.inputs].join(" · ")),
+            element("p", p.expected), element("p", "Limites · " + p.limits),
+            element("small", [p.image, p.imageId, new Date(p.confirmedAt).toLocaleString(),
+              p.successes + " confirmações e " + p.failures + " falhas na rodada"].join(" · ")));
+        } else if (entry.kind === "procedure") body.append(element("small", "Histórico sem prova vinculada"));
         if (entry.report || entry.proofIds?.length) {
           const round = entry.report ? entry : await window.companion.workMemoryGet(entry.parentId);
           if (!valid()) return;
           if (round?.report) {
             const proof = element("details", "", "memory-branch");
-            proof.append(element("summary", "Comandos e artefatos"));
-            const { checks, artifacts, pending, criteria, capabilities, limited } = round.report;
+            proof.append(element("summary", "Verificações, comandos e artefatos"));
+            const { validations = [], checks, artifacts, pending, criteria, capabilities, limited } = round.report;
             const include = index => entry.report || entry.proofIds.includes(round.proofIds[index]);
             if (entry.report) {
               for (const criterion of criteria) proof.append(element("p", criterion));
@@ -70,14 +79,21 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
               if (limited) proof.append(element("small", "Inventário parcial"));
               proof.append(element("small", capabilities.join(", ")));
             }
+            validations.forEach((item, index) => {
+              if (!include(index)) return;
+              const p = item.proof;
+              proof.append(element("p", [p?.accepted ? "Confirmado" : item.status, item.validator,
+                p?.criterionIds.join(", "), p?.justification, p?.command, item.detail,
+                item.snapshot && "SHA-256 " + item.snapshot].filter(Boolean).join(" · ")));
+            });
             checks.forEach((check, index) => {
-              if (include(index)) proof.append(element("p", [
+              if (include(validations.length + index)) proof.append(element("p", [
                 "#" + check.sequence, check.success ? "Concluído" : "Falhou", check.image,
                 check.cwd, check.network ? "Rede externa" : "Sem rede", check.command, check.detail,
               ].join(" · ")));
             });
             artifacts.forEach((item, index) => {
-              if (include(index + checks.length)) proof.append(element("p", [
+              if (include(validations.length + index + checks.length)) proof.append(element("p", [
                 item.command ? "#" + item.command : "Edição", item.path, item.bytes + " bytes", "SHA-256 " + item.sha256,
               ].join(" · ")));
             });
@@ -102,6 +118,12 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
           }));
         }
         const actions = element("div", "", "work-memory-actions");
+        if (entry.procedure) actions.append(action(entry.disabled ? "Reativar" : "Desativar", async () => {
+          try {
+            await window.companion.workMemoryCorrect({ id: entry.id, revision: entry.revision, disabled: !entry.disabled });
+            if (valid()) reload();
+          } catch (error) { failed(body, error); }
+        }));
         if (entry.threadId) actions.append(action("Abrir conversa", async () => {
           try { await openThread(entry.threadId, valid); } catch (error) { failed(body, error); }
         }));
@@ -129,15 +151,15 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
     details.open = expanded;
   }
 
-  async function children(target, parentId, before) {
-    const page = await window.companion.workMemoryList({ parentId, ...(before === undefined ? {} : { before }) });
+  async function children(target, parentId, before, procedures) {
+    const page = await window.companion.workMemoryList({ parentId, procedures, ...(before === undefined ? {} : { before }) });
     if (!valid()) return;
     for (const child of page.items) displayNode(target, child);
     if (page.next !== null) {
       const more = action("Carregar mais", async () => {
         more.disabled = true;
         try {
-          await children(target, parentId, page.next);
+          await children(target, parentId, page.next, procedures);
           more.remove();
         } catch (error) { failed(target, error); more.disabled = false; }
       });
@@ -197,6 +219,20 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
 
   container.replaceChildren();
   if (!search) {
+    const procedures = element("details", "", "memory-branch");
+    procedures.classList.add("work-procedures");
+    procedures.append(element("summary", "Procedimentos"));
+    let fetching = false;
+    procedures.addEventListener("toggle", async () => {
+      if (fetching || !procedures.open || procedures.childElementCount > 1) return;
+      fetching = true;
+      try {
+        await children(procedures, undefined, undefined, "all");
+        if (valid() && procedures.childElementCount === 1)
+          procedures.append(element("p", "Nenhum procedimento registrado neste workspace."));
+      } catch (error) { failed(procedures, error); } finally { fetching = false; }
+    });
+    container.append(procedures);
     if (page.purpose || page.direction) {
       const overview = element("div", "", "work-memory-overview");
       if (page.purpose) overview.append(element("h3", "Propósito atual"), element("p", page.purpose));

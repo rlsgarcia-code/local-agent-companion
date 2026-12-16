@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
@@ -9,27 +9,40 @@ import { eligible, local } from "./desktop-artifacts";
 import { redactSensitiveText } from "./redaction";
 
 export type Validation = NonNullable<DesktopReport["validations"]>[number];
-const result = z.object({ status: z.enum(["passed", "failed", "warning"]), detail: z.string().min(1).max(3200) }).strict();
-const format = /\.(pbip|zip)$/i;
+const digest = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
+const line = (max: number) => z.string().trim().min(1).max(max);
+export const validationPlan = z.object({
+  criterionIds: z.array(line(8)).min(1).max(20),
+  dimension: z.enum(["integrity", "conformance", "behavior", "environment"]),
+  targets: z.array(line(4096)).min(1).max(32).describe("Delivered files/directories relative to the workspace, never the root"),
+  inputs: z.array(line(4096)).max(32).describe("Additional local test files or dependencies. [] if none"),
+  image: line(256), executable: line(128), args: z.array(z.string().max(12000)).max(64),
+  expected: line(300).describe("Specific literal observation required in successful output"),
+  method: line(800).describe("Reusable independent test steps, prerequisites and target parameters. No secrets"),
+  justification: line(500).describe("Why this test covers these criteria. Explain any change of method"),
+  limits: line(500).describe("Coverage boundaries and any missing environment"),
+}).strict();
+type Plan = z.infer<typeof validationPlan>;
+type Proof = NonNullable<Validation["proof"]>;
+export type Review = { status: Validation["status"]; detail: string; receipts?: (Validation & { testSource?: string })[] };
+export function criterionList(report: DesktopReport) {
+  return (report.criteria.length ? report.criteria : [report.objective]).map((text, i) => ({ id: "c" + (i+1), text }));
+}
 
-// The change survey is intentionally shallow. Walk only the selected projects'
-// data trees independently, so nested visuals are checked even on large builds.
 async function snapshot(root: string, paths: string[], destination?: string) {
-  const files = new Set(paths);
+  const files = new Set<string>();
   let budget = 3000, bytes = 0;
-  async function walk(dir: string, top: boolean) {
-    if (!eligible(dir) || dir.split(path.sep).length > 40) throw Error("Diretório não permitido.");
-    for (const entry of await readdir(await local(root, dir), { withFileTypes: true })) {
-      if (--budget < 0) throw Error("Inventário muito grande.");
-      if (top && !/\.(Report|SemanticModel)$/i.test(entry.name)) continue;
-      if (entry.name === ".pbi") continue;
-      const name = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(name, false);
-      else if (entry.isFile()) files.add(name);
-      else throw Error("Entrada indireta no projeto.");
-    }
+  async function walk(name: string) {
+    if (--budget < 0 || !eligible(name) || name.split(/[\\/]/).some(p => !p || p === ".") || name.split("/").length > 40)
+      throw Error("Entrada inválida ou inventário muito grande.");
+    const stat = await lstat(await local(root, name));
+    if (stat.isFile()) files.add(name);
+    else if (stat.isDirectory()) {
+      for (const child of await readdir(await local(root, name))) await walk(path.join(name, child));
+    } else throw Error("Entrada indireta no projeto.");
   }
-  for (const dir of new Set(paths.filter(name => /\.pbip$/i.test(name)).map(name => path.dirname(name)))) await walk(dir, true);
+  for (const name of paths) await walk(name);
+  if (!files.size) throw Error("Nenhum arquivo verificável.");
   const hash = createHash("sha256");
   for (const name of [...files].sort()) {
     if (!eligible(name)) throw Error("Arquivo fora dos limites da validação.");
@@ -57,58 +70,146 @@ async function snapshot(root: string, paths: string[], destination?: string) {
 }
 
 export class ArtifactReview {
-  private paths: string[] = [];
-  private last?: Validation;
-  constructor(private readonly root: string, private readonly report: DesktopReport) {}
+  private busy = false;
+  private readonly excerpts = new Map<string, string>();
+  private previousFailure?: string;
+  constructor(private readonly root: string, private readonly report: DesktopReport, private readonly runId: string) {}
 
-  async current() {
-    if (!this.last) return !this.report.validations?.length;
-    try { return this.last.snapshot === await snapshot(this.root, this.paths); }
-    catch { return false; }
-  }
+  private contractHash() { return digest([this.report.objective, criterionList(this.report), this.report.validationCriteria]); }
 
-  async review(names: string[], options: {
-    enabled: boolean; configured: boolean; signal: AbortSignal;
-    approve: (paths: string[]) => Promise<boolean>;
-    validate: (directory: string) => Promise<unknown>;
-    publish: (value: Validation) => void;
-  }): Promise<Validation | undefined> {
-    const paths = [...new Set(names.filter(name => format.test(name)))].sort();
-    const previous = this.last ?? this.report.validations?.at(-1);
-    if (!paths.length && !previous) return;
-    if (!options.configured && !previous && !paths.some(name => /\.pbip$/i.test(name))) return;
-    let digest = "";
-    const save = (status: Validation["status"], detail: string) => {
-      const item: Validation = { status, validator: "ZIP / PBIR", snapshot: digest, detail: redactSensitiveText(detail).slice(0, 3200) };
-      this.last = item;
-      this.report.validations = [...(this.report.validations ?? []), item].slice(-4);
+  async run(input: Plan, options: {
+    callId: string; signal: AbortSignal;
+    resolveImage: () => Promise<string | undefined>;
+    approve: (imageId: string) => Promise<boolean>;
+    execute: (directory: string, imageId: string) => Promise<string>;
+    publish: (item: Validation) => void;
+  }) {
+    const plan = validationPlan.parse(input);
+    const { args, ...strategy } = plan;
+    const { targets, inputs, criterionIds } = plan;
+    const { signal, callId } = options;
+    const existing = this.report.validations ?? [];
+    if (this.busy || existing.length >= 24 || !callId || callId.length > 256 ||
+        criterionIds.some(id => !criterionList(this.report).some(c => c.id === id)) ||
+        JSON.stringify(plan).length > 24000 || redactSensitiveText(JSON.stringify(plan)) !== JSON.stringify(plan))
+      throw Error("Verifique os critérios, dados sensíveis e limites. Execute uma validação por vez.");
+    const prior = existing.find(v => v.proof?.callId === callId && v.proof.runId === this.runId);
+    if (prior) return prior;
+    this.busy = true;
+    let directory: string | undefined;
+    const contractHash = this.contractHash();
+    const testHash = digest([plan.executable, args]);
+    const id = digest([this.runId, callId, contractHash, testHash]);
+    let imageId = "", version = "", targetHash = digest(null);
+    const save = (status: Validation["status"], text: string) => {
+      signal.throwIfAborted();
+      const proof: Proof = { ...strategy, runId: this.runId, callId, id, contractHash, imageId,
+        command: redactSensitiveText(JSON.stringify([plan.executable, ...args])).slice(0, 3000),
+        testHash, targetHash, at: Date.now() };
+      const item: Validation = { status, validator: plan.executable.slice(0, 100), snapshot: version,
+        detail: redactSensitiveText(text).trim().slice(0, 3200), proof };
+      this.report.validations = [...existing, item];
       options.publish(item);
       return item;
     };
-    if (!paths.length || this.paths.some(name => !paths.includes(name)))
-      return save("blocked", "A entrega anterior desapareceu durante a revisão.");
-    if (!options.enabled || !options.configured) return save("blocked", "Validação indisponível. Confira o Docker e a imagem do validador.");
-    options.signal.throwIfAborted();
-    if (previous && this.last && paths.length === this.paths.length && (previous.status === "failed" || previous.status === "warning") && await this.current())
-      return save("blocked", "A entrega continua com o mesmo erro. " + previous.detail);
-    this.paths = paths;
-    if (!await options.approve(paths)) return save("blocked", "Validação não autorizada.");
-    let directory: string | undefined;
     try {
+      signal.throwIfAborted();
+      imageId = await options.resolveImage() ?? "";
+      if (!/^sha256:[a-f0-9]{64}$/.test(imageId)) return save("blocked", "Imagem local indisponível. Consulte list_sandbox_images.");
+      signal.throwIfAborted();
+      if (!await options.approve(imageId)) return save("blocked", "Verificação não autorizada.");
+      signal.throwIfAborted();
       directory = await mkdtemp(path.join(tmpdir(), "companion-validation-"));
-      digest = await snapshot(this.root, paths, directory);
-      options.signal.throwIfAborted();
-      if (previous?.snapshot === digest && (previous.status === "failed" || previous.status === "warning"))
-        return save("blocked", "A entrega continua com o mesmo erro. " + previous.detail);
-      const check = result.parse(await options.validate(directory));
-      options.signal.throwIfAborted();
-      if (digest !== await snapshot(this.root, paths)) return save("blocked", "A entrega mudou durante a verificação.");
-      return save(check.status, check.detail);
+      targetHash = await snapshot(this.root, targets);
+      version = await snapshot(this.root, [...targets, ...inputs], directory);
+      if (existing.some(v => v.status === "failed" && v.snapshot === version && v.proof?.testHash === testHash && v.proof.imageId === imageId))
+        return save("blocked", "Teste já falhou com estas entradas. Corrija a causa ou escolha outra verificação.");
+      signal.throwIfAborted();
+      // Give the reviewer actual test source, separate from the executor's description.
+      const samples: string[] = [];
+      for (const name of inputs.slice(0, 3)) {
+        const file = path.join(directory, name);
+        if (!(await lstat(file)).isFile()) continue;
+        const handle = await open(file, "r");
+        try {
+          const { buffer, bytesRead } = await handle.read(Buffer.alloc(1800), 0, 1800, 0);
+          const text = buffer.toString("utf8", 0, bytesRead);
+          if (!text.includes("\0")) samples.push(name + "\n" + redactSensitiveText(text));
+        } finally { await handle.close(); }
+      }
+      this.excerpts.set(id, samples.join("\n").slice(0, 3200));
+      signal.throwIfAborted();
+      let output;
+      try { output = await options.execute(directory, imageId); }
+      catch (error) { return save("failed", redactSensitiveText(error)); }
+      signal.throwIfAborted();
+      if (version !== await snapshot(this.root, [...targets, ...inputs]) || targetHash !== await snapshot(this.root, targets))
+        return save("blocked", "A entrega mudou durante a verificação.");
+      const safe = redactSensitiveText(output).trim();
+      const at = safe.indexOf(plan.expected);
+      if (at < 0) return save("failed", "Observação esperada ausente. " + safe);
+      return save("passed", safe.slice(Math.max(0, at - 1400)));
     } catch (error) {
-      options.signal.throwIfAborted();
-      return save("blocked", "Não foi possível verificar a entrega. " + String(error).slice(0, 350));
+      signal.throwIfAborted();
+      return save("blocked", redactSensitiveText(error));
     } finally {
+      this.busy = false;
       if (directory) await rm(directory, { recursive: true, force: true });
     }
+  }
+
+  // A later check replaces only the same scope. Keep earlier diagnostics for the audit trail.
+  private latest() {
+    const scopes = new Map<string, Validation>();
+    for (const item of this.report.validations ?? []) {
+      const p = item.proof;
+      if (p?.runId !== this.runId || p.contractHash !== this.contractHash()) continue;
+      for (const id of p.criterionIds)
+        scopes.set(JSON.stringify([id, p.dimension, [...p.targets].sort()]), item);
+    }
+    return [...new Set(scopes.values())];
+  }
+
+  async current(items = this.latest()) {
+    try {
+      for (const item of items) {
+        const p = item.proof!;
+        if (item.status !== "passed" || item.snapshot !== await snapshot(this.root, [...p.targets, ...p.inputs])
+          || p.targetHash !== await snapshot(this.root, p.targets)) return false;
+      }
+      return items.length > 0;
+    } catch { return false; }
+  }
+
+  async review(changed: string[]): Promise<Review | undefined> {
+    const receipts = this.latest();
+    const required = this.report.validationCriteria ?? [];
+    if (!required.length && !this.report.validations?.length) return;
+    const issues = required.filter(id => !receipts.some(v => v.proof!.criterionIds.includes(id))).map(id => "Falta prova para " + id);
+    for (const v of receipts) {
+      const p = v.proof!;
+      const scope = p.criterionIds.join(", ") + " · " + p.targets.join(", ");
+      if (v.status !== "passed") issues.push(scope + " · " + v.detail);
+      else if (!await this.current([v])) issues.push(scope + " · versão desatualizada");
+      else if (changed.length && !p.targets.some(t => changed.some(name => name === t || name.startsWith(t + "/"))))
+        issues.push(scope + " · o teste não cobre a entrega alterada");
+    }
+    if (!receipts.length && !issues.length) issues.push("Falta verificação atual.");
+    if (issues.length) {
+      const detail = issues.join("\n").slice(0, 3200);
+      const status = this.previousFailure === detail || receipts.some(v => v.status === "blocked") ? "blocked" : "failed";
+      this.previousFailure = detail;
+      return { status, detail };
+    }
+    return { status: "passed", detail: "Verificações executadas",
+      receipts: receipts.map(v => ({ ...v, testSource: this.excerpts.get(v.proof!.id) })) };
+  }
+
+  async accept() {
+    const items = this.latest();
+    if (!await this.current(items) || this.report.validationCriteria?.some(id =>
+        !items.some(v => v.proof?.criterionIds.includes(id)))) return false;
+    for (const item of items) item.proof!.accepted = true;
+    return true;
   }
 }

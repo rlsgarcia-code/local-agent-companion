@@ -96,7 +96,7 @@ export class WorkMemory {
       FROM work_memory_nodes WHERE namespace=? AND deleted=0 AND parent=? AND kind='round'
         AND json_extract(value,'$.status')='ready')
       SELECT n.value FROM rounds r JOIN work_memory_nodes n ON n.parent=r.id
-      WHERE n.namespace=? AND n.deleted=0 AND (r.pos=1 OR n.kind IN ('direction','procedure'))
+      WHERE n.namespace=? AND n.deleted=0 AND n.kind<>'procedure' AND (r.pos=1 OR n.kind='direction')
       ORDER BY n.kind='direction' DESC,r.pos,n.rowid DESC LIMIT 30`).all(scope,front,scope) as NodeRow[];
     const seen = new Set<string>();
     return records.flatMap(row => {
@@ -199,21 +199,57 @@ export class WorkMemory {
       const allowed = new Set(offeredSources);
       const live = new Set(this.sources(scope, id).map(source => source.id));
       const proofs = roundProofs(id, round.report);
+      const verified = proofs.flatMap(item => {
+        const detail = item.detail;
+        if (round.outcome !== "verified" || round.report?.pending || !("proof" in detail) ||
+            detail.status !== "passed" || !detail.proof?.accepted || detail.proof.runId !== round.runId ||
+            !detail.snapshot || !detail.proof.criterionIds.length || !detail.proof.targets.length) return [];
+        return [{ id: item.id, proof: detail.proof }];
+      });
+      // The proposed method in a tool call is also a structured proposal when
+      // the summarizer omits it. Only the host can attach accepted receipts.
       result.records.forEach((record, index) => {
         const validSources = record.kind === "direction" ? [] : record.sourceIds.filter(source => allowed.has(source) && live.has(source));
         const matched = proofs.filter(proof => allowed.has(proof.id) && record.sourceIds.includes(proof.id));
         if (record.kind === "finding" && !validSources.length && !matched.length) return;
-        if (record.kind === "procedure" && (round.outcome !== "verified" || !matched.some(proof =>
-          "success" in proof.detail && proof.detail.success && !proof.detail.network))) return;
+        if (record.kind === "procedure") return;
         // A model interpretation cannot promote its own proposal to a decision.
         if (record.kind === "direction" && (!record.userQuote || !round.request?.includes(record.userQuote))) return;
         const entry: StoredNode = { id: contentHash({ id, index }), parentId: id, kind: record.kind,
           ...(matched.length ? { proofIds: matched.map(proof => proof.id) } : {}),
-          title: record.title, summary: record.kind === "direction" ? record.userQuote! : record.summary,
+          title: record.kind === "direction" ? record.userQuote!.slice(0, 160) : record.title,
+          summary: record.kind === "direction" ? record.userQuote! : record.summary,
           updatedAt: round.updatedAt, revision: 1, threadId: round.threadId, runId: round.runId };
         this.put(scope, entry);
         for (const source of validSources) this.addLink(scope, entry.id, source);
       });
+      for (const { id: proofId, proof: p } of verified) {
+        const proposal = result.records.find(r => r.kind === "procedure" && allowed.has(proofId) && r.sourceIds.includes(proofId));
+        const criteria = p.criterionIds.map(key => round.report!.criteria[Number(key.slice(1)) - 1] ?? round.report!.objective);
+        const related = round.report!.validations!.filter(v => v.proof?.dimension === p.dimension &&
+          v.proof.criterionIds.some(key => p.criterionIds.includes(key)));
+        // Store descriptive argv only. Free-form script text stays out of reusable steps.
+        let step = [p.executable];
+        try {
+          const args: unknown = JSON.parse(p.command);
+          if (Array.isArray(args) && args.every(arg => typeof arg === "string")) {
+            step = args.map((arg: string) => {
+              if (p.targets.includes(arg)) return "{target" + (1 + p.targets.indexOf(arg)) + "}";
+              if (p.inputs.includes(arg)) return "{input" + (1 + p.inputs.indexOf(arg)) + "}";
+              return /^[a-zA-Z0-9._/-]{1,128}$/.test(arg) ? arg : "{argument}";
+            });
+          }
+        } catch { /* A truncated audit command is never reconstructed. */ }
+        const procedure = { step,
+          objective: round.report!.objective, criteria, dimension: p.dimension, targets: p.targets, inputs: p.inputs,
+          image: p.image, imageId: p.imageId, executable: p.executable, method: p.method, expected: p.expected,
+          limits: p.limits, testHash: p.testHash, confirmedAt: p.at,
+          successes: related.filter(v => v.proof?.accepted).length, failures: related.filter(v => v.status === "failed").length,
+        };
+        this.put(scope, { id: contentHash({ id, proofId }), parentId: id, kind: "procedure", procedure,
+          title: proposal?.title ?? criteria.join(" · ").slice(0, 160), summary: proposal?.summary ?? p.method,
+          proofIds: [proofId], revision: 1, updatedAt: p.at, threadId: round.threadId, runId: round.runId });
+      }
       return true;
     })();
   }
@@ -228,8 +264,9 @@ export class WorkMemory {
     const scope = namespace(reg);
     const limit = input.limit ?? 20;
     const terms = words(input.query ?? "");
-    const filter = input.parentId ? "AND n.parent=?" : terms.length ? "" : "AND n.parent IS NULL";
-    const parameters = input.parentId ? [scope, input.parentId] : [scope];
+    const filter = input.procedures ? "AND n.kind='procedure'" + (input.procedures === "active"
+      ? " AND json_type(n.value,'$.procedure')='object' AND coalesce(json_extract(n.value,'$.disabled'),0)=0" : "") : input.parentId ? "AND n.parent=?" : terms.length ? "" : "AND n.parent IS NULL";
+    const parameters = !input.procedures && input.parentId ? [scope, input.parentId] : [scope];
     const match = terms.length ? "AND work_memory_search MATCH ?" : "";
     const from = terms.length ? "work_memory_search JOIN work_memory_nodes n ON n.rowid=work_memory_search.rowid" : "work_memory_nodes n";
     const rows = this.store.db.prepare(`SELECT n.rowid AS cursor,n.value FROM ${from}
@@ -274,19 +311,37 @@ export class WorkMemory {
     const terms = words(query);
     const relevant = terms.length ? (this.store.db.prepare(`SELECT n.value FROM work_memory_search
       JOIN work_memory_nodes n ON n.rowid=work_memory_search.rowid WHERE n.namespace=? AND n.deleted=0
-      AND work_memory_search MATCH ? AND (n.kind<>'round' OR json_extract(n.value,'$.status')='ready' OR json_extract(n.value,'$.report') IS NOT NULL)
+      AND n.kind<>'procedure' AND work_memory_search MATCH ? AND (n.kind<>'round' OR json_extract(n.value,'$.status')='ready' OR json_extract(n.value,'$.report') IS NOT NULL)
       ORDER BY bm25(work_memory_search, 3.0, 2.0, 1.0),n.rowid DESC LIMIT 4`).all(scope,
         terms.map(term => `"${term}"`).join(" OR ")) as NodeRow[])
       .map(row => compact(this.project(scope, JSON.parse(row.value) as StoredNode))) : [];
+    const candidates = this.list(reg, { procedures: "active", query, limit: 24 }).items;
+    const recent = this.list(reg, { procedures: "active", limit: 8 }).items;
+    const keys = new Set<string>();
+    const procedures = [...candidates, ...recent].sort((a,b) => {
+      const score = (node: WorkMemoryNode) => {
+        const p = node.procedure!;
+        const text = [node.title, node.summary, ...p.targets, ...p.criteria, p.image].join(" ").toLowerCase();
+        return terms.filter(word => text.includes(word.toLowerCase())).length;
+      };
+      return score(b) - score(a) || b.procedure!.confirmedAt - a.procedure!.confirmedAt;
+    }).flatMap(node => {
+      const p = node.procedure!;
+      const key = JSON.stringify([p.dimension, p.testHash, p.targets]);
+      if (keys.has(key)) return [];
+      keys.add(key);
+      return [{ ...compact(node), dimension: p.dimension, targets: p.targets.slice(0, 4), image: p.image,
+        imageId: p.imageId, confirmedAt: p.confirmedAt, expected: p.expected }];
+    }).slice(0, 3);
     const fronts = items.filter(item => item.childCount && !this.row(scope, item.id)?.inbox).map(compact);
-    if (!purpose && !direction && !linked && !fronts.length && !relevant.length) return null;
+    if (!purpose && !direction && !linked && !procedures.length && !fronts.length && !relevant.length) return null;
     const selected = this.frontsFor(reg, thread, query)[0];
     const state = selected ? this.frontState(scope, selected.id) : [];
     const latest = selected && (this.store.db.prepare(`SELECT value FROM work_memory_nodes
       WHERE namespace=? AND parent=? AND deleted=0 AND kind='round' AND (json_array_length(value,'$.report.artifacts')>0 OR json_extract(value,'$.report.pending') IS NOT NULL)
       ORDER BY updated DESC,rowid DESC LIMIT 1`).get(scope, selected.id) as NodeRow | undefined);
     const round = latest && JSON.parse(latest.value) as StoredNode;
-    return { front: selected ? compact(selected) : null,
+    return { procedures, front: selected ? compact(selected) : null,
       direction: state.find(item => item.kind === "direction") ?? null,
       lastDelivery: round && { id: round.id, pending: round.report?.pending?.slice(0, 350),
         historicalArtifacts: round.report?.artifacts.slice(0, 5).map(({ path, sha256 }) => ({ path, sha256 })) },
@@ -322,7 +377,9 @@ export class WorkMemory {
       const old = this.checked(scope, input);
       if (input.frontId && (old.kind !== "round" || this.row(scope,input.frontId)?.kind !== "front"))
         throw new AgentError(errors.invalid, "Selecione uma frente deste workspace para a rodada.");
-      const updated = { ...old, title: input.title ?? old.title, summary: input.summary ?? old.summary,
+      if (input.disabled !== undefined && !old.procedure)
+        throw new AgentError(errors.invalid, "Somente procedimentos verificados podem ser desativados.");
+      const updated = { ...old, ...(input.disabled !== undefined ? { disabled: input.disabled } : {}), title: input.title ?? old.title, summary: input.summary ?? old.summary,
         parentId: input.frontId ?? old.parentId, corrected: true, revision: old.revision + 1,
         ...(input.summary !== undefined ? { fixedSummary: true as const } : {}),
         ...(old.status === "queued" ? { status: "ready" as const } : {}) };

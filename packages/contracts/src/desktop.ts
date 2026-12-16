@@ -111,6 +111,17 @@ export const desktopBrowserBlocker = z.object({
 
 export type DesktopBrowserBlocker = z.infer<typeof desktopBrowserBlocker>;
 
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const criterionIds = z.array(z.string().regex(/^c[1-9][0-9]*$/)).max(20);
+export const validationProof = z.object({
+  id: digest, runId: z.string().max(256), callId: z.string().max(256), at: z.number().int(),
+  criterionIds, dimension: z.enum(["integrity", "conformance", "behavior", "environment"]),
+  targets: z.array(z.string().max(4096)).max(32), inputs: z.array(z.string().max(4096)).max(32),
+  command: z.string().max(3000), targetHash: digest, testHash: digest, contractHash: digest,
+  image: z.string().max(256), imageId: z.string().max(80), executable: z.string().max(128),
+  method: z.string().max(800), expected: z.string().max(300), limits: z.string().max(500),
+  justification: z.string().max(500), accepted: z.boolean().optional(),
+});
 export const desktopReport = z.object({
   objective: z.string().max(2000),
   criteria: z.array(z.string().max(1000)).max(20),
@@ -122,10 +133,13 @@ export const desktopReport = z.object({
     bytes: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
     origin: z.enum(["docker", "edit"]), command: z.number().optional(),
   })).max(100),
+  validationCriteria: criterionIds.optional(),
+  research: z.object({ hosted: z.number(), local: z.number(), repeated: z.number() }).optional(),
   validations: z.array(z.object({
     validator: z.string().max(100), snapshot: z.string().max(64),
     status: z.enum(["passed", "failed", "warning", "blocked"]), detail: z.string().max(3200),
-  })).max(4).optional(),
+    proof: validationProof.optional(),
+  })).max(24).optional(),
   checks: z.array(z.object({
     sequence: z.number().int().positive(), command: z.string().max(500), image: z.string().max(256),
     cwd: z.string().max(4096), network: z.boolean(), success: z.boolean(), detail: z.string().max(600),

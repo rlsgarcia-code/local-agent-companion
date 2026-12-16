@@ -72,7 +72,12 @@ export class ArtifactLedger {
   constructor(private readonly root: string, artifacts: Artifact[] = []) {
     for (const item of artifacts) this.observed.set(item.path, item);
   }
-  list() { return [...this.observed.values()]; }
+  list(targets: string[] = []) {
+    const items = [...this.observed.values()];
+    if (!targets.length) return items;
+    const selected = (name: string) => Number(targets.some(target => name === target || name.startsWith(target + "/")));
+    return items.sort((a,b) => selected(b.path) - selected(a.path));
+  }
 
   async revalidate() {
     for (const artifact of this.list()) {
@@ -93,9 +98,6 @@ export class ArtifactLedger {
       while (dir !== "." && !before.directories.has(dir)) dir = path.dirname(dir);
       return before.complete.has(dir);
     });
-    // Keep delivery entry points even for generators producing hundreds of nested files.
-    const priority = (name: string) => /\.(pbip|zip)$/i.test(name) ? 1 : 0;
-    changed.sort(([a], [b]) => priority(b) - priority(a));
     await this.refresh(changed.map(([name]) => ({ path: name, kind: before.files.has(name) ? "modified" : "created" })), command);
   }
 

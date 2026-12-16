@@ -3,109 +3,107 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { AIMessage, type BaseMessage } from "@langchain/core/messages";
-import { createAgent, tool } from "langchain";
-import { z } from "zod";
 import { isExecutionImage } from "../packages/adapter-workspace/src/docker-sandbox";
 import { ArtifactReview } from "../packages/agent-core/src/artifact-validation";
-import { completionGateResult, createTaskCompletionMiddleware } from "../packages/agent-core/src/task-completion";
 import { desktopReport } from "../packages/contracts/src/desktop";
-import { roundProofs } from "../packages/agent-service/src/work-memory";
+import { Store } from "../packages/agent-service/src/store";
+import { WorkMemory, roundProofs } from "../packages/agent-service/src/work-memory";
+import { WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
+import type { Registration } from "../packages/contracts/src/index";
+import { link } from "node:fs/promises";
 
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, runId = "run") {
   const dir = await mkdtemp(path.join(tmpdir(), "validation-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const report = desktopReport.parse({ objective: "", criteria: [], capabilities: [], artifacts: [], checks: [], limited: false });
-  const review = new ArtifactReview(dir, report);
-  const write = (text: string) => writeFile(path.join(dir, "deliverable.pbip"), text);
-  const settings = {
-    enabled: true, configured: true, signal: AbortSignal.timeout(15000), approve: async () => true, publish: () => {},
-    validate: async (folder: string) => {
-      assert.notEqual(folder, dir);
-      await assert.rejects(readFile(path.join(folder, "unrelated.txt")));
-      const actual = await readFile(path.join(folder, "deliverable.pbip"), "utf8");
-      return actual === "good" ? { status: "passed", detail: "verified snapshot" } : { status: "failed", detail: "invalid reference" };
-    },
-  };
-  await writeFile(path.join(dir, "unrelated.txt"), "private");
-  return { dir, report, review, write, settings };
+  const report = desktopReport.parse({ objective: "validate counts", criteria: ["two rows"], validationCriteria: ["c1"],
+    capabilities: [], artifacts: [], checks: [], limited: false });
+  const review = new ArtifactReview(dir, report, runId);
+  const plan = { criterionIds: ["c1"], dimension: "behavior" as const, targets: ["data"], inputs: ["check.js"],
+    image: "node:22", executable: "node", args: ["check.js"], method: "count the rows", expected: "rows=2",
+    justification: "test rows", limits: "offline" };
+  const options = { signal: new AbortController().signal, callId: "one", approve: async () => true,
+    resolveImage: async () => "sha256:" + "a".repeat(64), publish: () => {},
+    execute: async (folder: string) => "rows=" + (await readFile(path.join(folder, "data/count"), "utf8")) };
+  await mkdir(path.join(dir, "data"));
+  await writeFile(path.join(dir, "check.js"), "test");
+  const write = (text: string) => writeFile(path.join(dir, "data/count"), text);
+  await write("1");
+  return { review, report, plan, options, dir, write };
 }
 
-for (const repair of [true, false]) test("independent diagnostics preempt a confident verifier, repair=" + repair, async t => {
-  const { report, review, write, settings } = await fixture(t);
-  let attempts = 0, reviews = 0, validations = 0, approvals = 0;
-  class Executor extends BaseChatModel {
-    _llmType() { return "artifact-test"; }
-    bindTools() { return this; }
-    async _generate(messages: BaseMessage[]) {
-      const generation = ++attempts;
-      if (generation === 3) assert.match(messages.at(-1)!.text, /invalid reference/);
-      const message = generation % 2 ? new AIMessage({ content: "", tool_calls: [
-        { name: "build", args: { fix: repair && generation === 3 }, id: "build-" + generation },
-      ] }) : new AIMessage("Tudo pronto.");
-      return { generations: [{ message, text: message.text }] };
-    }
-  }
-  const evaluator = { withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
-    invoke: async (messages: BaseMessage[]) => {
-      if (name === "completion_verdict") {
-        reviews++;
-        assert.equal(JSON.parse(messages.at(-1)!.text).validation.status, "passed");
-        return { verdict: "satisfied", reason: "OK" };
-      }
-      return { outcome: "workspace_change", objective: "generate", requiredEvidence: "none", decision: "confirm_workspace_change" };
-    },
-  }) } as unknown as BaseChatModel;
-  const agent = createAgent({
-    model: new Executor({}),
-    tools: [tool(async ({ fix }: { fix: boolean }) => { await write(fix ? "good" : "bad"); return "exit 0"; },
-      { name: "build", description: "build", schema: z.object({ fix: z.boolean() }) })],
-    middleware: [createTaskCompletionMiddleware({
-      model: evaluator, structuredOutput: true, mode: "execute", conversation: [{ role: "user", content: "gere" }],
-      signal: settings.signal, onRetry: async () => {}, changes: () => [{ path: "deliverable.pbip", kind: "created" }],
-      reviewArtifacts: () => review.review(["deliverable.pbip"], { ...settings,
-        approve: async () => { approvals++; return true; }, validate: async dir => { validations++; return settings.validate(dir); } }),
-    })],
-  });
-  const result = await agent.invoke({ messages: [{ role: "user", content: "gere" }] });
-  assert.equal(completionGateResult(result).completionOutcome, repair ? "complete" : "incomplete");
-  assert.equal(reviews, repair ? 1 : 0);
-  assert.equal(validations, repair ? 2 : 1);
-  assert.equal(approvals, validations);
-  assert.equal(attempts, 4);
-  assert.deepEqual(report.validations?.map(item => item.status), ["failed", repair ? "passed" : "blocked"]);
-  assert.equal(roundProofs("r", desktopReport.parse(report))[0]?.type, "validation");
+test("validation binds current version, test inputs, criterion and run through repair and restart", async t => {
+  const { review, plan, write, report, options, dir } = await fixture(t);
+  assert.equal((await review.review([]))?.status, "failed");
+  await assert.rejects(review.run({ ...plan, criterionIds: ["c2"] }, options));
+  assert.equal((await review.run(plan, options)).status, "failed");
+  let repeats = 0;
+  assert.equal((await review.run(plan, { ...options, callId: "two", execute: async () => { repeats++; return ""; } })).status, "blocked");
+  assert.equal(repeats, 0);
+  await write("2");
+  assert.equal((await review.run(plan, { ...options, callId: "three" })).status, "passed");
+  assert.equal((await review.review(["other"]))?.status, "failed");
+  assert.equal((await review.review(["data/count"]))?.status, "passed");
+  const restored = new ArtifactReview(dir, desktopReport.parse(report), "run");
+  assert.ok(await restored.current());
+  assert.equal(await new ArtifactReview(dir, report, "different").current(), false);
+  await writeFile(path.join(dir, "check.js"), "changed");
+  assert.equal(await restored.accept(), false);
+  assert.equal((await review.review([]))?.status, "failed");
 });
 
-test("declined, disabled, unavailable, unsafe or stale snapshots never validate", async t => {
-  const { dir, review, write, settings } = await fixture(t);
-  await write("good");
-  const names = ["deliverable.pbip"];
-  let calls = 0;
-  const check = { ...settings, validate: async (folder: string) => { calls++; return settings.validate(folder); } };
-  assert.equal(await review.review(["unrelated.txt"], check), undefined);
-  for (const overrides of [{ enabled: false }, { configured: false }, { approve: async () => false }]) {
-    assert.equal((await review.review(names, { ...check, ...overrides }))?.status, "blocked");
+test("isolated snapshot rejects indirect, sensitive, declined, cancelled and concurrently changed inputs", async t => {
+  const { review, plan, write, options, dir } = await fixture(t);
+  await writeFile(path.join(dir, ".env"), "secret");
+  await symlink("data/count", path.join(dir, "indirect"));
+  for (const name of [".env", "indirect", "../escape", "."]) {
+    assert.equal((await review.run({ ...plan, inputs: [name] }, { ...options, callId: name })).status, "blocked");
   }
-  assert.equal(calls, 0);
-  const report = path.join(dir, "deliverable.Report");
-  await mkdir(report);
-  const visual = path.join(report, "visual.json");
-  await writeFile(visual, "1");
-  assert.equal((await review.review(names, check))?.status, "passed");
-  assert.ok(await review.current());
-  await writeFile(visual, "2");
-  assert.equal(await review.current(), false);
-  assert.equal((await review.review(names, { ...settings, validate: async folder => {
-    await writeFile(visual, "3");
-    return settings.validate(folder);
-  } }))?.status, "blocked");
-  await symlink(path.join(dir, "unrelated.txt"), path.join(report, "indirect"));
-  assert.equal((await review.review(names, check))?.status, "blocked");
-  assert.equal(calls, 1);
-  assert.equal((await review.review([], check))?.status, "blocked");
-  await assert.rejects(review.review(names, { ...check, signal: AbortSignal.abort() }), /abort/i);
+  await assert.rejects(review.run(plan, { ...options, signal: AbortSignal.abort() }));
+  assert.equal((await review.run(plan, { ...options, approve: async () => false })).status, "blocked");
+  assert.equal((await review.run(plan, { ...options, callId: "race", execute: async () => {
+    await write("2"); return "rows=2";
+  } })).status, "blocked");
+  await link(path.join(dir, "data/count"), path.join(dir, "hard"));
+  assert.equal((await review.run(plan, { ...options, callId: "link" })).status, "blocked");
+});
+
+test("workspace learns from confirmed checks only, preserving proof after correction and excluding disabled/deleted records", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  new WorkspaceMemory(store);
+  const memory = new WorkMemory(store);
+  const reg: Registration = { id: "memory", product: "companion-mac", profile: "test", workspace: "/project", providers: ["ollama"], hostTools: [] };
+  const run = store.start(reg, store.createSession(reg, "check").id, "key", {}).run;
+  memory.admit(reg, run, "original", "check rows");
+  const { review, plan, write, options, report } = await fixture(t, run.id);
+  await review.run(plan, options);
+  await write("2");
+  await review.run(plan, { ...options, callId: "two" });
+  assert.ok(await review.accept());
+  const round = memory.finish(reg, store.updateRun(reg, run.id, "completed"), "verified", true, false, "done", report)!;
+  const ids = roundProofs(round.id, report).map(v => v.id);
+  assert.ok(memory.apply(reg, round.id, round.revision, { frontTitle: "tables", frontId: null,
+    title: "counts", summary: "checked", records: [] }, [], ids));
+  const active = () => memory.context(reg, "new", "rows")?.procedures;
+  const procedure = memory.list(reg, { procedures: "active" }).items[0]!;
+  assert.deepEqual(procedure.proofIds, [ids[1]]);
+  assert.equal(procedure.procedure?.failures, 1);
+  assert.equal(active()?.[0]?.id, procedure.id);
+  assert.equal(memory.context({ ...reg, workspace: "/elsewhere" }, "new", "rows"), null);
+  const updated = memory.correct(reg, { id: procedure.id, revision: 1, title: "New", disabled: true });
+  assert.deepEqual(updated.proofIds, procedure.proofIds);
+  assert.deepEqual(active(), []);
+  assert.equal(memory.list(reg, { procedures: "all" }).items.length, 1);
+  memory.remove(reg, { id: procedure.id, revision: updated.revision });
+  assert.deepEqual(active(), []);
+  assert.equal(memory.list(reg, { procedures: "all" }).items.length, 0);
+});
+
+test("production validation and build have no format routing", async () => {
+  for (const file of ["packages/agent-core/src/artifact-validation.ts", "packages/agent-core/src/desktop-artifacts.ts",
+    "packages/agent-core/src/desktop-runtime.ts", "scripts/build-engine.mjs"]) {
+    assert.doesNotMatch(await readFile(file, "utf8"), /pbip|pbir|COMPANION_VALIDATOR_IMAGE_ID|\.zip\b/i);
+  }
 });
 
 test("internal validators and retagged copies cannot be selected as command images", () => {

@@ -729,6 +729,7 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
+            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1"] : []),
             "installed-tool-invocation-v1",
             "installed-tool-inspection-v1",
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
@@ -1343,7 +1344,7 @@ export class AgentService {
             controller.signal.aborted || provider.credentialRef && !credential) return false;
         const fronts = this.workMemory.frontsFor(reg, current.threadId, current.request ?? current.title);
         const proofs = roundProofs(current.id, current.report);
-        const offered = [...proofs.filter(item => item.type === "validation").slice(-1),
+        const offered = [...proofs.filter(item => item.type === "validation" && "proof" in item.detail && item.detail.proof?.accepted).slice(-12),
           ...proofs.filter(item => item.type === "command").slice(-8),
           ...proofs.filter(item => item.type === "artifact").slice(0, 16)];
         const evidence = current.sources.slice(-16).reverse().flatMap(({ id }) => {
@@ -1532,6 +1533,7 @@ export class AgentService {
     try { execute = "profile" in spec
       ? this.desktop(reg).run({
           ...spec.spec,
+          runId: run.id,
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
           ...(reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production" ? {

@@ -33,7 +33,7 @@ export function workMemoryMessages(input: {
       "Write a standalone summary including the goal, current state, what changed and what is still open. Use prior fronts to choose the appropriate branch. Summarize the current interaction and evidence. Only mark a direction if the user explicitly stated or adopted it; provide the exact user quote. An assistant suggestion is a proposal.",
       "Record findings only when supported by the supplied source IDs. Distinguish evidence from hypotheses. For unsuccessful runs, describe actual findings and blockers without claiming implementation or verification. Keep questions and suggested next reads or searches specific.",
       "Use deliveryObjective to resolve short follow-ups. Preserve the original goal, not just the last repair. The final validation proof supersedes earlier drafts and command claims for its exact scope. If passed, record that local check as completed. Keep any other unperformed checks separate.",
-      "Use proof IDs as sourceIds for command results and versioned artifacts. An exit code alone never proves that an unrelated file was validated. A procedure requires a successful command in a verified run. Include its prerequisites, image, working directory, version constraints and what to check before reusing it. Never infer permission to rerun. Mark untested interpretations hypothesis. For blockers and questions describe the condition that would allow resuming. Summarize what remains open now, including still relevant earlier pending items, and distinguish replaced directions from current ones.",
+      "Use proof IDs as sourceIds for command results and versioned artifacts. An exit code alone never proves that an unrelated file was validated. For each validation with proof.accepted in a verified run propose a reusable parameterized procedure citing that proof ID. Exclude setup commands, raw scripts and unrelated checks. Include its prerequisites, image, working directory, version constraints and what to check before reusing it. Never infer permission to rerun. Mark untested interpretations hypothesis. For blockers and questions describe the condition that would allow resuming. Summarize what remains open now, including still relevant earlier pending items, and distinguish replaced directions from current ones.",
       "Do not include credentials, personal data, raw excerpts, hidden reasoning, or full transcripts in the output.",
     ].join(" ")),
     new HumanMessage(JSON.stringify(input)),
@@ -50,15 +50,20 @@ export type WorkMemoryPort = {
 export function createWorkMemoryTool(memory: WorkMemoryPort) {
   return tool((input: WorkMemoryQuery & { id?: string }) => {
     const { id, ...query } = input;
+    const visible = (item: WorkMemoryNode) => item.kind !== "procedure" || Boolean(item.procedure && !item.disabled);
+    const list = (q: WorkMemoryQuery) => {
+      const page = memory.list(q);
+      return { ...page, items: page.items.filter(visible) };
+    };
     if (id) {
       const node = memory.get(id);
-      return node ? { node, children: memory.list({ ...query, parentId: id }) } : { found: false };
+      return node && visible(node) ? { node, children: list({ ...query, procedures: undefined, parentId: id }) } : { found: false };
     }
-    if (query.query || query.parentId || query.before) return memory.list(query);
+    if (query.procedures || query.query || query.parentId || query.before) return list(query);
     return memory.overview();
   }, {
     name: "recall_workspace_work",
-    description: "Recall the workspace's work history, current direction, active fronts, and open questions. Search by topic using query; select id to expand a node or parentId and before to page through children. Follow source IDs with recall_workspace_context. Expand the parent round for report.validations, report.checks and report.artifacts associated with proofIds. Check versions, prerequisites and current permissions before using a historical procedure. Reconsider outstanding blockers only for the active goal. A historical finding describes the context at the time, and a proposal is not user authorization.",
-    schema: workMemoryQuery.extend({ id: workMemoryId.optional() }),
+    description: "Recall the workspace's work history, current direction, active fronts, and open questions. Use procedures=active with optional query to discover past checks and id for details. Compare imageId and inputs against current versions. Adapt and revalidate. Search by topic using query; select id to expand a node or parentId and before to page through children. Follow source IDs with recall_workspace_context. Expand the parent round for report.validations, report.checks and report.artifacts associated with proofIds. Check versions, prerequisites and current permissions before using a historical procedure. Reconsider outstanding blockers only for the active goal. A historical finding describes the context at the time, and a proposal is not user authorization.",
+    schema: workMemoryQuery.extend({ procedures: z.literal("active").optional(), id: workMemoryId.optional() }),
   });
 }

@@ -481,14 +481,20 @@ test("Docker evidence ignores sensitive paths and invalidates a regenerated vers
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-for (const verified of [false, true]) test(verified ? "Mac shows final validation before the earlier draft" :
+for (const verified of [false, true]) test(verified ? "Mac reports the independently verified package and its coverage" :
   "Power BI ZIP survives a pending Windows check without repeated identical verification", async t => {
   const dir = await mkdtemp(path.join(tmpdir(), "companion-zip-"));
+  await writeFile(path.join(dir, "verify.js"), "// fixture");
   const saver = SqliteSaver.fromConnString(":memory:");
   const runtime = new OllamaDesktopRuntime(saver);
   const executor = new ScriptedModel([
     new AIMessage({ content: "", tool_calls: [{ name: "run_sandbox_command", args: {
       executable: "node", args: ["build.js"], image: "node:22", network: "none" }, id: "make-zip" }] }),
+    ...(verified ? [new AIMessage({ content: "", tool_calls: [{ name: "run_validation", id: "check-zip", args: {
+      criterionIds: ["c1"], targets: ["Projeto.zip"], inputs: ["verify.js"], dimension: "integrity",
+      image: "node:22", executable: "node", args: ["verify.js", "Projeto.zip"],
+      expected: "ZIP (CRC)", method: "Inspect package", justification: "Independent read", limits: "No Windows",
+    } }] })] : []),
     new AIMessage("Gerei o ZIP. Falta abrir no Windows."),
     new AIMessage("A validação ainda depende do Windows."),
   ]);
@@ -497,14 +503,14 @@ for (const verified of [false, true]) test(verified ? "Mac shows final validatio
     invoke: async (messages: BaseMessage[]) => {
       if (name === "task_contract") return { outcome: "plan", objective: "Gerar o pacote", requiredEvidence: "workspace_read" };
       if (name === "workspace_scope_review") return { outcome: "workspace_change", decision: "confirm_workspace_change",
-        objective: "Gerar e validar o pacote", requiredEvidence: "command_success", acceptanceCriteria: ["ZIP disponível"] };
+        objective: "Gerar e validar o pacote", requiredEvidence: "command_success", validationCriteria: verified ? ["c1"] : [], acceptanceCriteria: ["ZIP disponível"] };
       reviews++;
       const evidence = JSON.parse(messages.at(-1)!.text);
-      assert.equal(evidence.changedFiles[0].path, "Projeto.zip");
+      assert.ok(evidence.changedFiles.some((item: { path: string }) => item.path === "Projeto.zip"));
       assert.match(evidence.executionEvidence[0].detail, /41 schemas/);
       if (verified) {
         assert.equal(evidence.validation.status, "passed");
-        return { verdict: "satisfied", reason: "Local package checked." };
+        return { verdict: "satisfied", acceptedChecks: [evidence.validation.receipts[0].proof.id], reason: "Local package checked." };
       }
       return { verdict: "needs_work", reason: "Abrir no Power BI Desktop no Windows." };
     },
@@ -515,8 +521,8 @@ for (const verified of [false, true]) test(verified ? "Mac shows final validatio
     await writeFile(path.join(dir, "Projeto.zip"), Buffer.from("504b0506" + "00".repeat(18), "hex"));
     return "41 schemas validados";
   });
-  t.mock.getter(DockerSandboxManager.prototype, "hasArtifactValidator", () => verified);
-  t.mock.method(DockerSandboxManager.prototype, "validateArtifacts", async () => ({ status: "passed", detail: "ZIP (CRC)" }));
+  t.mock.method(DockerSandboxManager.prototype, "listImages", async () => [{ alias: "node:22", id: "sha256:" + "a".repeat(64), size: "" }]);
+  t.mock.method(DockerSandboxManager.prototype, "runValidation", async () => "ZIP (CRC)");
   try {
     const result = await runtime.run({
       thread: { id: "powerbi", title: "Pacote", messages: [], createdAt: 1, updatedAt: 1 },
@@ -527,9 +533,9 @@ for (const verified of [false, true]) test(verified ? "Mac shows final validatio
     });
     if (verified) {
       assert.equal(result.message.outcome, "verified");
-      assert.match(result.message.text, /^\*\*Validação local concluída\*\* — ZIP \(CRC\)[\s\S]*Projeto.zip[\s\S]*antes da validação final[\s\S]*Windows/);
-      assert.equal(result.message.outputs?.report?.validations?.at(-1)?.status, "passed");
-      assert.equal(executor.calls, 2);
+      assert.match(result.message.text, /Validação local concluída[\s\S]*Projeto.zip[\s\S]*ZIP \(CRC\)/);
+      assert.equal(result.message.outputs?.report?.validations?.at(-1)?.proof?.accepted, true);
+      assert.equal(executor.calls, 3);
       return;
     }
     assert.match(result.message.text, /Entrega parcial/);
@@ -542,3 +548,45 @@ for (const verified of [false, true]) test(verified ? "Mac shows final validatio
     assert.equal(executor.calls, 3);
   } finally { await runtime.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
+
+for (const agentRuntime of ["standard", "deep"] as const) {
+  test(agentRuntime + " rechecks an existing project without edits and requires independent verdict IDs", async t => {
+    const dir = await mkdtemp(path.join(tmpdir(), "companion-verify-"));
+    const runtime = new OllamaDesktopRuntime(SqliteSaver.fromConnString(":memory:"));
+    await writeFile(path.join(dir, "values"), "42");
+    const executor = new ScriptedModel([
+      new AIMessage({ content: "", tool_calls: [{ name: "run_validation", id: "read-only", args: {
+        criterionIds: ["c1"], targets: ["values"], inputs: [], dimension: "conformance",
+        image: "node:22", executable: "cat", args: ["values"], expected: "42", method: "read value",
+        justification: "compare observed count", limits: "only counts",
+      } }] }),
+      new AIMessage("42"), new AIMessage("42"), new AIMessage("42"),
+    ]);
+    const evaluator = { withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
+      invoke: async (messages: BaseMessage[]) => {
+        if (name === "task_contract") return { outcome: "answer", objective: "Verify count", requiredEvidence: "workspace_read",
+          validationCriteria: ["c1"], acceptanceCriteria: ["42"] };
+        const evidence = JSON.parse(messages.at(-1)!.text);
+        assert.equal(evidence.validation.status, "passed");
+        return { verdict: "satisfied", reason: "Read value", acceptedChecks: agentRuntime === "standard"
+          ? [evidence.validation.receipts[0].proof.id] : ["unrelated"] };
+      },
+    }) };
+    t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+    t.mock.method(DockerSandboxManager.prototype, "listImages", async () => [{ alias: "node:22", id: "sha256:" + "a".repeat(64), size: "" }]);
+    t.mock.method(DockerSandboxManager.prototype, "runValidation", async () => "42");
+    try {
+      const result = await runtime.run({
+        thread: { id: "repeat", title: "Validate", messages: [], createdAt: 1, updatedAt: 1 },
+        request: "Check count", workspacePath: dir, modelRoles: { executor: "fixture" },
+        dockerSandboxEnabled: true, mode: "review", agentRuntime, assistantMessageId: "answer",
+        contextPages: [], openPreview: async () => {}, callbacks: { approval: async () => true, activity: () => {},
+          delta: () => {}, step: () => {}, reset: () => {} },
+      });
+      assert.equal(result.message.outputs?.report?.validations?.length, 1, result.message.text);
+      assert.equal(result.message.outcome === "verified", agentRuntime === "standard", result.message.text);
+      assert.ok(!executor.boundTools.includes("write_file"));
+      assert.ok(!executor.boundTools.includes("run_sandbox_command"));
+    } finally { await runtime.shutdown(); await rm(dir, { recursive: true, force: true }); }
+  });
+}
