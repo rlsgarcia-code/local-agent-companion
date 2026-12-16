@@ -109,6 +109,9 @@
                 <button data-mode="review" class="active">Revisar</button>
                 <button data-mode="execute">Auto edits</button>
               </div>
+              <label class="run-consent" title="Só neste envio. Autoriza edições no projeto e comandos comuns no Docker. Rede, exclusões e ações externas pedem confirmação.">
+                <input type="checkbox" id="run-consent"> Approve for me
+              </label>
               <div class="send-actions">
                 <button type="button" class="context-include" id="attach-source" title="Anexar fonte de texto" aria-label="Anexar fonte de texto">＋ Fonte</button>
                 <button class="cancel-button hidden" id="cancel-button">Interromper</button>
@@ -143,6 +146,7 @@
             <p id="setup-copy">Conecte o Ollama e escolha um modelo para começar.</p>
             <button class="primary-action" id="setup-action">Verificar novamente</button>
           </section>
+          <section id="run-summary" class="run-summary" aria-label="Resumo da execução"></section>
           <section class="activity-panel">
             <div class="section-heading"><span>AÇÕES DO AGENTE</span><small id="activity-count">0 eventos</small></div>
             <div class="activity-list" id="activity-list"><p class="empty-copy">A leitura de arquivos, buscas, alterações e comandos aparecerão aqui.</p></div>

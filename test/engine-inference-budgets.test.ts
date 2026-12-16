@@ -197,7 +197,7 @@ test("official summarization and the following agent model inherit the same budg
 
 test("Mac Standard/Deep meter structured task interpretation, planner, streamed executor and completion review with real LangChain models", async (t) => {
   for (const runtime of ["standard", "deep"] as const) {
-    const requests: string[] = [], began = new Set<string>(), measured = new Map<string, { input: number; output: number } | undefined>();
+    const requests: string[] = [], began = new Set<string>(), measured = new Map<string, import("../packages/contracts/src/inference-budget").InferenceUsage | undefined>();
     const selectedProject = { projectId: "saved-game", engine: "phaser" as const, revision: 23, sourceHash: "c".repeat(64), fileCount: 14, assetCount: 0, hasDesign: true };
     const port: InferenceBudgetPort = { begin: async (id) => { began.add(id); }, finish: (id, usage) => { measured.set(id, usage); } };
     class FixtureRuntime extends OllamaDesktopRuntime {
@@ -229,7 +229,13 @@ test("Mac Standard/Deep meter structured task interpretation, planner, streamed 
         callbacks: { approval: async () => false, activity: () => {}, delta: () => {}, step: () => {}, reset: () => {} } });
       assert.match(result.message.text, /A tarefa não foi concluída nem verificada/); assert.deepEqual(result.changes, []); assert.equal(result.message.status, "failed");
       assert.equal(requests.length, runtime === "deep" ? 4 : 3); assert.equal(began.size, requests.length); assert.equal(measured.size, began.size);
-      for (const value of measured.values()) assert.deepEqual(value, { input: 7, output: 3 });
+      for (const value of measured.values()) {
+        assert.equal(value?.input, 7);
+        assert.equal(value.output, 3);
+        assert.ok((value.elapsedMs ?? -1) >= 0);
+      }
+      assert.deepEqual([...measured.values()].map(item => item?.phase),
+        [...(runtime === "deep" ? ["planning"] : []), "interpretation", "execution", "verification"]);
       assert.ok(requests.includes("evaluator")); if (runtime === "deep") assert.ok(requests.includes("planner"));
       assert.match(await readFile(path.join(directory, "README.md"), "utf8"), /Temporary fixture/);
     } finally { providerMock.mock.restore(); await desktop.shutdown(); saver.db.close(); await rm(directory, { recursive: true, force: true }); }

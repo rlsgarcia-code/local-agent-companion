@@ -59,7 +59,7 @@ const el = Object.fromEntries([
   "setup-action", "activity-count", "activity-list",
   "activity-view", "context-view", "context-count", "context-close", "inspector-resizer", "context-open-form", "context-input",
   "workspace-files-view", "files-workspace-name", "files-workspace-path", "files-change-workspace", "workspace-tree", "workspace-tree-refresh", "workspace-tree-collapse",
-  "preview-mode-button", "preview-count", "changes-mode-button", "surface-changes-count", "commands-mode-button", "commands-count", "surface-changes-view", "surface-change-list", "commands-view", "command-list",
+  "run-consent", "run-summary", "preview-mode-button", "preview-count", "changes-mode-button", "surface-changes-count", "commands-mode-button", "commands-count", "surface-changes-view", "surface-change-list", "commands-view", "command-list",
   "context-external-toggle", "context-agent-toggle", "context-managed-browser-toggle", "context-tabs", "context-back", "context-forward", "context-reload",
   "context-address", "context-include", "context-browser-host", "context-empty",
   "privacy-title", "privacy-copy",
@@ -287,6 +287,10 @@ function render(conversationEffect = null) {
   el["open-unbound-history"].disabled = snapshot.running || appState.sending;
   renderConversation(active, conversationEffect);
   el["cancel-button"].classList.toggle("hidden", !snapshot.running && !appState.sending);
+  const consent = el["run-consent"];
+  if (snapshot.activeThreadId !== appState.currentDraftThread || consent.dataset.workspace !== snapshot.workspacePath || snapshot.mode === "plan") consent.checked = false;
+  consent.dataset.workspace = snapshot.workspacePath || "";
+  consent.disabled = snapshot.mode === "plan" || snapshot.running || appState.sending;
   if (snapshot.activeThreadId !== appState.currentDraftThread) {
     if (appState.currentDraftThread) appState.composerDrafts.set(appState.currentDraftThread, el.prompt.value);
     appState.currentDraftThread = snapshot.activeThreadId;
@@ -328,7 +332,15 @@ function renderComposerStatus() {
   const snapshot = appState.snapshot;
   const active = Boolean(snapshot && (snapshot.running || appState.sending));
   el["execution-status"].classList.toggle("hidden", !active);
+  const thread = snapshot?.threads.find(item => item.id === snapshot.activeThreadId);
+  const last = thread?.messages.at(-1);
+  const report = !active && last?.role === "assistant" ? last.outputs?.report : undefined;
+  const objective = active ? appState.activities.find(item => item.phase === "interpretation" && item.status === "complete")?.detail : report?.objective;
+  const summary = [objective, ...(report?.criteria || []).map(item => "• " + item)];
+  if (report) summary.push(report.artifacts.length + " arquivo(s) · " + report.checks.length + " comando(s)", report.pending);
   if (!active) {
+    appState.waitSince = undefined;
+    el["run-summary"].textContent = summary.filter(Boolean).join("\n");
     el["execution-rail-status"].textContent = snapshot?.workspaceRun?.busy ? "Execução preservada" : "";
     return;
   }
@@ -351,6 +363,14 @@ function renderComposerStatus() {
   const elapsed = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
   if (el["execution-stage"].textContent !== stage) el["execution-stage"].textContent = stage;
   if (el["execution-rail-status"].textContent !== stage) el["execution-rail-status"].textContent = stage;
+  if (waiting || appState.approval) {
+    appState.waitSince ??= Date.now();
+    const count = appState.approval ? appState.approvalQueue.length + 1 : 0;
+    summary.push((count ? count + " aprovação(ões) · " : stage + " · ") + Math.floor((Date.now() - appState.waitSince) / 1000) + " s");
+  } else appState.waitSince = undefined;
+  summary.push(draft?.executionSteps?.at(-1)?.text.slice(0, 320));
+  const next = summary.filter(Boolean).join("\n");
+  if (el["run-summary"].textContent !== next) el["run-summary"].textContent = next;
   el["execution-age"].textContent = seconds >= 5 && !waiting ? `${elapsed} sem atualização` : "";
 }
 
@@ -1678,13 +1698,15 @@ async function send() {
   if (!text || appState.sending || el["send-button"].disabled) return;
   const threadId = appState.snapshot.activeThreadId;
   const sources = appState.composerSources.get(threadId) || [];
+  const approveForRun = el["run-consent"].checked;
+  el["run-consent"].checked = false;
   appState.sending = true;
   appState.lastProgressAt = Date.now();
   el.prompt.value = "";
   resizePrompt();
   render();
   try {
-    await window.companion.send({ text, threadId, sources });
+    await window.companion.send({ text, threadId, sources, approveForRun });
     appState.composerSources.delete(threadId);
   } catch (error) {
     if (appState.snapshot.activeThreadId === threadId && !el.prompt.value.trim()) {
@@ -1711,7 +1733,9 @@ function showApproval(request) {
   el["allow-approval"].textContent = request.confirmLabel;
   el["approval-guidance"].value = "";
   el["deny-approval"].textContent = "Recusar";
-  const canApproveForRun = Boolean(request.scope) && (!request.risk || request.risk === "standard");
+  const canApproveForRun = request.risk === "standard" && (
+    (request.kind === "file" && request.scope === "workspace-file") ||
+    (request.kind === "command" && request.scope === "docker-sandbox"));
   el["approve-for-me"].classList.toggle("hidden", !canApproveForRun);
   el["approval-auto-note"].classList.toggle("hidden", !canApproveForRun);
   el["approval-modal"].classList.remove("hidden");

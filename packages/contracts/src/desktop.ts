@@ -111,7 +111,26 @@ export const desktopBrowserBlocker = z.object({
 
 export type DesktopBrowserBlocker = z.infer<typeof desktopBrowserBlocker>;
 
+export const desktopReport = z.object({
+  objective: z.string().max(2000),
+  criteria: z.array(z.string().max(1000)).max(20),
+  capabilities: z.array(z.string().max(128)).max(200),
+  pending: z.string().max(2400).optional(),
+  limited: z.boolean(),
+  artifacts: z.array(z.object({
+    path: z.string().max(4096), kind: z.enum(["created", "modified"]),
+    bytes: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    origin: z.enum(["docker", "edit"]), command: z.number().optional(),
+  })).max(100),
+  checks: z.array(z.object({
+    sequence: z.number().int().positive(), command: z.string().max(500), image: z.string().max(256),
+    cwd: z.string().max(4096), network: z.boolean(), success: z.boolean(), detail: z.string().max(600),
+  })).max(40),
+});
+export type DesktopReport = z.infer<typeof desktopReport>;
+
 export type DesktopRunOutputs = {
+  report?: DesktopReport;
   activityCount: number;
   commandCount: number;
   changeCount: number;
@@ -398,6 +417,7 @@ export const desktopApprovalResponse = z.union([
 export type ApprovalResponse = z.infer<typeof desktopApprovalResponse>;
 
 export type SendRequest = {
+  approveForRun?: boolean;
   text: string;
   threadId: string;
   sources?: Array<{ name: string; text: string }>;

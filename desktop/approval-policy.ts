@@ -17,3 +17,10 @@ export function canAutoApproveDocker(
   return state.dockerSandboxEnabled && state.dockerAutoApprove && isDockerSandboxApproval(request)
     && (request.risk === undefined || request.risk === "standard");
 }
+
+export function eligibleRunApproval(request: ApprovalRequest): boolean {
+  return request.risk === "standard" && (
+    (request.kind === "file" && request.scope === "workspace-file") ||
+    (request.kind === "command" && request.scope === "docker-sandbox")
+  );
+}

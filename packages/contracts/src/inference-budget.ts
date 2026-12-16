@@ -11,7 +11,7 @@ export const inferenceBudgetPolicy = z.object({ namespace: quota, stage: quota,
     value.unknownTokensPerCall <= Math.min(value.namespace.tokensPerBlock, value.stage.tokensPerBlock), "A block must cover at least one token reservation.");
 export type InferenceBudgetPolicy = z.infer<typeof inferenceBudgetPolicy>;
 export type InferenceBudgetScope = { kind: "namespace" } | { kind: "game-stage"; projectId: string; workflowId: string; stage: GameStage };
-export type InferenceUsage = { input: number; output: number };
+export type InferenceUsage = { input: number; output: number; cachedInput?: number; phase?: string; elapsedMs?: number };
 export type InferenceBudget = {
   scope: InferenceBudgetScope; version: number; blocks: number;
   policy: z.infer<typeof quota>; reservedTokensPerCall: number;

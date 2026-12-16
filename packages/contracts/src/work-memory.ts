@@ -1,3 +1,4 @@
+import type { DesktopReport } from "./desktop";
 import { z } from "zod";
 
 export const workMemoryId = z.string().regex(/^[a-f0-9]{64}$/);
@@ -24,7 +25,10 @@ export type WorkMemorySource = { id: string; kind: "file" | "web"; label: string
 export type WorkMemoryNode = {
   id: string;
   parentId: string | null;
-  kind: "front" | "round" | "direction" | "finding" | "proposal" | "question" | "blocker";
+  kind: "front" | "round" | "direction" | "finding" | "proposal" | "question" | "blocker" | "hypothesis" | "procedure";
+  report?: DesktopReport;
+  proofIds?: string[];
+  state?: { id: string; kind: string; title: string; summary: string }[];
   title: string;
   summary: string;
   revision: number;

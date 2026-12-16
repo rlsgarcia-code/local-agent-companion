@@ -14,17 +14,31 @@ export class InferenceBudgetCallback extends BaseCallbackHandler {
   name = "local_inference_budget";
   raiseError = true;
   awaitHandlers = true;
-  constructor(private readonly budget: InferenceBudgetPort) { super(); }
-  async handleChatModelStart(_model: unknown, messages: unknown, runId: string,_parentRunId?:string,extra?:Record<string,unknown>) { await this.budget.begin(runId,modelRequestReservation(messages,extra)); }
-  async handleLLMStart(_model: unknown, prompts: unknown, runId: string,_parentRunId?:string,extra?:Record<string,unknown>) { await this.budget.begin(runId,modelRequestReservation(prompts,extra)); }
+  private readonly starts = new Map<string, { start: number; phase: string }>();
+  constructor(private readonly budget: InferenceBudgetPort, private readonly phase?: () => string) { super(); }
+  private async start(id: string, size?: number) {
+    await this.budget.begin(id, size);
+    if (this.phase) this.starts.set(id, { start: Date.now(), phase: this.phase() });
+  }
+  async handleChatModelStart(_model: unknown, messages: unknown, runId: string,_parentRunId?:string,extra?:Record<string,unknown>) { await this.start(runId,modelRequestReservation(messages,extra)); }
+  async handleLLMStart(_model: unknown, prompts: unknown, runId: string,_parentRunId?:string,extra?:Record<string,unknown>) { await this.start(runId,modelRequestReservation(prompts,extra)); }
   handleLLMEnd(result: LLMResult, runId: string) {
+    const start = this.starts.get(runId);
+    this.starts.delete(runId);
+    let cached = 0, cacheReported = true;
     let input = 0, output = 0, known = result.generations.flat().length > 0;
     for (const generation of result.generations.flat()) {
-      const metadata = (generation as { message?: { usage_metadata?: { input_tokens?: number; output_tokens?: number } } }).message?.usage_metadata;
+      const metadata = (generation as { message?: { usage_metadata?: { input_tokens?: number; output_tokens?: number; input_token_details?: { cache_read?: number } } } }).message?.usage_metadata;
       if (!metadata || !Number.isSafeInteger(metadata.input_tokens) || !Number.isSafeInteger(metadata.output_tokens) || metadata.input_tokens! < 0 || metadata.output_tokens! < 0) { known = false; continue; }
+      const read = metadata.input_token_details?.cache_read;
+      if (read === undefined || !Number.isSafeInteger(read) || read < 0 || read > metadata.input_tokens!) cacheReported = false;
+      else cached += read;
       input += metadata.input_tokens!; output += metadata.output_tokens!;
     }
-    this.budget.finish(runId, known && Number.isSafeInteger(input + output) ? { input, output } : undefined);
+    this.budget.finish(runId, known && Number.isSafeInteger(input + output) ? { input, output,
+      ...(cacheReported ? { cachedInput: cached } : {}),
+      ...(start ? { phase: start.phase, elapsedMs: Date.now() - start.start } : {}),
+    } : undefined);
   }
-  handleLLMError(_error: unknown, runId: string) { this.budget.finish(runId); }
+  handleLLMError(_error: unknown, runId: string) { this.starts.delete(runId); this.budget.finish(runId); }
 }

@@ -1,6 +1,6 @@
 const labels = {
   front: "Frente", round: "Rodada", direction: "Direção", finding: "Achado",
-  proposal: "Proposta", question: "Questão", blocker: "Bloqueio",
+  hypothesis: "Hipótese", procedure: "Procedimento", proposal: "Proposta", question: "Questão", blocker: "Bloqueio",
 };
 const statuses = { active: "Em andamento", queued: "Aguardando síntese", unavailable: "Síntese indisponível" };
 const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -46,6 +46,43 @@ export function renderWorkMemory(container, page, { search, openSource, openThre
           const original = element("details", "", "memory-branch");
           original.append(element("summary", "Pedido da rodada"), element("p", entry.request));
           body.append(original);
+        }
+        if (entry.state?.length) {
+          const state = element("details", "", "memory-branch");
+          state.append(element("summary", "Estado da frente"));
+          for (const item of entry.state) state.append(action(labels[item.kind] + " · " + item.title, async () => {
+            const record = await window.companion.workMemoryGet(item.id);
+            if (valid() && record) displayNode(state, record, true);
+          }));
+          body.append(state);
+        }
+        if (entry.report || entry.proofIds?.length) {
+          const round = entry.report ? entry : await window.companion.workMemoryGet(entry.parentId);
+          if (!valid()) return;
+          if (round?.report) {
+            const proof = element("details", "", "memory-branch");
+            proof.append(element("summary", "Comandos e artefatos"));
+            const { checks, artifacts, pending, criteria, capabilities, limited } = round.report;
+            const include = index => entry.report || entry.proofIds.includes(round.proofIds[index]);
+            if (entry.report) {
+              for (const criterion of criteria) proof.append(element("p", criterion));
+              if (pending) proof.append(element("p", "Pendente · " + pending));
+              if (limited) proof.append(element("small", "Inventário parcial"));
+              proof.append(element("small", capabilities.join(", ")));
+            }
+            checks.forEach((check, index) => {
+              if (include(index)) proof.append(element("p", [
+                "#" + check.sequence, check.success ? "Concluído" : "Falhou", check.image,
+                check.cwd, check.network ? "Rede externa" : "Sem rede", check.command, check.detail,
+              ].join(" · ")));
+            });
+            artifacts.forEach((item, index) => {
+              if (include(index + checks.length)) proof.append(element("p", [
+                item.command ? "#" + item.command : "Edição", item.path, item.bytes + " bytes", "SHA-256 " + item.sha256,
+              ].join(" · ")));
+            });
+            body.append(proof);
+          }
         }
         if (entry.result) {
           const result = element("details", "", "memory-branch");

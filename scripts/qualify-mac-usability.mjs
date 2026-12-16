@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { _electron } from "playwright-core";
 import electron from "electron";
 
@@ -11,6 +12,7 @@ const candidate = path.resolve(process.env.COMPANION_FIXTURE_DESKTOP || "desktop
 const manifest = await readFile(path.join(path.dirname(candidate), "engine-dist", "manifest.json"));
 const architectureRuns = Number(process.env.COMPANION_FIXTURE_ARCHITECTURE_RUNS ?? "3");
 assert.ok(Number.isInteger(architectureRuns) && architectureRuns >= 0 && architectureRuns <= 3);
+const runConsent = process.argv.includes("--run-consent");
 const editingOnly = process.argv.includes("--approve-edit");
 const architectureOnly = process.argv.includes("--architecture-only");
 assert.ok(!architectureOnly || (!editingOnly && architectureRuns > 0));
@@ -23,6 +25,15 @@ const otherWorkspace = path.join(root, "south");
 const readme = path.join(nextWorkspace, "README.md");
 const fixture = path.join(nextWorkspace, "src", "value.mjs");
 const results = [];
+function measure() {
+  const db = new Database(path.join(engineState, "metadata.sqlite"), { readonly: true });
+  try {
+    return db.prepare(`SELECT count(*) AS calls, count(json_extract(value,'$.usage.input')) AS reported,
+      sum(json_extract(value,'$.usage.input')) AS input, sum(json_extract(value,'$.usage.output')) AS output,
+      sum(json_extract(value,'$.usage.cachedInput')) AS cachedInput
+      FROM inference_calls WHERE run=(SELECT id FROM runs ORDER BY rowid DESC LIMIT 1)`).get();
+  } finally { db.close(); }
+}
 let desktop;
 let passed = false;
 let failureScreen;
@@ -95,10 +106,10 @@ try {
     const result = await terminal();
     const activities = await page.locator("#activity-list").innerText();
     results.push({ scenario: `architecture-${index + 1}`, ...timing, durationMs: Date.now() - timing.started,
-      ...result, inspectedFiles: activities.includes("Lendo arquivo") });
+      ...result, usage: measure(), inspectedFiles: /Lendo arquivo|Arquivo lido/.test(activities) });
     assert.equal(result.failed, false, result.text);
     assert.match(result.text, /(?:README\.md|src\/value\.mjs)/);
-    assert.match(activities, /Lendo arquivo/);
+    assert.match(activities, /Lendo arquivo|Arquivo lido/);
     assert.doesNotMatch(result.text, /<function=|<tool_call>|SOUTH_PROJECT_ONLY/);
     console.log(`architecture-${index + 1} passed in ${Date.now() - timing.started}ms`);
   }
@@ -129,18 +140,26 @@ try {
   }
   if (!architectureOnly) {
     await newThread();
+    if (runConsent) await page.locator("#run-consent").check();
     const timing = await send(edit);
-    await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
-    assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
-    await page.locator("#allow-approval").click();
-    await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
-    assert.match(await page.locator("#approval-detail").innerText(), /test\.mjs/);
-    await page.locator("#allow-approval").click();
+    if (runConsent) {
+      assert.equal(await page.locator("#run-consent").isChecked(), false);
+      await page.waitForFunction(() => !document.querySelector("#send-button").disabled ||
+        !document.querySelector("#approval-modal").classList.contains("hidden"), undefined, { timeout: 360_000 });
+      assert.equal(await page.locator("#approval-modal").isVisible(), false, await page.locator("#approval-title").textContent());
+    } else {
+      await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
+      assert.match(await page.locator("#approval-title").innerText(), /src\/value\.mjs/);
+      await page.locator("#allow-approval").click();
+      await page.locator("#approval-modal:not(.hidden)").waitFor({ timeout: 420_000 });
+      assert.match(await page.locator("#approval-detail").innerText(), /test\.mjs/);
+      await page.locator("#allow-approval").click();
+    }
     const edited = await terminal();
     assert.equal(await readFile(fixture, "utf8"), "export const label = 'northwind-new';\n");
     assert.equal(edited.failed, false, edited.text);
     assert.match(edited.text, /NORTHWIND_CHECK_PASSED|(?:teste|check).*(?:passou|sucesso|aprovado)/i);
-    results.push({ scenario: "edit-and-check", ...timing, durationMs: Date.now() - timing.started, ...edited });
+    results.push({ scenario: "edit-and-check", ...timing, durationMs: Date.now() - timing.started, usage: measure(), ...edited });
   }
   const active = JSON.parse(await readFile(path.join(engineState, "runtime.json"), "utf8"));
   assert.equal(active.build.manifestSha256, digest);

@@ -724,3 +724,75 @@ Referência: [saída estruturada do LangChain](https://docs.langchain.com/oss/ja
   `c7d7d260fb2d9254b098169cc499ef9f753e5bc966911f148d63a7092ca03387`.
   As 89 fontes instaladas continuam no banco, e a nova árvore começa
   vazia. A qualidade da organização com o provedor real aguarda aceite.
+
+### 16/12/2026 — Local Companion Test 0.13.8.35
+
+Base `990bd05`, branch `fix/macos-usability`. Escopo em `agent-core`,
+`agent-service`, contratos e desktop macOS. O aplicativo principal, VS Code
+instalado e KidOS não foram atualizados. A mudança nos contratos é aditiva.
+
+- A opção **Approve for me** ao lado do modo vale por um envio. Na execução
+  real, o arquivo mudou de `northwind-old` para `northwind-new` e o teste
+  Docker retornou `NORTHWIND_CHECK_PASSED`. Dois pedidos padrão atendidos
+  sem modal. Primeiro feedback em 857 ms e conclusão em 78,51 s.
+- A primeira candidata classificou essa edição como plano. A versão instalada
+  revisa semanticamente o escopo de planos do Ollama fora do modo Plano.
+  A revisão usa a intenção do usuário. As permissões continuam independentes.
+- Na amostra histórica do Power BI, 14 edições e 11 comandos seriam elegíveis.
+  Os 3 pedidos de rede permaneceriam manuais. A redução de 28 para 3 é uma
+  simulação, condicionada à seleção explícita no início da rodada.
+- Uma cópia do ZIP já existente foi reempacotada em Docker sem rede. CRC,
+  JSON, 53 entradas, 3 páginas, 30 visuais e 6 tabelas conferidos.
+  O inventário detectou o arquivo de 43.602 bytes e seu hash. O teste
+  determinístico separado exercitou entrega parcial e interrupção de
+  revisão sem evidência nova. A criação do projeto desde o início e a
+  abertura no Power BI Desktop para Windows não foram reexecutadas.
+- Em **Memória → Trabalho**, abra a frente para consultar seu estado e
+  a rodada para inspecionar comandos e artefatos. Dez temas sintéticos
+  distintos recuperaram a frente esperada em nova conversa. As cotações
+  salvas permaneceram históricas. Falta medir paráfrases, tarefas com
+  vocabulário sobreposto e pesquisas de preço ao vivo.
+
+#### Medição com Electron, Ollama e qwen3-coder:30b
+
+Uma execução de arquitetura por versão em projeto Northwind descartável.
+Tempos desde o envio até a mensagem do usuário aparecer e até o fim da
+resposta. Chamadas e tokens disponíveis na base nesse instante.
+
+| Test | Primeiro feedback | Duração | Chamadas com uso / total | Entrada | Saída | Entrada em cache |
+|---|---:|---:|---:|---:|---:|---:|
+| .34 | 814 ms | 63,203 s | 15/16 | 34.487 | 1.273 | indisponível |
+| .35 final | 872 ms | 45,192 s | 9/10 | 24.430 | 835 | 20.350 |
+
+A .34 entregou a resposta. O ensaio antigo só aceitava a atividade
+“Lendo arquivo” e falhou ao observar “Arquivo lido”. O histórico do
+serviço confirmou as leituras. A versão final aceita os dois estados.
+Queda observada de 28,5% na duração e 29,2% na entrada informada.
+A primeira candidata intermediária levou 70,907 s. A amostra e a cobertura
+de telemetria são insuficientes para inferir custo monetário, mediana
+ou ganho em tarefas recorrentes.
+
+Para reproduzir, aponte `COMPANION_FIXTURE_DESKTOP` ao diretório
+`desktop-dist` da candidata. Com Node 22, use
+`COMPANION_FIXTURE_ARCHITECTURE_RUNS=1 node scripts/qualify-mac-usability.mjs --architecture-only`
+e `node scripts/qualify-mac-usability.mjs --approve-edit --run-consent`.
+Esses ensaios criam perfis temporários e precisam de Ollama e Docker locais.
+
+Assinatura local verificada em `/Applications/Local Companion Test.app`.
+O launcher de desenvolvimento depende da árvore local
+`.cache/mac-usability-0.13.8.35-r2`. O manifesto do motor ativo confere
+com o usado nos dois ensaios finais.
+- SHA-256 do manifesto do motor 1.1.8 `e99e15855c6de54f390f16773f6eb368b856647561f1c9f26709194d13898cde`
+- SHA-256 do desktop main.cjs `a467a39df9f9dc64cd7a467f0a55d3af830316e0a81ea36633bc057cae16c4f3`
+
+#### Cobertura e pendências
+
+`npm run check`, `npm run engine:check`, build, roteamento LiteLLM local
+e suíte completa passaram. Foram 911 testes de unidade e integração e
+42 de repositório. O teste opcional de navegador pulado na suíte passou
+separadamente. A suíte de memória recompilada com o caso adicional das
+dez frentes passou nos seis testes. O Electron isolado confirmou o filtro
+da prova de um procedimento e a visualização do relatório da rodada com
+dados sintéticos. Os ensaios de formulário local, prévia Docker e bloqueio
+de saída passaram. A geração integral de jogo por modelo, as APIs externas
+com credenciais reais e a aceitação humana continuam fora desta medição.

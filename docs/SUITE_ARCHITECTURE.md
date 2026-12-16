@@ -354,3 +354,42 @@ instalação são fotografias datadas, não fontes de regras arquiteturais.
 O [plano Game Design 1.0](GAME_DESIGN_IMPLEMENTATION_PLAN.md) define a expansão
 planejada para produção completa e os quatro adaptadores; não altera os estados
 de implementação/instalação registrados nesta arquitetura.
+
+### Continuidade e evidências do Companion macOS em 0.13.8.35 Test
+
+O host consome `SendRequest.approveForRun` somente no envio atual. O cliente
+só responde automaticamente a pares explícitos arquivo/workspace ou comando/Docker
+com risco padrão. O modo Plano segue sem esse consentimento. Os demais pedidos
+continuam no caminho de autorização correspondente. Uma concessão não entra
+na memória nem no contrato da tarefa. Scripts do projeto no sandbox com
+escrita podem modificar o projeto. Use essa opção em projetos confiáveis.
+
+O core usa o histórico selecionado como dados não confiáveis antes da
+interpretação e verifica versões em paralelo. O resultado opcional
+`DesktopRunOutputs.report` associa objetivo, critérios, capacidades, pendência,
+comandos Docker e artefatos observados. `limited` indica inventário parcial.
+A comparação por metadados antes e depois do comando identifica candidatos.
+A versão SHA-256 é revalidada antes da conclusão. A observação temporal não
+prova autoria em caso de escrita concorrente ou que o teste validou o arquivo.
+O rastreamento cobre até 1.500 entradas, 64 diretórios, 100 artefatos de até
+64 MiB cada e os 40 comandos mais recentes. Caminhos sensíveis, links e
+dependências fora do levantamento não são inventariados.
+
+No perfil de workspace do Mac, o serviço mantém o relatório por rodada
+e indexa a síntese com FTS5 no namespace existente. Uma direção exige
+citação do usuário. Um procedimento exige rodada verificada e referência
+a comando bem-sucedido sem rede. A síntese interrompida preserva a evidência
+disponível sem nova inferência automática. A frente projeta a última rodada
+consolidada, a última direção explícita e procedimentos históricos. A árvore
+retém as rodadas anteriores. A associação é lexical e considera a conversa
+vinculada. Sem correspondência, uma frente recente pode ser sugerida.
+O modelo deve confirmar relevância, versão, ambiente e permissões.
+
+`recall_workspace_work` expande frente, rodada e vínculos por identificador.
+`recall_workspace_context` recupera a evidência de arquivo ou pesquisa.
+O executor Standard pode receber uma referência em lugar de uma leitura
+antiga longa que ainda seja recuperável. O checkpoint preserva o conteúdo
+original. Resultados da web continuam históricos. A telemetria de inferência
+inclui fase, duração e tokens de cache quando disponíveis. As métricas de
+ferramenta são recibos internos por execução. Registros sem os novos campos
+continuam aceitos. Nenhuma autorização ou mudança de provedor vem da memória.

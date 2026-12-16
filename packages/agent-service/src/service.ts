@@ -2,7 +2,8 @@ import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingP
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
 import { withStrictStructuredOutput } from "../../agent-core/src/structured-output";
 import { WorkspaceMemory } from "./workspace-memory";
-import { WorkMemory } from "./work-memory";
+import { desktopReport } from "../../contracts/src/desktop";
+import { WorkMemory, roundProofs } from "./work-memory";
 import { workMemoryMessages, workMemorySynthesis } from "../../agent-core/src/work-memory";
 import { workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "../../contracts/src/work-memory";
 import type { WorkspaceMemoryRange } from "../../contracts/src/workspace-memory";
@@ -1341,11 +1342,14 @@ export class AgentService {
         if (current?.status !== "queued" || current.revision !== round.revision ||
             controller.signal.aborted || provider.credentialRef && !credential) return false;
         const fronts = this.workMemory.frontsFor(reg, current.threadId, current.request ?? current.title);
-        const evidence = current.sources.slice(0, 12).flatMap(({ id }) => {
+        const proofs = roundProofs(current.id, current.report);
+        const offered = [...proofs.filter(item => item.type === "command").slice(-8),
+          ...proofs.filter(item => item.type === "artifact").slice(0, 16)];
+        const evidence = current.sources.slice(-16).reverse().flatMap(({ id }) => {
           const entry = this.workspaceMemory.get(reg, id);
           return entry ? [{ id, kind: entry.kind, path: entry.path, query: entry.query,
             sourceQuestion: entry.sourceQuestion, sourceAnswer: entry.sourceAnswer?.slice(0, 900),
-            excerpt: entry.excerpt.slice(0, 2000) }] : [];
+            excerpt: entry.excerpt.slice(0, entry.sourceAnswer ? 240 : 1200) }] : [];
         });
         const models = new ProviderModels(provider, credential, controller.signal, "desktop");
         try {
@@ -1353,10 +1357,11 @@ export class AgentService {
           const result = await withStrictStructuredOutput(model, workMemorySynthesis, "workspace_work_synthesis")
             .invoke(workMemoryMessages({
               request: current.request ?? current.title, response: clean(answer).slice(0, 6500), outcome: current.outcome ?? "unknown",
+              proofs: offered,
               fronts: fronts.map(({ id, title, summary }) => ({ id, title, summary: summary.slice(0, 500) })), evidence,
             }), {
               signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
-              callbacks: [new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false))],
+              callbacks: [new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false), () => "work-memory")],
             });
           controller.signal.throwIfAborted();
           const parsed = workMemorySynthesis.parse(this.protect(reg, result));
@@ -1366,7 +1371,7 @@ export class AgentService {
               userQuote: record.userQuote ? clean(record.userQuote) : null,
             })),
           });
-          this.workMemory.apply(reg, round.id, round.revision, synthesis, fronts.map(front => front.id), evidence.map(entry => entry.id));
+          this.workMemory.apply(reg, round.id, round.revision, synthesis, fronts.map(front => front.id), [...evidence, ...offered].map(entry => entry.id));
         } finally { await models.close(); }
         return false;
       },
@@ -1391,7 +1396,7 @@ export class AgentService {
     const lease = `workspace-memory:${run.id}`;
     const credential = provider.credentialRef && this.credentials.acquire(reg, provider.credentialRef, lease);
     const models = new ProviderModels(provider, credential, controller.signal, "desktop");
-    const budget = new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false));
+    const budget = new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false), () => "file-memory");
     this.memoryJobs.push({
       controller,
       next: async () => {
@@ -1491,7 +1496,8 @@ export class AgentService {
         const segments = relative.split("/");
         const fileName = segments.pop()!;
         const savedDocumentContext = this.workspaceMemory.contextForPath(reg, relative);
-        const answer = suggestion && savedDocumentContext ? suggestion : await planReading({
+        // The executor already sees the path and task. Only ask another model when it supplied no distinct question.
+        const answer = suggestion && suggestion.trim() !== question.trim() ? suggestion : await planReading({
           task: cleanMemoryText(question).slice(0, 8000),
           path: cleanMemoryText(relative),
           fileName: cleanMemoryText(fileName),
@@ -1509,6 +1515,9 @@ export class AgentService {
       return task;
     };
 
+    const sourceReferences = new Map<string, string>();
+    const reportKey = "private:" + run.id + ":delivery-report";
+    const priorReport = desktopReport.safeParse(this.store.receipt(reg, reportKey)?.value);
     const memoryReadActivities = new Map<string, { path: string; callId?: string }>();
     const memoryActivity = (memoryId: string | undefined, title: string, kind: "read" | "search", detail: string, toolCallId?: string) => {
       if (!memoryId) return;
@@ -1523,7 +1532,17 @@ export class AgentService {
           ...spec.spec,
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
-          ...(reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production" ? { workMemory: {
+          ...(reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production" ? {
+            restoreReport: priorReport.success ? priorReport.data : undefined,
+            saveReport: report => {
+              if (!controller.signal.aborted && !this.closed) this.store.saveReceipt(reg, run.id, reportKey,
+                "configuration", this.protect(reg, report));
+            },
+            sourceForCall: call => {
+              const id = sourceReferences.get(call);
+              return id && this.workspaceMemory.get(reg, id) ? id : undefined;
+            },
+            workMemory: {
             overview: () => this.workMemory.overview(reg, { limit: 8 }),
             list: (query: Parameters<WorkMemory["list"]>[1]) => this.workMemory.list(reg, { ...query, limit: Math.min(query.limit ?? 8, 10) }),
             get: (id: string) => this.workMemory.get(reg,id),
@@ -1595,14 +1614,16 @@ export class AgentService {
                 ? cleanMemoryText(input.readingQuestion).trim().slice(0, 600) || null : null;
               let sourceQuestion: string | null = null;
               const fileVersionKey = `private:${run.id}:file-version:${id}`;
+              const started = performance.now();
               const result = await this.operation(reg, run, id, tool, args, async () => {
-                if (relative && !sensitive) sourceQuestion = await focusReading(relative, suggested);
+                const focus = relative && !sensitive ? focusReading(relative, suggested) : undefined;
                 controller.signal.throwIfAborted();
                 if (!verifiedTarget || !relative || sensitive) return perform();
                 const currentTarget = typeof requested === "string"
                   ? await resolveReadablePath(reg.workspace, requested).catch(() => null) : null;
                 const before = currentTarget === verifiedTarget ? await readableFileVersion(verifiedTarget).catch(() => null) : null;
                 const result = await perform();
+                sourceQuestion = await focus ?? null;
                 const after = await readableFileVersion(verifiedTarget).catch(() => null);
                 if (before && before === after)
                   this.store.saveReceipt(reg, run.id, fileVersionKey, "configuration", before);
@@ -1610,6 +1631,15 @@ export class AgentService {
               }, "note", isDesktopWorkspaceRead(reg, spec, tool));
               const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string; artifact?: WorkspaceMemoryRange } } });
               const reply = data?.value?.data;
+              const metric = "private:" + run.id + ":tool-time:" + id;
+              if (!this.closed && !this.store.receipt(reg, metric)) {
+                try {
+                  this.store.saveReceipt(reg, run.id, metric, "configuration", {
+                    tool, elapsedMs: Math.round(performance.now() - started),
+                    bytes: Buffer.byteLength(JSON.stringify(reply?.content ?? "")), failed: reply?.status === "error",
+                  });
+                } catch { /* Telemetry cannot invalidate a completed receipt. */ }
+              }
               if (data?.kind !== "tool-message" || reply?.status === "error") return result;
               const blocks: unknown[] = Array.isArray(reply?.content) ? reply.content : [];
               const text = typeof reply?.content === "string" ? reply.content : blocks.flatMap(block => {
@@ -1644,6 +1674,7 @@ export class AgentService {
                   ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
                 if (memoryId) {
                   this.workMemory.link(reg, run.id, memoryId);
+                  if (!deep && reply?.tool_call_id && text.length <= 10000) sourceReferences.set(reply.tool_call_id, memoryId);
                   memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
                   memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
                   try {
@@ -1788,9 +1819,12 @@ export class AgentService {
           });
             if ("profile" in spec) {
               const answer = (result as { message?: { text?: string } })?.message?.text;
+              const rawReport = (result as { message?: { outputs?: { report?: unknown } } }).message?.outputs?.report;
+              const report = desktopReport.safeParse(rawReport && JSON.parse(JSON.stringify(rawReport,
+                (_key, value) => typeof value === "string" ? cleanMemoryText(value) : value)));
               this.workMemory.finish(reg, terminal, message?.outcome ?? terminal.state, Boolean(answer),
                 Boolean(this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`)),
-                answer ? cleanMemoryText(answer).slice(0, 2400) : undefined);
+                answer ? cleanMemoryText(answer).slice(0, 2400) : undefined, report.success ? report.data : undefined);
             }
           })();
           if ("profile" in spec && reg.product === "companion-mac" && reg.workspace) {
@@ -1877,7 +1911,8 @@ export class AgentService {
         if (!this.closed && "profile" in spec) {
           const current = this.store.run(reg, run.id);
           if (terminalStates.has(current.state)) this.store.db.transaction(() => this.workMemory.finish(reg, current, current.state, false,
-            Boolean(this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`))))();
+            Boolean(this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`)), undefined,
+            desktopReport.safeParse(this.store.receipt(reg, reportKey)?.value).data))();
         }
         this.running.delete(run.id);
         this.runningTasks.delete(run.id);

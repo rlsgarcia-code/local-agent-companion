@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canAutoApproveDocker, isDockerSandboxApproval } from "../desktop/approval-policy";
+import { eligibleRunApproval, canAutoApproveDocker, isDockerSandboxApproval } from "../desktop/approval-policy";
 
 const dockerRequest = {
   id: "docker-1",
@@ -27,4 +27,13 @@ test("Docker auto approval rejects file effects and supports protocol 1.0 Docker
 test("legacy persistent Docker approval never covers network or destructive commands", () => {
   assert.equal(canAutoApproveDocker({ ...dockerRequest, risk: "network" }, { dockerSandboxEnabled: true, dockerAutoApprove: true }), false);
   assert.equal(canAutoApproveDocker({ ...dockerRequest, risk: "destructive" }, { dockerSandboxEnabled: true, dockerAutoApprove: true }), false);
+});
+
+test("one-run consent covers only explicitly scoped standard operations", () => {
+  assert.ok(eligibleRunApproval(dockerRequest));
+  assert.ok(eligibleRunApproval({ ...dockerRequest, kind: "file", scope: "workspace-file" }));
+  for (const scope of [undefined, "native-process", "browser-interaction", "browser-submit", "sensitive-file-read", "workspace-file"] as const)
+    assert.equal(eligibleRunApproval({ ...dockerRequest, scope }), false);
+  for (const risk of [undefined, "network", "sensitive", "destructive"] as const)
+    assert.equal(eligibleRunApproval({ ...dockerRequest, risk }), false);
 });

@@ -1,3 +1,4 @@
+import type { DesktopReport } from "../../contracts/src/desktop";
 import { AgentError, errors, type Registration, type Run } from "../../contracts/src/index";
 import { contentHash } from "../../contracts/src/identity";
 import type { WorkMemoryCorrect, WorkMemoryNode, WorkMemoryOverview, WorkMemoryPage, WorkMemoryQuery, WorkMemoryRemove } from "../../contracts/src/work-memory";
@@ -8,6 +9,14 @@ import type { Store } from "./store";
 type StoredNode = Omit<WorkMemoryNode, "sources" | "childCount"> & { inbox?: true; fixedSummary?: true };
 type NodeRow = { cursor: number; value: string };
 const words = (query: string) => [...new Set(query.match(/[\p{L}\p{N}]{2,}/gu) ?? [])].slice(0, 16);
+
+export function roundProofs(id: string, report?: DesktopReport) {
+  if (!report) return [];
+  return [
+    ...report.checks.map(detail => ({ id: contentHash({ id, check: detail.sequence }), type: "command", detail })),
+    ...report.artifacts.map(detail => ({ id: contentHash({ id, artifact: detail.path, hash: detail.sha256 }), type: "artifact", detail })),
+  ];
+}
 
 export class WorkMemory {
   constructor(private readonly store: Store) {
@@ -72,9 +81,30 @@ export class WorkMemory {
         node = { ...node, summary: round.summary };
       }
     }
-    const { inbox: _inbox, fixedSummary: _fixedSummary, result, request, ...data } = node;
-    return { ...data, ...(detail && result ? { result } : {}), ...(detail && request ? { request } : {}),
+    const { inbox: _inbox, fixedSummary: _fixedSummary, result, request, report, ...data } = node;
+    const state = detail && node.kind === "front" ? this.frontState(scope, node.id) : undefined;
+    return { ...data, ...(detail && report ? { report, proofIds: roundProofs(node.id, report).map(proof => proof.id) } : {}), ...(state ? { state } : {}), ...(detail && result ? { result } : {}), ...(detail && request ? { request } : {}),
       childCount: count, sources: this.sources(scope, sourceNode) };
+  }
+
+  private frontState(scope: string, front: string) {
+    // Latest round owns outstanding items. Keep the most recent explicit
+    // direction independently of subsequent reports and retain history below.
+    const records = this.store.db.prepare(`WITH rounds AS (
+      SELECT id, row_number() OVER (ORDER BY updated DESC,rowid DESC) AS pos
+      FROM work_memory_nodes WHERE namespace=? AND deleted=0 AND parent=? AND kind='round'
+        AND json_extract(value,'$.status')='ready')
+      SELECT n.value FROM rounds r JOIN work_memory_nodes n ON n.parent=r.id
+      WHERE n.namespace=? AND n.deleted=0 AND (r.pos=1 OR n.kind IN ('direction','procedure'))
+      ORDER BY n.kind='direction' DESC,r.pos,n.rowid DESC LIMIT 30`).all(scope,front,scope) as NodeRow[];
+    const seen = new Set<string>();
+    return records.flatMap(row => {
+      const { id, kind, title, summary } = JSON.parse(row.value) as StoredNode;
+      const key = kind === "direction" ? kind : kind + ":" + title;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ id, kind, title, summary: summary.slice(0, 400) }];
+    }).slice(0, 10);
   }
 
   admit(reg: Registration, run: Run, threadId: string, request: string) {
@@ -100,18 +130,27 @@ export class WorkMemory {
     return this.row(namespace(reg), contentHash({ scope: namespace(reg), run, kind: "round" }));
   }
 
-  finish(reg: Registration, run: Run, outcome: string, queue: boolean, sensitive: boolean, result?: string) {
+  finish(reg: Registration, run: Run, outcome: string, queue: boolean, sensitive: boolean, result?: string, report?: DesktopReport) {
     const scope = namespace(reg);
     const node = this.forRun(reg, run.id);
     if (!node || node.status !== "active") return undefined;
     const terminal: StoredNode = { ...node, outcome, status: queue && !sensitive ? "queued" : "unavailable",
       summary: sensitive ? "Síntese indisponível para esta rodada." : `Rodada ${outcome === "verified" || outcome === "completed" ? "concluída" : "encerrada"}.`,
       ...(sensitive ? { title: "Rodada com leitura sensível", request: undefined } : {}),
+      ...(!sensitive && report ? { report } : {}),
       ...(!sensitive && result ? { result: result.slice(0, 2400) } : {}),
       updatedAt: run.updatedAt, revision: node.revision + 1 };
     this.put(scope, terminal, node);
     if (sensitive) this.store.db.prepare("DELETE FROM work_memory_links WHERE node=?").run(node.id);
     return terminal;
+  }
+
+  private interrupted(node: StoredNode): StoredNode {
+    // Keep objective, actual output and evidence searchable without reissuing
+    // a provider call whose billing/completion state may be unknown.
+    const summary = [node.report?.objective, node.report?.pending,
+      ...(node.report?.artifacts.slice(0, 8).map(item => item.path) ?? [])].filter(Boolean).join(" · ");
+    return { ...node, status: "unavailable", summary: summary.slice(0, 2400) || node.summary, revision: node.revision + 1 };
   }
 
   recover() {
@@ -122,8 +161,7 @@ export class WorkMemory {
     this.store.db.transaction(() => {
       for (const row of rows) {
         const node = JSON.parse(row.value) as StoredNode;
-        this.put(row.scope, { ...node, status: "unavailable", outcome: node.outcome ?? row.state,
-          summary: "Síntese indisponível após reinício.", revision: node.revision + 1 }, node);
+        this.put(row.scope, this.interrupted({ ...node, outcome: node.outcome ?? row.state, summary: "Síntese indisponível após reinício." }), node);
       }
     })();
   }
@@ -131,7 +169,7 @@ export class WorkMemory {
   unavailable(reg: Registration, id: string) {
     const scope = namespace(reg);
     const node = this.row(scope, id);
-    if (node?.status === "queued") this.put(scope, { ...node, status: "unavailable", revision: node.revision + 1 }, node);
+    if (node?.status === "queued") this.put(scope, this.interrupted(node), node);
   }
 
   link(reg: Registration, run: string, sourceId: string) {
@@ -159,12 +197,17 @@ export class WorkMemory {
         status: "ready", revision: round.revision + 1 }, round);
       const allowed = new Set(offeredSources);
       const live = new Set(this.sources(scope, id).map(source => source.id));
+      const proofs = roundProofs(id, round.report);
       result.records.forEach((record, index) => {
         const validSources = record.kind === "direction" ? [] : record.sourceIds.filter(source => allowed.has(source) && live.has(source));
-        if (record.kind === "finding" && validSources.length === 0) return;
+        const matched = proofs.filter(proof => allowed.has(proof.id) && record.sourceIds.includes(proof.id));
+        if (record.kind === "finding" && !validSources.length && !matched.length) return;
+        if (record.kind === "procedure" && (round.outcome !== "verified" || !matched.some(proof =>
+          "success" in proof.detail && proof.detail.success && !proof.detail.network))) return;
         // A model interpretation cannot promote its own proposal to a decision.
         if (record.kind === "direction" && (!record.userQuote || !round.request?.includes(record.userQuote))) return;
         const entry: StoredNode = { id: contentHash({ id, index }), parentId: id, kind: record.kind,
+          ...(matched.length ? { proofIds: matched.map(proof => proof.id) } : {}),
           title: record.title, summary: record.kind === "direction" ? record.userQuote! : record.summary,
           updatedAt: round.updatedAt, revision: 1, threadId: round.threadId, runId: round.runId };
         this.put(scope, entry);
@@ -220,7 +263,7 @@ export class WorkMemory {
 
   context(reg: Registration, thread: string, query: string) {
     const scope = namespace(reg);
-    const { purpose, direction, openQuestions, items } = this.overview(reg, { limit: 3 });
+    const { purpose, direction, items } = this.overview(reg, { limit: 3 });
     const linked = this.store.db.prepare(`SELECT parent FROM work_memory_nodes WHERE namespace=? AND thread=? AND kind='round'
       AND deleted=0 AND json_extract(value,'$.status')='ready' ORDER BY rowid DESC LIMIT 1`).get(scope, thread) as { parent: string } | undefined;
     const compact = (node: WorkMemoryNode | null) => node && ({
@@ -230,14 +273,24 @@ export class WorkMemory {
     const terms = words(query);
     const relevant = terms.length ? (this.store.db.prepare(`SELECT n.value FROM work_memory_search
       JOIN work_memory_nodes n ON n.rowid=work_memory_search.rowid WHERE n.namespace=? AND n.deleted=0
-      AND work_memory_search MATCH ? AND (n.kind<>'round' OR json_extract(n.value,'$.status')='ready')
+      AND work_memory_search MATCH ? AND (n.kind<>'round' OR json_extract(n.value,'$.status')='ready' OR json_extract(n.value,'$.report') IS NOT NULL)
       ORDER BY bm25(work_memory_search, 3.0, 2.0, 1.0),n.rowid DESC LIMIT 4`).all(scope,
         terms.map(term => `"${term}"`).join(" OR ")) as NodeRow[])
       .map(row => compact(this.project(scope, JSON.parse(row.value) as StoredNode))) : [];
     const fronts = items.filter(item => item.childCount && !this.row(scope, item.id)?.inbox).map(compact);
     if (!purpose && !direction && !linked && !fronts.length && !relevant.length) return null;
-    return { purpose: purpose?.slice(0, 500), direction: compact(direction), front: linked ? compact(this.get(reg, linked.parent)) : null,
-      fronts, questions: openQuestions.slice(0, 2).map(compact), relevant };
+    const selected = this.frontsFor(reg, thread, query)[0];
+    const state = selected ? this.frontState(scope, selected.id) : [];
+    const latest = selected && (this.store.db.prepare(`SELECT value FROM work_memory_nodes
+      WHERE namespace=? AND parent=? AND deleted=0 AND kind='round' AND (json_array_length(value,'$.report.artifacts')>0 OR json_extract(value,'$.report.pending') IS NOT NULL)
+      ORDER BY updated DESC,rowid DESC LIMIT 1`).get(scope, selected.id) as NodeRow | undefined);
+    const round = latest && JSON.parse(latest.value) as StoredNode;
+    return { front: selected ? compact(selected) : null,
+      direction: state.find(item => item.kind === "direction") ?? null,
+      lastDelivery: round && { id: round.id, pending: round.report?.pending?.slice(0, 350),
+        historicalArtifacts: round.report?.artifacts.slice(0, 5).map(({ path, sha256 }) => ({ path, sha256 })) },
+      state: state.filter(item => item.kind !== "direction").slice(0, 6),
+      relevant, fronts: fronts.filter(item => item?.id !== selected?.id).map(item => ({ id: item?.id, title: item?.title })) };
   }
 
   frontsFor(reg: Registration, thread: string | undefined, query: string) {
@@ -245,10 +298,16 @@ export class WorkMemory {
     const linked = thread && (this.store.db.prepare(`SELECT parent FROM work_memory_nodes WHERE namespace=? AND thread=?
       AND kind='round' AND deleted=0 AND json_extract(value,'$.status')='ready' ORDER BY rowid DESC LIMIT 1`)
       .get(scope, thread) as { parent: string } | undefined)?.parent;
-    const relevant = words(query).length ? this.list(reg, { query, limit: 16 }).items : [];
+    const terms = words(query);
+    const relevant = terms.length ? (this.store.db.prepare(`SELECT n.value FROM work_memory_search
+      JOIN work_memory_nodes n ON n.rowid=work_memory_search.rowid WHERE n.namespace=? AND n.deleted=0
+      AND work_memory_search MATCH ? AND (n.kind<>'round' OR json_extract(n.value,'$.status')='ready' OR json_extract(n.value,'$.report') IS NOT NULL)
+      ORDER BY bm25(work_memory_search,3.0,2.0,1.0),n.updated DESC LIMIT 16`)
+      .all(scope, terms.map(term => '"' + term + '"').join(" OR ")) as NodeRow[])
+      .map(row => JSON.parse(row.value) as StoredNode) : [];
     const rounds = relevant.map(node => node.kind === "round" ? node : node.parentId && this.get(reg, node.parentId));
-    const ids = [linked, ...relevant.filter(node => node.kind === "front").map(node => node.id),
-      ...rounds.flatMap(node => node && node.kind === "round" && node.parentId ? [node.parentId] : []),
+    const ids = [linked, ...rounds.flatMap((node, index) => relevant[index]?.kind === "front" ? [relevant[index]!.id]
+      : node && node.kind === "round" && node.parentId ? [node.parentId] : []),
       ...this.list(reg, { limit: 12 }).items.map(node => node.id)];
     return [...new Set(ids)].flatMap(id => {
       const node = id && this.row(scope, id);
@@ -301,7 +360,7 @@ export class WorkMemory {
       const node = JSON.parse(row.value) as StoredNode;
       if (node.kind === "round") {
         this.put(scope, { ...node, title: node.request?.slice(0, 160) || "Rodada", summary: "Síntese invalidada após a remoção de uma fonte.",
-          result: undefined, status: "unavailable", fixedSummary: undefined, corrected: false, revision: node.revision + 1 }, node);
+          result: undefined, report: undefined, status: "unavailable", fixedSummary: undefined, corrected: false, revision: node.revision + 1 }, node);
         const dependent = this.store.db.prepare(`SELECT rowid AS cursor,value FROM work_memory_nodes
           WHERE namespace=? AND parent=? AND kind<>'direction' AND deleted=0`).all(scope, node.id) as NodeRow[];
         for (const child of dependent) {

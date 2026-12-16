@@ -7,7 +7,7 @@ import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AgentService } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
-import { WorkMemory } from "../packages/agent-service/src/work-memory";
+import { roundProofs, WorkMemory } from "../packages/agent-service/src/work-memory";
 import { WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
@@ -151,6 +151,7 @@ test("Mac captures chat-only work outside the response path and injects it into 
   const gate = new Promise<void>(resolve => { release = resolve; });
   let calls = 0;
   const executorContext: string[] = [];
+  const initial: string[] = [];
   class Executor extends BaseChatModel {
     _llmType() { return "work-memory-fixture"; }
     bindTools() { return this; }
@@ -162,6 +163,7 @@ test("Mac captures chat-only work outside the response path and injects it into 
   }
   const evaluator = { withStructuredOutput: (_schema: unknown, { name }: { name: string }) => ({
     invoke: async (messages: BaseMessage[]) => {
+      if (name === "task_contract") initial.push(messages.map(item => item.text).join("\n"));
       if (name !== "workspace_work_synthesis") return { outcome: "answer", objective: "Retomar captura contínua", requiredEvidence: "none" };
       calls++;
       if (calls === 1) { synthesisStarted(); await gate; }
@@ -199,9 +201,75 @@ test("Mac captures chat-only work outside the response path and injects it into 
     const second = await start("two", "Detalhe a captura contínua.");
     await wait(() => store.run(registration, second.id), value => value.state === "completed");
     await wait(() => api("workspace.workMemory.list", { parentId: root.items[0]!.id }) as Promise<WorkMemoryPage>, value => value.items.length === 2);
+    assert.ok(initial.at(-1)?.includes("Uma gravação por imóvel"));
     assert.ok(executorContext.at(-1)?.includes("Workspace work history"));
     assert.ok(executorContext.at(-1)?.includes("Uma gravação por imóvel"));
     const specific = await api("workspace.workMemory.get", { id: root.direction!.id }) as WorkMemoryNode;
     assert.equal(specific.summary, prompt);
   } finally { release(); await service.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("front recovers a supported procedure, version and pending check across chats", () => {
+  const store = new Store(":memory:");
+  try {
+    new WorkspaceMemory(store);
+    const memory = new WorkMemory(store);
+    const run = store.start(reg, store.createSession(reg, "Build").id, "proof", {}).run;
+    memory.admit(reg, run, "original", "Empacote as tabelas");
+    const report = { objective: "Pacote", criteria: [], limited: false, capabilities: ["run_sandbox_command"],
+      artifacts: [{ path: "tables.zip", kind: "created" as const, bytes: 123, sha256: "a".repeat(64), origin: "docker" as const, command: 1 }],
+      checks: [{ sequence: 1, command: "node build.js", cwd: ".", image: "node:22", network: false, success: true, detail: "ok" }] };
+    const round = memory.finish(reg, store.updateRun(reg, run.id, "completed"), "verified", true, false, "Pacote pronto", report)!;
+    const proofs = roundProofs(round.id, report).map(item => item.id);
+    assert.ok(memory.apply(reg, round.id, round.revision, { frontTitle: "Tabelas", frontId: null, title: "Pacote", summary: "Pacote gerado",
+      records: [
+        { kind: "procedure", title: "Gerar tabelas", summary: "Usar node:22", userQuote: null, sourceIds: proofs },
+        { kind: "procedure", title: "Sem prova", summary: "Não reproduzir", userQuote: null, sourceIds: [proofs[1]!] },
+        { kind: "blocker", title: "Windows", summary: "Quando disponível abrir no Windows", userQuote: null, sourceIds: [] },
+      ] }, [], proofs));
+    const current = memory.context(reg, "new", "tabelas");
+    assert.equal(current?.lastDelivery?.historicalArtifacts?.[0]?.path, "tables.zip");
+    assert.deepEqual(current?.state.map(item => item.title), ["Windows", "Gerar tabelas"]);
+    assert.deepEqual(memory.get(reg, round.id)?.proofIds, proofs);
+    assert.equal(memory.context({ ...reg, workspace: "/other" }, "new", "tabelas"), null);
+  } finally { store.close(); }
+});
+
+test("a new chat selects matching work ahead of recent unrelated fronts and historical prices never count as current", async () => {
+  const store = new Store(":memory:");
+  try {
+    const sources = new WorkspaceMemory(store);
+    const memory = new WorkMemory(store);
+    const topics = ["câmeras", "tabelas", "óptica", "microfones", "estúdio", "montagem", "revisão", "materiais", "embalagem", "impressoras"];
+    const expected = new Map<string, string>();
+    for (const topic of topics) {
+      const session = store.createSession(reg, topic);
+      const run = store.start(reg, session.id, topic, {}).run;
+      const request = "Compare os preços de " + topic;
+      memory.admit(reg, run, session.id, request);
+      const source = sources.record(reg, run.id, "web-" + topic, { kind: "web", question: request,
+        query: topic, source: "web_search", excerpt: "https://example.org/oferta · R$ 200" })!;
+      memory.link(reg, run.id, source);
+      const round = memory.finish(reg, store.updateRun(reg, run.id, "completed"), "verified", true, false)!;
+      assert.ok(memory.apply(reg, round.id, round.revision, { frontTitle: topic, frontId: null, title: request,
+        summary: "Pesquisa de " + topic, records: [
+          { kind: "finding", title: topic, summary: "Cotação observada", userQuote: null, sourceIds: [source] },
+          { kind: "hypothesis", title: "Possível desconto", summary: "Checar na loja", userQuote: null, sourceIds: [] },
+        ] }, [], [source]));
+      expected.set(topic, source);
+    }
+    const recall = createWorkspaceMemoryTool({
+      list: query => sources.list(reg, query), get: id => sources.get(reg, id),
+      recordHostedSearch: () => assert.fail("No new research during recall"),
+    }, () => assert.fail("Web evidence must be refreshed before claiming a current price"));
+    for (const [topic, source] of expected) {
+      const snapshot = memory.context(reg, "fresh", "Retome " + topic);
+      assert.equal(snapshot?.front?.title, topic);
+      assert.ok(snapshot?.state.some(item => item.kind === "hypothesis"));
+      const data = await recall.invoke({ id: source, view: "source" });
+      assert.ok("excerpt" in data && data.historical);
+      assert.equal(data.query, topic);
+      assert.match(data.excerpt, /example\.org/);
+    }
+  } finally { store.close(); }
 });

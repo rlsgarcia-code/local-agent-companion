@@ -1,5 +1,6 @@
 import { workspaceMemoryRead, workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "./contracts";
 import {modelContextWindow} from '@companion/client-sdk/contracts';
+import { eligibleRunApproval } from "./approval-policy";
 import { needsDesktopRecovery } from "./recovery";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -782,7 +783,7 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
     const pending = approvals.get(id);
     if (!pending) return;
     if (approveForRun === true) {
-      if (!approved || !pending.request.scope || (pending.request.risk !== undefined && pending.request.risk !== "standard"))
+      if (!approved || !pending.request.scope || !eligibleRunApproval(pending.request))
         throw new Error("A aprovação automática desta execução só cobre ações de risco normal e com escopo explícito.");
       runApprovedScopes.add(pending.request.scope);
     }
@@ -1075,6 +1076,10 @@ async function send(request: SendRequest): Promise<void> {
   }
   try {
     if (cancellationRequested) throw new Error("A execução foi interrompida.");
+    if (request.approveForRun === true && state.mode !== "plan") {
+      runApprovedScopes.add("workspace-file");
+      if (state.dockerSandboxEnabled) runApprovedScopes.add("docker-sandbox");
+    }
     const result = await runtime.run({
       capabilityProfile: "workspace",
       thread: priorThread,
@@ -1120,6 +1125,7 @@ async function send(request: SendRequest): Promise<void> {
     const completedMessage: DesktopMessage = {
       ...result.message,
       outputs: {
+        ...result.message.outputs,
         activityCount: runActivities.size,
         commandCount: result.message.outputs?.commandCount ?? 0,
         changeCount: result.changes.length,
@@ -1242,7 +1248,7 @@ async function recommendModels(): Promise<DesktopSnapshot> {
 async function requestApproval(request: ApprovalRequest): Promise<ApprovalResponse> {
   const existing = approvals.get(request.id);
   if (existing) return existing.response;
-  if (request.scope && request.risk === "standard" && runApprovedScopes.has(request.scope)) {
+  if (request.scope && eligibleRunApproval(request) && runApprovedScopes.has(request.scope)) {
     publish({
       type: "activity",
       activity: {

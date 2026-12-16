@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import { desktopBrowserBlocker, desktopDecisionRequestSchema, type DesktopAgentRuntime, type DesktopMessage, type DesktopRunMode, type DesktopRunOutputs, type DesktopState, type DesktopThread } from "./contracts";
+import { desktopReport, desktopBrowserBlocker, desktopDecisionRequestSchema, type DesktopAgentRuntime, type DesktopMessage, type DesktopRunMode, type DesktopRunOutputs, type DesktopState, type DesktopThread } from "./contracts";
 import { redactSensitiveText } from "../src/redaction";
 import {
   OLLAMA_RECOMMENDATION_SCHEMA_VERSION,
@@ -349,7 +349,9 @@ function normalizeRunOutputs(value: unknown): DesktopRunOutputs | undefined {
         }];
       }).slice(0, 200)
     : [];
+  const report = desktopReport.safeParse(record.report);
   return {
+    ...(report.success ? { report: report.data } : {}),
     activityCount: boundedCount(record.activityCount),
     commandCount: boundedCount(record.commandCount),
     changeCount: boundedCount(record.changeCount),

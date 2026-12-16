@@ -10,7 +10,10 @@ import { z } from "zod";
 import { DesktopStateStore } from "../desktop/state-store";
 import { consumeAssistantMessageStreams } from "../packages/agent-core/src/assistant-stream";
 import { completionGateResult, createTaskCompletionMiddleware } from "../packages/agent-core/src/task-completion";
-import { OllamaDesktopRuntime } from "../packages/agent-core/src/desktop-runtime";
+import { DockerSandboxManager } from "../packages/adapter-workspace/src/docker-sandbox";
+import { ArtifactLedger, survey } from "../packages/agent-core/src/desktop-artifacts";
+import { ToolMessage } from "@langchain/core/messages";
+import { compactSourceMessages, OllamaDesktopRuntime } from "../packages/agent-core/src/desktop-runtime";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
@@ -450,4 +453,78 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
     await service.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("older reads compact only with an exact retrievable source and keep checkpoint bytes", () => {
+  const read = new ToolMessage({ name: "read_file", content: "q".repeat(4000), tool_call_id: "first" });
+  const messages = [read, ...Array.from({length: 6}, () => new AIMessage("step"))];
+  const projected = compactSourceMessages(messages, id => id === "first" ? "a".repeat(64) : undefined);
+  assert.equal(JSON.parse(projected[0]!.text).recover.id, "a".repeat(64));
+  assert.ok(projected[0]!.text.length < 700);
+  assert.equal(read.text.length, 4000);
+  assert.equal(compactSourceMessages(messages, () => undefined)[0], read);
+  assert.equal(compactSourceMessages([read], () => "x")[0], read);
+});
+
+test("Docker evidence ignores sensitive paths and invalidates a regenerated version", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "companion-ledger-"));
+  try {
+    const ledger = new ArtifactLedger(dir);
+    const before = await survey(dir);
+    await writeFile(path.join(dir, ".env"), "not-for-memory");
+    await writeFile(path.join(dir, "report.zip"), "first version");
+    await ledger.observe(before, ".", 1);
+    assert.deepEqual(ledger.list().map(item => item.path), ["report.zip"]);
+    await writeFile(path.join(dir, "report.zip"), "new");
+    await ledger.revalidate();
+    assert.equal(ledger.list().length, 0);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("Power BI ZIP survives a pending Windows check without repeated identical verification", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "companion-zip-"));
+  const saver = SqliteSaver.fromConnString(":memory:");
+  const runtime = new OllamaDesktopRuntime(saver);
+  const executor = new ScriptedModel([
+    new AIMessage({ content: "", tool_calls: [{ name: "run_sandbox_command", args: {
+      executable: "node", args: ["build.js"], image: "node:22", network: "none" }, id: "make-zip" }] }),
+    new AIMessage("Gerei o ZIP. Falta abrir no Windows."),
+    new AIMessage("A validação ainda depende do Windows."),
+  ]);
+  let reviews = 0, runs = 0;
+  const evaluator = { withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
+    invoke: async (messages: BaseMessage[]) => {
+      if (name === "task_contract") return { outcome: "plan", objective: "Gerar o pacote", requiredEvidence: "workspace_read" };
+      if (name === "workspace_scope_review") return { outcome: "workspace_change", decision: "confirm_workspace_change",
+        objective: "Gerar e validar o pacote", requiredEvidence: "command_success", acceptanceCriteria: ["ZIP disponível"] };
+      reviews++;
+      const evidence = JSON.parse(messages.at(-1)!.text);
+      assert.equal(evidence.changedFiles[0].path, "Projeto.zip");
+      assert.match(evidence.executionEvidence[0].detail, /41 schemas/);
+      return { verdict: "needs_work", reason: "Abrir no Power BI Desktop no Windows." };
+    },
+  }) };
+  t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+  t.mock.method(DockerSandboxManager.prototype, "runCommand", async () => {
+    runs++;
+    await writeFile(path.join(dir, "Projeto.zip"), Buffer.from("504b0506" + "00".repeat(18), "hex"));
+    return "41 schemas validados";
+  });
+  try {
+    const result = await runtime.run({
+      thread: { id: "powerbi", title: "Pacote", messages: [], createdAt: 1, updatedAt: 1 },
+      request: "Gerar e validar o pacote", workspacePath: dir, modelRoles: { executor: "fixture" },
+      dockerSandboxEnabled: true, mode: "review", agentRuntime: "standard", assistantMessageId: "answer",
+      contextPages: [], openPreview: async () => {}, callbacks: { approval: async () => true, activity: () => {},
+        delta: () => {}, step: () => {}, reset: () => {} },
+    });
+    assert.match(result.message.text, /Entrega parcial/);
+    assert.match(result.message.text, /Projeto.zip/);
+    assert.match(result.message.text, /Power BI Desktop no Windows/);
+    assert.equal(result.message.outputs?.report?.artifacts[0]?.sha256.length, 64);
+    assert.equal(result.message.outcome, "blocked");
+    assert.equal(runs, 1);
+    assert.equal(reviews, 1);
+    assert.equal(executor.calls, 3);
+  } finally { await runtime.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });

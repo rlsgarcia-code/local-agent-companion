@@ -415,7 +415,7 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.doesNotMatch(main, /new OllamaRecommendationEngine/);
   assert.match(runtime, /providerModels\.model\("executor", true, \{\s*webSearch:/);
   assert.match(runtime, /providerModels\.model\("evaluator", false\)/);
-  assert.match(runtime, /availableTools: \[\s*[\s\S]+?\.\.\.webResearchNames/);
+  assert.match(runtime, /availableTools: report\.capabilities = \[\s*[\s\S]+?\.\.\.webResearchNames/);
   assert.match(runtime, /options\.agentRuntime === "deep" && options\.modelRoles\.planner/);
   assert.doesNotMatch(runtime, /AbortSignal\.timeout\(90_000\)/);
   const models = await readFile(path.join(process.cwd(), "packages", "agent-core", "src", "ollama-models.ts"), "utf8");
@@ -522,7 +522,7 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(runtime, /dockerSandboxEnabled/);
   assert.match(runtime, /tools\.filter\(\(candidate\) => !candidate\.name\.includes\("sandbox"\)\)/);
   assert.match(runtime, /Native workspace execution is available/);
-  assert.match(runtime, /evaluateCommandPolicy\(executable, args\)/);
+  assert.equal(runtime.match(/evaluateCommandPolicy\(path\.basename\(executable\), args\)/g)?.length, 2);
   assert.match(runtime, /createRecoverableDockerToolErrors\(signal\)/);
   assert.match(runtime, /const planningActivityId = activity/);
   assert.match(runtime, /updateActivity\(\s*planningActivityId/);
@@ -566,7 +566,7 @@ test("desktop wires native execution plus optional Docker to a visible Context p
   assert.match(sandbox, /Only a reviewed Companion Docker image can be prepared/);
   assert.match(sandbox, /options\.network === "external" \? "bridge" : "none"/);
   assert.match(main, /runApprovedScopes/);
-  assert.match(main, /request\.risk === "standard"/);
+  assert.match(main, /eligibleRunApproval\(request\)/);
   assert.match(main, /--enable-docker-sandbox/);
   assert.match(main, /LOCAL_COMPANION_DOCKER_SANDBOX/);
 });
