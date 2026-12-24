@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.9
+
+- Desktop engine 1.1.9 distinguishes answers, file inspection and web research from independent executable checks. Both agent runtimes review conflicting validation requirements before selecting tools.
+- Requested online research is checked against sources observed in the current run.
+
 ## 0.13.8
 
 - Engine and SDK 1.1.8 add structured workspace validation receipts and reusable work procedures. The desktop client can show what ran, what was verified, and when a previous result no longer applies.
