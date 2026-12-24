@@ -167,6 +167,58 @@ try {
   await page.waitForFunction(() => document.querySelector("#workspace-label").textContent === "project");
   assert.equal((await page.evaluate(() => window.companion.snapshot())).threads[0].id, "project");
   assert.match(await page.locator("#mini-open").innerText(), /Luz de inverno/);
+  // With a queue and project active the compact rail must still expose all actions.
+  await page.click("#context-close");
+  if ((await page.getAttribute("#execution-toggle", "aria-expanded")) !== "true")
+    await page.click("#execution-toggle");
+  for (const [width, height, theme] of [[1070, 875, "dark"], [980, 680, "light"]]) {
+    await app.evaluate(({ BrowserWindow }, [w, h]) => {
+      BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/index.html")).setContentSize(w, h);
+    }, [width, height]);
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await page.click("#sidebar-collapse");
+    await page.waitForFunction(() => document.querySelector(".sidebar").offsetWidth < 100);
+    await page.locator(".sidebar").screenshot({ path: ".cache/sidebar-" + theme + ".png", scale: "css", animations: "disabled" });
+    const ids = ["new-thread", "open-game-studio", "mini-open", "mini-play", "mini-next", "mini-detach",
+      "select-home", "workspace-button", "workspace-files-shortcut"];
+    const layout = await page.evaluate(ids => {
+      const rail = document.querySelector(".sidebar");
+      const rect = rail.getBoundingClientRect();
+      return {
+        fits: rail.scrollWidth <= rail.clientWidth && rail.scrollHeight <= rail.clientHeight,
+        labels: [...rail.querySelectorAll(".sidebar-label,#mini-title")].filter(node => node.offsetWidth).length,
+        buttons: ids.map(id => {
+          const button = document.getElementById(id);
+          const b = button.getBoundingClientRect();
+          const x = b.left + b.width / 2;
+          const y = b.top + b.height / 2;
+          return b.left >= rect.left && b.right <= rect.right && b.bottom <= rect.bottom &&
+            b.width >= 32 && b.height >= 32 && Math.abs(x - rect.width / 2) < 2 &&
+            !!button.ariaLabel && !!button.title && button.contains(document.elementFromPoint(x, y)) &&
+            [...button.children].some(child => child.getBoundingClientRect().width > 0);
+        }),
+      };
+    }, ids);
+    assert.equal(layout.fits, true);
+    assert.equal(layout.labels, 0);
+    assert.deepEqual(ids.filter((_, i) => !layout.buttons[i]), []);
+    assert.ok(await page.locator("#sidebar-reveal").isVisible());
+    await page.click("#sidebar-reveal");
+    await page.waitForSelector("#thread-list");
+    await page.locator(".sidebar").screenshot({ path: ".cache/sidebar-expanded-" + theme + ".png", scale: "css", animations: "disabled" });
+    assert.equal(await page.locator("#home-mini").evaluate(row => row.scrollWidth <= row.clientWidth), true);
+    assert.match(await page.locator("#mini-open").innerText(), /Luz de inverno/);
+  }
+  await page.click("#sidebar-collapse");
+  await page.click("#mini-play");
+  await page.waitForSelector('#mini-play[aria-label="Pausar"]');
+  await page.click("#mini-play");
+  await page.waitForSelector('#mini-play[aria-label="Reproduzir"]');
+  await page.click("#workspace-files-shortcut");
+  await page.waitForSelector("#workspace-tree");
+  await page.click("#mini-open");
+  await page.waitForSelector("#home-library");
+  await page.click("#context-close");
   const reopening = app.waitForEvent("window");
   await page.click("#mini-detach");
   const second = await reopening;

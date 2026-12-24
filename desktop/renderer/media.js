@@ -376,8 +376,13 @@ export function libraryPanel(open, report) {
     if (queue !== q) return;
     $("home-now").textContent =
       q.index + 1 + "/" + q.ids.length + " · " + (item?.title ?? "Mídia indisponível");
-    $("mini-open").textContent = item?.title ?? "Fila";
-    $("mini-play").textContent = q.playing ? "Ⅱ" : "▷";
+    $("mini-title").textContent = item?.title ?? "Fila";
+    $("mini-open").title = item?.title ? "Abrir fila · " + item.title : "Abrir fila";
+    $("mini-open").setAttribute("aria-label", $("mini-open").title);
+    $("mini-play").classList.toggle("playing", q.playing);
+    $("mini-play").title = q.playing ? "Pausar" : "Reproduzir";
+    $("mini-play").setAttribute("aria-label", $("mini-play").title);
+    $("mini-next").disabled = q.index + 1 >= q.ids.length;
     $("home-play").textContent = q.playing ? "Pausar" : "Reproduzir";
     if (!q.playing && loadedId === id && video.paused && q.position === 0 && video.currentTime > 0)
       video.currentTime = 0;

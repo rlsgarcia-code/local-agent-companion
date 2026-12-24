@@ -272,7 +272,10 @@ function render(conversationEffect = null) {
   shell.classList.toggle("sidebar-collapsed", appState.sidebarCollapsed);
   syncWorkspaceTreeIdentity(snapshot.workspacePath);
   const atHome=Boolean(snapshot.homeWorkspace&&snapshot.workspacePath===snapshot.homeWorkspace);
-  el["workspace-files-shortcut"].querySelector("strong").textContent=atHome?"Arquivos da Home":"Arquivos do projeto";
+  const filesShortcut = el["workspace-files-shortcut"];
+  filesShortcut.title = atHome ? "Arquivos da Home" : "Arquivos do projeto";
+  filesShortcut.setAttribute("aria-label", filesShortcut.title);
+  filesShortcut.querySelector("strong").textContent = filesShortcut.title;
   const welcome=el.welcome;
   if(welcome){
     welcome.querySelector(".eyebrow").textContent=atHome?"HOME":"SEU PROJETO";
@@ -287,6 +290,8 @@ function render(conversationEffect = null) {
   if(!snapshot.homeWorkspace&&appState.inspectorMode==="library")appState.inspectorMode="files";
   el["workspace-label"].textContent = atHome?"Home":snapshot.workspacePath ? basename(snapshot.workspacePath) : "Escolher projeto";
   el["workspace-label"].title = snapshot.workspacePath || "";
+  el["workspace-button"].title = "Trocar workspace · " + el["workspace-label"].textContent;
+  el["workspace-button"].setAttribute("aria-label", el["workspace-button"].title);
   el["workspace-button"].disabled = snapshot.running || appState.sending;
   el["files-change-workspace"].disabled = snapshot.running || appState.sending;
   const hosted = snapshot.modelProvider === "openai";
@@ -294,6 +299,7 @@ function render(conversationEffect = null) {
   el["ollama-label"].textContent = hosted
     ? snapshot.openAiKeyStored ? "OpenAI · Chave salva" : "OpenAI · Configure a chave"
     : snapshot.ollama.connected ? `Ollama ${snapshot.ollama.version || "conectado"}` : "Ollama desconectado";
+  el["ollama-dot"].title = el["ollama-label"].textContent;
   el["model-label"].textContent = `${snapshot.modelProvider === "openai" ? "OpenAI" : "Ollama"} · ${snapshot.modelRoles?.executor || "Escolher modelo"}`;
   renderWebResearchToggle(snapshot);
   el["runtime-label"].textContent = snapshot.agentRuntime === "deep" ? "Deep Agent" : "Agente padrão";
