@@ -358,7 +358,8 @@ function safeProcessEnvironment(): NodeJS.ProcessEnv {
  * inherit its startup files, credentials, aliases or functions.
  */
 export function safeExecutableSearchPath(environment: NodeJS.ProcessEnv, platform = process.platform): string {
-  const inherited = (environment.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const pathSyntax = platform === "win32" ? path.win32 : path.posix;
+  const inherited = (environment.PATH ?? "").split(pathSyntax.delimiter).filter(Boolean);
   const conventional = platform === "darwin"
     ? [
         "/opt/homebrew/bin", "/opt/homebrew/sbin",
@@ -371,9 +372,9 @@ export function safeExecutableSearchPath(environment: NodeJS.ProcessEnv, platfor
       : [];
   const home = environment.HOME || environment.USERPROFILE;
   const user = home && platform !== "win32"
-    ? [path.join(home, ".local", "bin"), path.join(home, ".volta", "bin"), path.join(home, ".bun", "bin")]
+    ? [pathSyntax.join(home, ".local", "bin"), pathSyntax.join(home, ".volta", "bin"), pathSyntax.join(home, ".bun", "bin")]
     : [];
-  return [...new Set([...inherited, ...conventional, ...user])].join(path.delimiter);
+  return [...new Set([...inherited, ...conventional, ...user])].join(pathSyntax.delimiter);
 }
 
 function commandForPlatform(command: string): string {

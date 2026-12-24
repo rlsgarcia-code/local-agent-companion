@@ -123,12 +123,18 @@ test("the shared service process adapter executes bounded commands for the Mac p
 });
 
 test("the Mac service process environment includes conventional GUI-host tool locations",()=>{
- const search=safeExecutableSearchPath({PATH:"/usr/bin:/bin",HOME:"/Users/fixture"},"darwin").split(path.delimiter);
+ const search=safeExecutableSearchPath({PATH:"/usr/bin:/bin",HOME:"/Users/fixture"},"darwin").split(path.posix.delimiter);
  assert.ok(search.includes("/opt/homebrew/bin"));
  assert.ok(search.includes("/usr/local/bin"));
  assert.ok(search.includes("/Applications/Docker.app/Contents/Resources/bin"));
  assert.ok(search.includes("/Users/fixture/.local/bin"));
  assert.equal(search.filter(value=>value==="/usr/bin").length,1);
+});
+
+test("the Windows service process environment retains the inherited search path syntax", () => {
+  const inherited = "C:\\Windows\\System32;C:\\Tools";
+  const search = safeExecutableSearchPath({ PATH: inherited + ";C:\\Tools", USERPROFILE: "C:\\Users\\fixture" }, "win32");
+  assert.equal(search, inherited);
 });
 
 test("a command that cannot start is a known failed result rather than an uncertain effect",async()=>{
