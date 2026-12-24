@@ -521,3 +521,64 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("requested online research uses observed sources instead of an offline receipt", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "desktop-research-"));
+  const saver = SqliteSaver.fromConnString(":memory:");
+  const runtime = new OllamaDesktopRuntime(saver);
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  t.mock.method(ProviderModels.prototype as unknown as { dispatcher: () => MockAgent }, "dispatcher", () => agent);
+  const requests: { text?: { format: StructuredFormat }; input: unknown; tools?: { name?: string; type: string }[] }[] = [];
+  const reply = (body: object | string) => {
+    agent.get(origin).intercept({ method: "POST", path: "/v1/responses" }).reply(200, request => {
+      requests.push(JSON.parse(String(request.body)));
+      return body;
+    }, { headers: { "content-type": typeof body === "string" ? "text/event-stream" : "application/json" } });
+  };
+  const structured = (id: string, value: object) => reply(responseBody(id, [outputMessage(id, JSON.stringify(value))]));
+  structured("initial", { outcome: "execution", requiredEvidence: "command_success", objective: "Find a paper",
+    acceptanceCriteria: ["Assume publication"], validationCriteria: ["c1"] });
+  structured("review", { delivery: "web_search", objective: "Find a paper", reason: "Research",
+    acceptanceCriteria: ["Identify the source"], validationCriteria: [] });
+  const url = "https://example.org/paper";
+  const answer = "Fonte " + url;
+  const message = outputMessage("result", answer);
+  reply(eventStream(
+    { type: "response.created", response: responseBody("result", []) },
+    { type: "response.output_item.done", output_index: 1, item: { id: "ws_paper", type: "web_search_call",
+      status: "completed", action: { type: "search", queries: ["paper"], sources: [{ type: "url", url }] } } },
+    { type: "response.output_item.added", output_index: 0, item: { ...message, content: [], status: "in_progress" } },
+    { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: message.id, delta: answer },
+    { type: "response.output_item.done", output_index: 0, item: message },
+    { type: "response.completed", response: responseBody("result", [message]) },
+  ));
+  structured("verdict", { verdict: "satisfied", reason: "Relevant source cited." });
+  try {
+    const deltas: string[] = [];
+    const result = await runtime.run({
+      thread: { id: "research", title: "Research", messages: [], createdAt: 1, updatedAt: 1 },
+      request: "Pesquise na web o artigo.", workspacePath: directory, modelRoles: provider.roles, provider, credential: "fixture-key",
+      webResearch: webResearchConfiguration.parse({ enabled: true }), dockerSandboxEnabled: false, mode: "review",
+      agentRuntime: "standard", assistantMessageId: "answer", contextPages: [], openPreview: async () => assert.fail(),
+      callbacks: { approval: async () => assert.fail(), activity: () => {}, delta: (_, value) => deltas.push(value),
+        step: () => {}, reset: () => {} },
+    });
+    assert.equal(result.message.status, "complete", result.message.text);
+    assert.equal(result.message.text, answer);
+    assert.equal(deltas.join(""), answer);
+    assert.equal(requests.length, 4);
+    assert.equal(requests[1]!.text?.format.name, "evidence_scope_review");
+    assertStrictStructuredFormat(requests[1]!.text!.format);
+    assert.ok(requests[2]!.tools?.some(tool => tool.type === "web_search"));
+    assert.ok(!requests[2]!.tools?.some(tool => tool.name === "run_validation"));
+    assert.match(JSON.stringify(requests[3]!.input), /webSources/);
+    assert.doesNotMatch(JSON.stringify(requests[3]!.input), /Assume publication/);
+    agent.assertNoPendingInterceptors();
+  } finally {
+    await runtime.shutdown();
+    saver.db.close();
+    await agent.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

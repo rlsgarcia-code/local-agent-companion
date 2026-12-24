@@ -202,6 +202,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       return false;
     };
     const available = () => research.local + research.hosted < 6 && research.repeated < 2;
+    const webSources = new Set<string>();
     let observedRead = false;
     let approvalDenied = false;
     let redirected = false;
@@ -230,6 +231,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         webSearch: hostedSearch,
         onWebSearch: hostedSearch ? observation => {
           research.hosted++;
+          observation.sources.forEach(url => webSources.add(url));
           observation.queries.forEach(repeat);
           options.workspaceMemory?.recordHostedSearch(observation);
         } : undefined,
@@ -357,6 +359,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         provider: provider.kind,
         settings: options.webResearch,
         signal,
+        onSources: urls => urls.forEach(url => webSources.add(url)),
         onActivity: (title, detail) => activity("search", title, detail),
       });
       const webResearchNames = webResearchTools.map(researchToolName).filter((name) => name !== undefined);
@@ -460,6 +463,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         },
         reviewWrittenScope: provider.kind === "ollama",
         beforeReview: () => ledger.revalidate(),
+        webEvidence: () => [...webSources].slice(-32).map(url => url.slice(0, 512)),
         research: validationEnabled ? { available, allow: query => {
           if (!available() || repeat(query)) return false;
           research.local++;

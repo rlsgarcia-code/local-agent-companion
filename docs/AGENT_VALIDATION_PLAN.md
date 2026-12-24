@@ -66,3 +66,18 @@ O modelo decide o que testar e justifica a escolha. O adaptador executa sob as p
 **Matriz mínima** — Uma API com teste que retorna sucesso sem cobrir o comportamento, uma aplicação web que compila mas falha na interação, um pacote com cópia antiga e um projeto desconhecido escolhido após congelar o código. Para cada um, comparar execução sem memória, conversa nova no mesmo workspace e mudança de versão. Incluir controles válidos e defeituosos. Um avaliador externo ao agente confere o resultado esperado.
 
 **Critérios de promoção** — Nenhum falso sucesso nos defeitos semeados, nenhuma execução sem consentimento, nenhuma contaminação entre workspaces e recuperação demonstrada com prova nova. Medir taxa de conclusão correta, reparos, chamadas, pesquisas repetidas, tokens de entrada, cache e saída e tempo até resposta e conclusão. Meta inicial de reduzir em 30% a mediana de pesquisas repetidas nos casos de reuso, sem piorar a taxa de acerto. Repetir casos pareados antes de alegar ganho. Separar testes com modelo simulado, ferramentas reais e inferência paga autorizada.
+
+### Escopo da evidência no desktop
+
+O contrato separa critérios de aceitação de provas executáveis. Quando uma resposta
+recebe IDs de validação ou uma execução exige esses IDs, o engine revisa o pedido
+original sem fornecer a hipótese do primeiro classificador. A revisão escolhe
+resposta, leitura, pesquisa ou verificação independente. Só a última pode expor
+a validação isolada e exige critérios válidos e recibos aceitos. Uma revisão
+inconsistente interrompe a classificação antes de executar ferramentas.
+
+Para pesquisa solicitada, o avaliador recebe as URLs observadas nesta execução
+pelo conector local ou pelo evento de pesquisa concluída do provedor. Texto
+gerado, histórico e simples tentativas não contam como consulta. Sem fontes o
+resultado fica incompleto. A pesquisa independe do controle de páginas. As regras
+de edição, aprovação, prévia e interação com páginas continuam separadas.

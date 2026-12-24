@@ -18,6 +18,7 @@ export function createWebResearchTools(options: {
   provider: ProviderSpec["kind"];
   settings?: WebResearchConfiguration;
   signal: AbortSignal;
+  onSources?: (urls: string[]) => void;
   onActivity?: (title: string, detail: string) => void;
 }): Array<ClientTool | ServerTool> {
   const settings = options.settings;
@@ -41,6 +42,7 @@ export function createWebResearchTools(options: {
         allowedDomains: settings.allowedDomains,
         signal: options.signal,
       });
+      options.onSources?.(results.map(result => result.url));
       options.onActivity?.("Pesquisa web concluída", `SearXNG local retornou ${results.length} fonte(s) para revisão.`);
       return JSON.stringify({ provider: "searxng", query, resultCount: results.length, sources: results });
     },

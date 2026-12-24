@@ -566,6 +566,8 @@ for (const agentRuntime of ["standard", "deep"] as const) {
       invoke: async (messages: BaseMessage[]) => {
         if (name === "task_contract") return { outcome: "answer", objective: "Verify count", requiredEvidence: "workspace_read",
           validationCriteria: ["c1"], acceptanceCriteria: ["42"] };
+        if (name === "evidence_scope_review") return { delivery: "independent_check", objective: "Verify count",
+          validationCriteria: ["c1"], acceptanceCriteria: ["42"] };
         const evidence = JSON.parse(messages.at(-1)!.text);
         assert.equal(evidence.validation.status, "passed");
         return { verdict: "satisfied", reason: "Read value", acceptedChecks: agentRuntime === "standard"
@@ -589,4 +591,52 @@ for (const agentRuntime of ["standard", "deep"] as const) {
       assert.ok(!executor.boundTools.includes("run_sandbox_command"));
     } finally { await runtime.shutdown(); await rm(dir, { recursive: true, force: true }); }
   });
+}
+
+for (const agentRuntime of ["standard", "deep"] as const) {
+  for (const delivery of ["answer", "web_search", "independent_check"] as const) {
+    test(agentRuntime + " resolves conflicting evidence without granting command access: " + delivery, async t => {
+      const dir = await mkdtemp(path.join(tmpdir(), "companion-scope-"));
+      const saver = SqliteSaver.fromConnString(":memory:");
+      const runtime = new OllamaDesktopRuntime(saver);
+      const executor = new ScriptedModel([new AIMessage("Informação disponível sem verificação externa.")]);
+      const stages: string[] = [];
+      const evaluator = { withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
+        invoke: async (messages: BaseMessage[]) => {
+          stages.push(name);
+          if (name === "task_contract") return {
+            outcome: agentRuntime === "standard" ? "execution" : "answer",
+            requiredEvidence: agentRuntime === "standard" ? "command_success" : "none",
+            objective: "incorrect hypothesis", validationCriteria: ["c1"], acceptanceCriteria: ["invented fact"],
+          };
+          assert.equal(name, "evidence_scope_review");
+          assert.doesNotMatch(JSON.stringify(messages), /invented fact|incorrect hypothesis/);
+          return { delivery, objective: "Identify a material", validationCriteria: [], acceptanceCriteria: ["Explain uncertainty"] };
+        },
+      }) };
+      t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+      t.mock.method(DockerSandboxManager.prototype, "listImages", async () => []);
+      try {
+        const run = runtime.run({
+          thread: { id: "scope", title: "Research", messages: [], createdAt: 1, updatedAt: 1 },
+          request: "Qual é esse material?", workspacePath: dir, modelRoles: { executor: "fixture" },
+          dockerSandboxEnabled: agentRuntime === "deep", mode: "review", agentRuntime, assistantMessageId: "answer",
+          contextPages: [], openPreview: async () => assert.fail(), callbacks: { approval: async () => assert.fail(),
+            activity: () => {}, delta: () => {}, step: () => {}, reset: () => {} },
+        });
+        if (delivery === "independent_check") {
+          await assert.rejects(run, /critérios de verificação/);
+          assert.equal(executor.calls, 0);
+        } else {
+          const result = await run;
+          assert.equal(executor.calls, 1);
+          assert.equal(result.message.status === "complete", delivery === "answer", result.message.text);
+          if (delivery === "web_search") assert.match(result.message.text, /pesquisa web está indisponível/);
+          assert.doesNotMatch(result.message.text, /c1|invented fact/);
+          assert.ok(!executor.boundTools.some(name => ["write_file", "run_command", "run_sandbox_command", "run_validation"].includes(name)));
+        }
+        assert.deepEqual(stages, ["task_contract", "evidence_scope_review"]);
+      } finally { await runtime.shutdown(); saver.db.close(); await rm(dir, { recursive: true, force: true }); }
+    });
+  }
 }
