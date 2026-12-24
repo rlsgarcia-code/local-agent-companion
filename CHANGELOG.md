@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.8
+
+- Engine and SDK 1.1.8 add structured workspace validation receipts and reusable work procedures. The desktop client can show what ran, what was verified, and when a previous result no longer applies.
+- Desktop workspace changes retain proposals and review evidence across interruptions. Validation runs through the existing approval flow in a bounded, offline sandbox.
+- The desktop interface shows conversation and execution side by side and exposes workspace work memory, including procedure history and its supporting evidence.
+
 ## 0.13.7
 
 - Engine/SDK 1.1.7 adds a conservative answer-delivery review when a visible preview is available, so a request to open an existing game cannot be anchored to an earlier assistant's mistaken source-dump interpretation.
