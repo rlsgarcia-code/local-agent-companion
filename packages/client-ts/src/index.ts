@@ -155,6 +155,15 @@ export class AgentClient {
       : request;
     return this.call<ModelAssistanceResult>("models.assist",params,100_000);
   }
+  bindDesktopHome(secret:string):Promise<{pending:string[]}> {
+    return this.call("desktop.home.bind",{secret});
+  }
+  personalMemory(query:import("../../contracts/src/home").HomeQuery):Promise<import("../../contracts/src/home").HomePage>{
+    return this.call("desktop.home.query",query);
+  }
+  editPersonalMemory(input:import("../../contracts/src/home").HomeEdit):Promise<{ok:boolean}>{
+    return this.call("desktop.home.edit",input);
+  }
   workMemoryOverview(query: WorkMemoryQuery = {}): Promise<WorkMemoryOverview> {
     return this.call("workspace.workMemory.overview", query);
   }

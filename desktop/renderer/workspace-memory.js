@@ -1,4 +1,5 @@
 import { updateMarkdownContent } from "./message-markdown.ts";
+import { renderPersonal } from "./media.js";
 import { renderWorkMemory } from "./work-memory.js";
 
 export function workspaceMemoryPanel(openLink, openThread) {
@@ -164,6 +165,12 @@ export function workspaceMemoryPanel(openLink, openThread) {
         more.hidden = true;
         return;
       }
+      if(kind==="personal"){
+        if(indexing)indexing.hidden=true;
+        clearTimeout(refreshTimer);
+        more.hidden=true;
+        return await renderPersonal(tree,search.value,()=>request===generation&&visible,()=>load());
+      }
       const work = kind === "work";
       const query = search.value;
       const page = work ? await window.companion.workMemoryOverview({ query, ...(append ? { before: cursor } : {}) })
@@ -254,7 +261,7 @@ export function workspaceMemoryPanel(openLink, openThread) {
   for (const button of switches) button.addEventListener("click", () => {
     kind = button.dataset.memoryKind;
     workPage = null;
-    clearButton.hidden = kind === "work";
+    clearButton.hidden = kind === "work" || kind==="personal";
     for (const choice of switches) choice.setAttribute("aria-pressed", String(choice === button));
     void load();
   });

@@ -17,6 +17,7 @@ const MAX_EXECUTION_STEP_CHARACTERS = 12_000;
 
 export class DesktopStateStore {
   private state: DesktopState;
+  private ambiguous = new Set<string>();
   private saving: Promise<void> = Promise.resolve();
 
   private constructor(private readonly filePath: string, initial: DesktopState) {
@@ -24,7 +25,7 @@ export class DesktopStateStore {
   }
 
   public static async open(filePath: string): Promise<DesktopStateStore> {
-    let stored: Partial<DesktopState> & { model?: unknown } = {};
+    let stored: Partial<DesktopState> & { model?: unknown; ambiguousThreadIds?: unknown } = {};
     try {
       stored = JSON.parse(await readFile(filePath, "utf8")) as Partial<DesktopState>;
       try { await copyFile(filePath, `${filePath}.pre-engine-v1.bak`, constants.COPYFILE_EXCL); await chmod(`${filePath}.pre-engine-v1.bak`, 0o600); }
@@ -38,7 +39,9 @@ export class DesktopStateStore {
     const active = threads.find(thread => thread.id === stored.activeThreadId && !thread.archived && belongsToWorkspace(thread, workspacePath))
       ?? latestWorkspaceThread(threads, workspacePath) ?? createThread(workspacePath);
     if (!threads.includes(active)) threads.unshift(active);
-    return new DesktopStateStore(filePath, {
+    const migration=stored.homeMigration;
+    const instance=new DesktopStateStore(filePath, {
+      ...(migration?.version===1 && Array.isArray(migration.pending)?{homeMigration:migration}:{}),
       workspacePath,
       modelRoles: normalizeModelRoles(stored.modelRoles, stored.model),
       modelProvider: stored.modelProvider === "openai" ? "openai" : "ollama",
@@ -56,6 +59,40 @@ export class DesktopStateStore {
       activeThreadId: active.id,
       threads
     });
+    if (Array.isArray(stored.ambiguousThreadIds)) {
+      for (const id of stored.ambiguousThreadIds) if (typeof id === "string") instance.ambiguous.add(id);
+    }
+    const seen=new Set<string>();
+    for(const t of Array.isArray(stored.threads)?stored.threads:[]){
+      if(!t)continue;
+      if(seen.has(t.id) || (t.workspacePath!==undefined && t.workspacePath!=="" &&
+          (typeof t.workspacePath!=="string"||!path.isAbsolute(t.workspacePath))))instance.ambiguous.add(t.id);
+      seen.add(t.id);
+    }
+    return instance;
+  }
+
+  // First persist a closed set, then commit the filtered projection atomically.
+  // A restart must never collect conversations created after the cutover.
+  public async initializeHome(root:string, busy:string[]) {
+    if(!path.isAbsolute(root))throw Error("Home inválida.");
+    if(!this.state.homeMigration){
+      this.state.homeMigration={version:1,pending:this.state.threads.filter(t=>!t.workspacePath&&!this.ambiguous.has(t.id)).map(t=>t.id)};
+      await this.save();
+    }
+    const pending=new Set(this.state.homeMigration.pending);
+    const deferred:string[]=[];
+    this.state.threads=this.state.threads.filter(t=>{
+      if(!pending.has(t.id)||t.workspacePath||this.ambiguous.has(t.id))return true;
+      if(busy.includes("*")||busy.includes(t.id)||t.messages.some(m=>m.status==="streaming"||m.humanInput&&!m.humanInput.response)){
+        deferred.push(t.id);
+        return true;
+      }
+      return false;
+    });
+    this.state.homeMigration.pending=deferred;
+    if(!this.state.workspacePath) await this.selectWorkspace(root);
+    else await this.save();
   }
 
   public snapshot(): DesktopState {
@@ -63,8 +100,9 @@ export class DesktopStateStore {
   }
 
   public workspaceSnapshot(): DesktopState & { hasUnboundHistory: boolean } {
+    const {homeMigration: _private,...visible}=this.state;
     return structuredClone({
-      ...this.state,
+      ...visible,
       threads: this.state.threads.filter(thread => belongsToWorkspace(thread, this.state.workspacePath)),
       hasUnboundHistory: this.state.threads.some(thread => !thread.workspacePath && thread.messages.length > 0)
     });
@@ -175,7 +213,9 @@ export class DesktopStateStore {
   }
 
   private save(): Promise<void> {
-    const data = `${JSON.stringify(this.state, null, 2)}\n`;
+    // Normalization can erase a malformed project path before the engine is available.
+    const persisted = this.ambiguous.size ? { ...this.state, ambiguousThreadIds: [...this.ambiguous] } : this.state;
+    const data = `${JSON.stringify(persisted, null, 2)}\n`;
     const write = this.saving.catch(() => {}).then(async () => {
       await mkdir(path.dirname(this.filePath), { recursive: true });
       const temporary = `${this.filePath}.tmp`;
@@ -337,13 +377,14 @@ function normalizeRunOutputs(value: unknown): DesktopRunOutputs | undefined {
   const activities = Array.isArray(record.activities)
     ? record.activities.flatMap((activity) => {
         if (!activity || typeof activity !== "object") return [];
-        const item = activity as { kind?: unknown; title?: unknown; detail?: unknown; status?: unknown; memoryId?: unknown };
+        const item = activity as { kind?: unknown; title?: unknown; detail?: unknown; status?: unknown; memoryId?: unknown; collectionId?: unknown };
         const kinds = ["context", "read", "search", "edit", "command", "thinking", "verification"];
         if (!kinds.includes(String(item.kind)) || typeof item.title !== "string" || !["complete", "failed"].includes(String(item.status))) return [];
         return [{
           kind: item.kind as "context" | "read" | "search" | "edit" | "command" | "thinking" | "verification",
           title: redactSensitiveText(item.title).slice(0, 300),
           ...(typeof item.detail === "string" ? { detail: redactSensitiveText(item.detail).slice(0, 2_000) } : {}),
+          ...(typeof item.collectionId === "string" && /^[a-f0-9-]{36}$/.test(item.collectionId) ? { collectionId: item.collectionId } : {}),
           ...(typeof item.memoryId === "string" && /^[a-f0-9]{64}$/.test(item.memoryId) ? { memoryId: item.memoryId } : {}),
           status: item.status as "complete" | "failed"
         }];

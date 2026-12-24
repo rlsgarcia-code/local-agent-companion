@@ -178,6 +178,7 @@ export type DesktopActivityOutput = {
   title: string;
   detail?: string;
   memoryId?: string;
+  collectionId?: string;
   status: "complete" | "failed";
 };
 
@@ -212,6 +213,7 @@ export type DesktopThread = {
 };
 
 export type DesktopState = {
+  homeMigration?: {version:1; pending:string[]};
   workspacePath: string;
   modelRoles: OllamaRoleConfiguration;
   modelProvider: "ollama" | "openai";
@@ -324,6 +326,7 @@ export type DesktopContextPage = {
 };
 
 export type DesktopSnapshot = DesktopState & {
+  homeWorkspace?: string;
   hasUnboundHistory?: boolean;
   modelContextWindows?:ModelContextWindows;
   engine: {
@@ -373,6 +376,7 @@ export type DesktopActivity = {
   title: string;
   detail?: string;
   memoryId?: string;
+  collectionId?: string;
   status: "active" | "complete" | "failed";
   createdAt: number;
   phase?: "interpretation" | "memory_lookup" | "reading_question" | "execution" | "answer" | "verification";
@@ -421,7 +425,7 @@ export type ApprovalRequest = {
   id: string;
   kind: "file" | "command";
   /** Structured effect scope. Optional while protocol 1.0 engines remain supported. */
-  scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read" | "browser-interaction" | "browser-submit";
+  scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read" | "browser-interaction" | "browser-submit" | "media-library";
   risk?: "standard" | "network" | "destructive" | "sensitive";
   title: string;
   detail: string;

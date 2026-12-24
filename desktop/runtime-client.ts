@@ -6,6 +6,7 @@ import { COMPANION_RELEASE_PUBLIC_KEY, ensureEngine } from "@companion/client-sd
 import {
   AgentError,
   DEFAULT_WEB_RESEARCH_CONFIGURATION,
+  homeCapability, type HomeQuery, type HomeEdit, type MediaReply,
   engineCapabilities,
   errors,
   terminalStates,
@@ -86,6 +87,19 @@ export class OllamaDesktopRuntime {
       ensureClient?: typeof ensureEngine;
     },
   ) {}
+  private homeSecret?:string;
+  mediaHost?: (payload:unknown, id:string)=>Promise<MediaReply>;
+  async initializeHome(secret:string) {
+    const client=await this.connect();
+    if(!(await client.call<{capabilities:string[]}>("engine.info")).capabilities.includes(homeCapability))return;
+    return client.bindDesktopHome(secret);
+  }
+  activateHome(secret:string, host:NonNullable<OllamaDesktopRuntime["mediaHost"]>) {
+    this.mediaHost=host;
+    this.homeSecret=secret;
+  }
+  async personalMemory(query:HomeQuery){return (await this.connect()).personalMemory(query)}
+  async editPersonalMemory(input:HomeEdit){return (await this.connect()).editPersonalMemory(input)}
   private client?: AgentClient;
   private readonly clients = new Map<string, Promise<AgentClient>>();
   private active?: { id: string; client: AgentClient };
@@ -155,6 +169,7 @@ export class OllamaDesktopRuntime {
   }
   private async assertSdkCompatibility(client: AgentClient): Promise<EngineInfo> {
     const info = await client.engineInfo();
+    if (this.homeSecret && new Set<string>(info.capabilities).has(homeCapability)) await client.bindDesktopHome(this.homeSecret);
     const missing = engineCapabilities.filter((capability) => !info.capabilities.includes(capability));
     if (missing.length) {
       client.close();
@@ -504,6 +519,8 @@ export class OllamaDesktopRuntime {
               { ...(request.payload as Parameters<typeof callbacks.approval>[0]), id: request.id },
             );
           const preview = request.payload as { operation: string; url: string };
+          if(preview.operation==="media" && this.mediaHost)
+            return this.mediaHost(request.payload,request.id);
           if (preview.operation === "preview") {
             try {
               await openPreview(preview.url);

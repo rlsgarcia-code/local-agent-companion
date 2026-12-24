@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src companion-media:; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'">
     <title>Local Companion</title>
     <link rel="stylesheet" href="styles.css">
   </head>
@@ -23,6 +23,8 @@
         <button class="history-shortcut hidden" id="archived-history" type="button" aria-pressed="false">Arquivadas</button>
         <button class="history-shortcut hidden" id="open-unbound-history" type="button">Conversas sem pasta</button>
         <footer class="sidebar-footer">
+          <div id="home-mini" class="home-row hidden"><button id="mini-open" title="Abrir fila"></button><button id="mini-play" aria-label="Reproduzir ou pausar">▷</button><button id="mini-next" aria-label="Avançar">›</button></div>
+          <button id="select-home" class="workspace-button hidden" type="button"><span class="home-symbol">⌂</span><strong>Home</strong></button>
           <button class="workspace-button" id="workspace-button" title="Trocar workspace">
             <span class="workspace-icon" aria-hidden="true"></span>
             <span><small>WORKSPACE ATUAL</small><strong id="workspace-label">Escolher projeto</strong></span>
@@ -168,12 +170,36 @@
               <button type="button" class="active" data-inspector-mode="context">WEB <span id="context-count">0</span></button>
               <button type="button" data-inspector-mode="files">ARQUIVOS</button>
               <button type="button" data-inspector-mode="memory">MEMÓRIA</button>
+              <button type="button" class="hidden" data-inspector-mode="library" aria-label="Biblioteca de mídia">BIBLIOTECA</button>
               <button type="button" class="hidden" data-inspector-mode="preview" id="preview-mode-button">PREVIEW <span id="preview-count">0</span></button>
             </nav>
             <h2 id="context-title">Páginas e pesquisa</h2>
           </div>
           <button type="button" class="context-close" id="context-close" aria-label="Fechar contexto" title="Fechar contexto">×</button>
         </div>
+        <section id="home-library" class="hidden" aria-label="Biblioteca de mídia">
+          <div class="home-header">
+            <div class="home-row"><span class="home-caption">⌂ Home</span>
+              <button id="home-import">＋ Importar</button><button id="home-new">Nova coleção</button>
+            </div>
+            <details id="home-options"><summary>Importação e fontes</summary>
+              <label><input id="home-link" type="checkbox"> Vincular em vez de copiar</label>
+              <label><input id="home-folder" type="checkbox"> Selecionar pasta inteira</label>
+              <form class="home-row" id="youtube-key"><input id="home-key" type="password" autocomplete="off" placeholder="Chave da API do YouTube" aria-label="Chave da API do YouTube"><button>Salvar</button><button type="button" id="home-key-clear">Remover</button></form>
+              <small>Chave local protegida pelo sistema. O YouTube fornece referências. Importe as suas próprias exportações para uso offline.</small>
+            </details>
+            <form id="home-search" class="home-row"><select id="home-source" aria-label="Fonte"><option value="library">Acervo</option><option value="youtube">YouTube</option></select><input id="home-query" type="search" placeholder="Buscar mídia" maxlength="240" aria-label="Buscar mídia"><button>Buscar</button></form>
+            <div class="home-row"><select id="home-list" aria-label="Coleção"><option value="">Todas as mídias</option></select><button id="home-queue">Fila</button></div>
+            <div id="home-selected" class="home-row hidden"><button id="home-save">Guardar</button><button id="home-add">Adicionar à coleção</button><button id="home-enqueue">＋ Fila</button></div>
+            <p role="status" id="home-status"></p><button id="home-cancel" hidden>Cancelar importação</button>
+          </div>
+          <div id="home-results"></div>
+          <div id="home-player" class="hidden">
+            <video id="home-video" playsinline></video>
+            <div id="home-now"></div>
+            <div class="home-row"><button id="home-play">Reproduzir</button><input aria-label="Posição" type="range" min="0" value="0" step="1" id="home-position"><button id="home-next">Avançar</button><button id="home-clear">Limpar</button></div>
+          </div>
+        </section>
         <section class="context-view hidden" id="context-view" aria-label="Contexto visual">
           <form class="context-open" id="context-open-form">
             <input id="context-input" maxlength="2048" autocomplete="off" placeholder="URL, localhost ou pesquisa" aria-label="Abrir contexto">
@@ -227,6 +253,7 @@
         <section class="workspace-memory-view hidden" id="workspace-memory-view" aria-label="Memória do workspace">
           <header class="memory-controls">
             <div class="memory-kinds" role="group" aria-label="Tipo de registro">
+              <button type="button" class="hidden" data-memory-kind="personal" aria-pressed="false">Pessoal</button>
               <button type="button" data-memory-kind="work" aria-pressed="false">Trabalho</button>
               <button type="button" data-memory-kind="file" aria-pressed="true">Leituras de arquivos</button>
               <button type="button" data-memory-kind="web" aria-pressed="false">Pesquisa web</button>
@@ -295,8 +322,10 @@
         <span class="launcher-icon launcher-files" aria-hidden="true"></span>
         <span><strong>Memória</strong><small>Leituras e pesquisas anteriores</small></span>
       </button>
+      <button type="button" class="hidden" data-context-destination="library" role="menuitem"><span class="home-symbol">♫</span><span><strong>Biblioteca de mídia</strong><small>Acervo e playlists da Home</small></span></button>
     </div>
 
+    <dialog id="home-dialog" class="memory-dialog"><form method="dialog" id="home-form"></form></dialog>
     <button class="model-scrim hidden" id="model-scrim" aria-label="Fechar configuração do ambiente"></button>
     <div class="popover model-sheet hidden" id="model-popover" role="dialog" aria-modal="true" aria-labelledby="model-sheet-title">
       <div class="popover-head"><strong id="model-sheet-title">Configuração do ambiente</strong><button id="close-models" aria-label="Fechar configuração">×</button></div>

@@ -1,0 +1,445 @@
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  realpath,
+  mkdir,
+  writeFile,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  truncate,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { Store } from "../packages/agent-service/src/store";
+import { PersonalMemory } from "../packages/agent-service/src/personal-memory";
+import { DesktopStateStore } from "../desktop/state-store";
+import { MediaLibrary } from "../desktop/media-library";
+import type { MediaTool } from "../packages/contracts/src/home";
+import { AgentService } from "../packages/agent-service/src/service";
+import { ProviderModels } from "../packages/agent-core/src/provider-models";
+import { AIMessage, type BaseMessage } from "@langchain/core/messages";
+import { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import type { Run, Registration } from "../packages/contracts/src/index";
+
+async function fixture(t: test.TestContext) {
+  const dir = await mkdtemp(path.join(tmpdir(), "home-media-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return realpath(dir);
+}
+
+test("migration freezes eligible ids and preserves moved, uncertain and new conversations", async (t) => {
+  const d = await fixture(t),
+    file = path.join(d, "state.json"),
+    home = path.join(d, "work");
+  const threads = ["old", "moved", "pending", "uncertain", "relative"].map((id) => ({
+    id,
+    messages: [],
+    ...(id === "moved"
+      ? { workspacePath: "/no-longer-present" }
+      : id === "relative"
+        ? { workspacePath: "moved" }
+        : {}),
+  }));
+  await writeFile(file, JSON.stringify({ threads }));
+  let state = await DesktopStateStore.open(file);
+  await state.update({ openAiKeyStored: false });
+  state = await DesktopStateStore.open(file);
+  await state.initializeHome(home, ["pending", "uncertain"]);
+  assert.equal(state.snapshot().workspacePath, home);
+  assert.equal(
+    state.snapshot().threads.some((t) => t.id === "old"),
+    false,
+  );
+  const current = state.activeThread().id;
+  await state.selectWorkspace("");
+  const later = await state.createThread();
+  state = await DesktopStateStore.open(file);
+  await state.initializeHome(home, ["uncertain"]);
+  assert.equal(state.activeThread().id, current);
+  assert.deepEqual(
+    state
+      .snapshot()
+      .threads.map((t) => t.id)
+      .sort(),
+    [later.id, current, "moved", "uncertain", "relative"].sort(),
+  );
+  assert.deepEqual(
+    state.workspaceSnapshot().threads.map((t) => t.id),
+    [current],
+  );
+  assert.ok(!("homeMigration" in state.workspaceSnapshot()));
+});
+test("personal branches share IDs with search, preserve edits, forget deleted sources and isolate installations", () => {
+  const db = new Store(":memory:");
+  try {
+    const mem = new PersonalMemory(db);
+    const facts = (["preference", "interest", "knowledge"] as const).map((kind) => ({
+      kind,
+      title: "Jazz",
+      topic: "Música",
+      summary: "Jazz moderno",
+    }));
+    mem.learn("one", "source", facts);
+    const roots = mem.query("one", { mode: "overview" }).items;
+    const hits = mem.query("one", { mode: "search", query: "jazz" }).items;
+    assert.equal(hits.length, 3);
+    for (const root of roots) {
+      const topic = mem.query("one", { mode: "children", nodeId: root.id }).items[0]!;
+      const fact = mem.query("one", { mode: "children", nodeId: topic.id }).items[0]!;
+      assert(hits.some((i) => i.id === fact.id));
+      assert.equal(mem.query("two", { mode: "get", nodeId: fact.id }).items.length, 0);
+      assert.throws(() =>
+        mem.edit("one", { id: fact.id, revision: 1, action: "edit", summary: "/Users/private" }),
+      );
+      mem.edit("one", { id: fact.id, revision: 1, action: "edit", summary: "Jazz latino" });
+      mem.learn("one", "late", facts);
+      assert.match(mem.context("one", "Jazz"), /latino/);
+      assert.throws(() => mem.edit("one", { id: fact.id, revision: 1, action: "delete" }));
+      mem.edit("one", { id: fact.id, revision: 2, action: "delete" });
+    }
+    mem.learn("one", "source", facts);
+    mem.learn("one", "unsafe", [{ ...facts[0]!, summary: "/Users/private/token" }]);
+    assert.equal(mem.context("one", "Jazz"), "");
+    assert(mem.query("one", { mode: "overview" }).items.every((n) => !n.summary));
+  } finally {
+    db.db.close();
+  }
+});
+test("offline catalog streams data, preserves originals, distinguishes duplicates, manual metadata and queue receipts", async (t) => {
+  const dir = await fixture(t),
+    root = path.join(dir, "home");
+  await mkdir(root);
+  const opts = { allowed: () => false, key: async () => undefined };
+  let lib = new MediaLibrary(root, opts);
+  const invoke = (name: MediaTool, input: unknown) => lib.invoke(name, input, randomUUID());
+  const file = path.join(dir, "test.mp4");
+  await writeFile(file, "synthetic bytes for storage testing");
+  await assert.rejects(lib.importLocal(file, "copy"), /Formato/);
+  await writeFile(file, "0000ftyp synthetic bytes for storage testing");
+  const imported = await Promise.all([lib.importLocal(file, "copy"), lib.importLocal(file, "copy")]);
+  assert.equal(imported.filter((r) => r.duplicate).length, 1);
+  const id = imported[0]!.item.id;
+  assert.notEqual((await lib.resolve(id)).file, file);
+  const linked = await lib.importLocal(file, "link");
+  const moved = path.join(dir, "moved.mp4");
+  await rename(file, moved);
+  await assert.rejects(lib.resolve(linked.item.id));
+  await lib.importLocal(moved, "link", undefined, undefined, linked.item.id);
+  assert.equal(
+    (await lib.resolve(linked.item.id)).file,
+    await import("node:fs/promises").then((f) => f.realpath(moved)),
+  );
+  await assert.rejects(lib.remove(linked.item.id, true));
+  const smart = (
+    await invoke("media_collection", {
+      action: "create",
+      kind: "smart",
+      title: "Favoritos",
+      filters: { tag: "favorito" },
+    })
+  ).data as { id: string; count: number };
+  assert.equal(smart.count, 0);
+  const results = await invoke("media_search", { source: "library", query: "tes" });
+  assert.equal((results.data as { items: unknown[] }).items.length, 2);
+  await lib.invoke(
+    "media_update",
+    { itemId: id, revision: 1, patch: { tags: ["favorito"] } },
+    "manual",
+    true,
+  );
+  assert.equal(
+    ((await invoke("media_collection", { action: "get", id: smart.id })).data as { count: number }).count,
+    1,
+  );
+  await assert.rejects(invoke("media_update", { itemId: id, revision: 2, patch: { tags: ["other"] } }));
+  await assert.rejects(invoke("media_search", { source: "youtube", query: "natureza" }), /Web/);
+  const play = { action: "play", itemIds: [id, linked.item.id], expectedRevision: 0 };
+  await assert.rejects(invoke("media_player", play), /confirmou/);
+  let sent = 0;
+  const send = async () => {
+    sent++;
+    return true;
+  };
+  await lib.invoke("media_player", play, "a", false, send);
+  await lib.invoke("media_player", { action: "next", expectedRevision: 1 }, "b", false, send);
+  lib.close();
+  lib = new MediaLibrary(root, opts);
+  await lib.invoke("media_player", { action: "next", expectedRevision: 1 }, "b", false, send);
+  assert.equal(sent, 2);
+  assert.equal(lib.queue().playing, false);
+  assert.equal(lib.queue().index, 1);
+  assert.match(await readFile(moved, "utf8"), /synthetic/);
+  lib.close();
+});
+test("large import, cancellation, folder traversal and unsupported files", async (t) => {
+  const dir = await fixture(t),
+    root = path.join(dir, "library"),
+    folder = path.join(dir, "files");
+  await mkdir(root);
+  await mkdir(folder);
+  const lib = new MediaLibrary(root, { key: async () => undefined, allowed: () => false });
+  try {
+    const file = path.join(folder, "large.webm");
+    await writeFile(file, Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    await truncate(file, 257 * 1024 * 1024);
+    await symlink(root, path.join(folder, "forbidden"));
+    await assert.rejects(lib.importLocal(file, "copy", AbortSignal.abort()));
+    const result = await lib.importSelection([folder], "copy", new AbortController().signal, () => {});
+    assert.deepEqual(result, { added: 1, failed: 0, duplicates: 0 });
+    await assert.rejects(lib.importLocal(path.join(root, "catalog.sqlite"), "link"));
+  } finally {
+    lib.close();
+  }
+});
+test("YouTube metadata only, no writes on search, no autoplay or arbitrary sources", async (t) => {
+  const dir = await fixture(t);
+  const calls: string[] = [];
+  const library = new MediaLibrary(dir, {
+    allowed: () => true,
+    key: async () => "fixture",
+    fetch: async (url) => {
+      calls.push(String(url));
+      const id = "0123456789a";
+      return Response.json({
+        items: [
+          String(url).includes("/search?")
+            ? { id: { videoId: id } }
+            : { id, snippet: { title: "Aula", channelTitle: "Canal" }, contentDetails: { duration: "PT1M" } },
+        ],
+      });
+    },
+  });
+  try {
+    await library.invoke("media_search", { source: "youtube", query: "aula" }, "1");
+    assert.equal(calls.length, 2);
+    assert(
+      calls.every(
+        (url) => url.startsWith("https://www.googleapis.com/youtube/v3/") && !url.includes("fixture"),
+      ),
+    );
+    assert.equal(
+      (
+        (await library.invoke("media_search", { source: "library", query: "" }, "2")).data as {
+          items: unknown[];
+        }
+      ).items.length,
+      0,
+    );
+    const sourceIds = ["yt-0123456789a", "unknown"];
+    const result = await library.invoke("media_import", { mode: "reference", sourceIds }, "save");
+    assert.deepEqual(result.data, { added: sourceIds.slice(0, 1), failed: ["unknown"], duplicates: [] });
+    await assert.rejects(
+      library.invoke(
+        "media_player",
+        { action: "play", expectedRevision: 0, itemIds: sourceIds.slice(0, 1) },
+        "3",
+      ),
+    );
+    assert.equal(library.queue().ids.length, 0);
+    await library.invoke(
+      "media_update",
+      { itemId: sourceIds[0], revision: 1, patch: { tags: ["Minha nota"] } },
+      "note",
+      true,
+    );
+    const later = Date.now() + 31 * 86400000;
+    t.mock.method(Date, "now", () => later);
+    const cached = JSON.stringify((await library.invoke("media_get", { ids: sourceIds }, "after")).data);
+    assert.match(cached, /Minha nota/);
+    assert.doesNotMatch(cached, /Aula|Canal|PT1M/);
+  } finally {
+    library.close();
+  }
+});
+
+for (const agentRuntime of ["standard", "deep"])
+  for (const action of ["search", "create", "decline"])
+    test(agentRuntime + " Home " + action + " via service and host", async (t) => {
+      const directory = await fixture(t),
+        store = new Store(":memory:"),
+        service = new AgentService(store, directory);
+      const reg: Registration = {
+        id: "home-test",
+        profile: "default",
+        product: "companion-mac",
+        providers: ["ollama"],
+        workspace: directory,
+        hostTools: [],
+      };
+      const api = (method: string, input: unknown = {}) => service.dispatch(reg, method, input, "mac");
+      let calls = 0;
+      class Executor extends BaseChatModel {
+        _llmType() {
+          return "home-fixture";
+        }
+        bindTools() {
+          return this;
+        }
+        async _generate(_messages: BaseMessage[]) {
+          const message =
+            ++calls === 1
+              ? new AIMessage({
+                  content: "",
+                  tool_calls: [
+                    {
+                      name: action === "search" ? "media_search" : "media_collection",
+                      args:
+                        action === "search"
+                          ? { source: "library", query: "aula" }
+                          : { action: "create", kind: "fixed", title: "Aulas", members: [] },
+                      id: "call01",
+                      type: "tool_call",
+                    },
+                  ],
+                })
+              : new AIMessage(
+                  action === "search"
+                    ? "Uma aula encontrada."
+                    : action === "create"
+                      ? "Coleção Aulas criada."
+                      : "Criação recusada.",
+                );
+          return { generations: [{ message, text: message.text }] };
+        }
+      }
+      const evaluator = {
+        withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
+          invoke: async () => {
+            if (name === "task_contract")
+              return action === "search"
+                ? { outcome: "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
+                : { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect" };
+            if (name === "completion_verdict")
+              return { verdict: "satisfied", reason: "Catálogo observado", acceptedChecks: [] };
+            return {
+              frontId: null,
+              frontTitle: "Estudo",
+              title: "Aula",
+              summary: "Consulta",
+              records: [],
+              personal: [
+                {
+                  kind: "interest",
+                  topic: "Som",
+                  title: "Jazz",
+                  summary: "Jazz moderno",
+                  evidence: "Gosto de jazz moderno",
+                },
+                {
+                  kind: "interest",
+                  topic: "Arte",
+                  title: "Pintura",
+                  summary: "Pintura",
+                  evidence: "Gosto de pintura",
+                },
+              ],
+            };
+          },
+        }),
+      };
+      t.mock.method(ProviderModels.prototype, "model", (role = "executor") =>
+        role === "executor" ? new Executor({}) : evaluator,
+      );
+      try {
+        await assert.rejects(api("desktop.home.query", { mode: "overview" }));
+        const secret = randomUUID();
+        await api("desktop.home.bind", { secret });
+        await assert.rejects(
+          service.dispatch(
+            { ...reg, product: "companion-vscode" },
+            "desktop.home.bind",
+            { secret: randomUUID() },
+            "editor",
+          ),
+        );
+        const session = (await api("sessions.create", { title: "test" })) as { id: string };
+        const run = (await api("desktop.start", {
+          sessionId: session.id,
+          key: "test",
+          spec: {
+            thread: { id: "test", title: "test", messages: [], createdAt: 0, updatedAt: 0 },
+            request:
+              (action === "search" ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              " Gosto de jazz moderno.",
+            workspacePath: directory,
+            modelRoles: { executor: "fixture" },
+            dockerSandboxEnabled: false,
+            mode: "review",
+            agentRuntime,
+            assistantMessageId: "fixture",
+            contextPages: [],
+          },
+        })) as Run;
+        let hosts = 0,
+          approvals = 0;
+        for (let i = 0; i < 350; i++) {
+          const waiting = (await api("host.poll")) as {
+            id: string;
+            kind: string;
+            payload: { tool: string };
+          }[];
+          for (const w of waiting) {
+            if (w.kind === "approval") {
+              approvals++;
+              await api("approvals.respond", { id: w.id, value: action !== "decline" });
+              continue;
+            }
+            assert.equal(w.payload.tool, action === "search" ? "media_search" : "media_collection");
+            hosts++;
+            if (action === "create") {
+              service.disconnect("mac");
+              await service.dispatch(reg, "desktop.home.bind", { secret: randomUUID() }, "other");
+              await assert.rejects(service.dispatch(reg, "runs.resume", { id: run.id }, "other"));
+              assert.deepEqual(await service.dispatch(reg, "host.poll", {}, "other"), []);
+              await api("desktop.home.bind", { secret });
+              await api("runs.resume", { id: run.id });
+              assert.deepEqual(await api("host.poll"), [w]);
+            }
+            await api("host.respond", {
+              id: w.id,
+              value: {
+                ok: true,
+                data:
+                  action === "search"
+                    ? { items: [{ title: "Aula" }] }
+                    : { id: "123", title: "Aulas", members: [], revision: 1 },
+                detail: action === "search" ? "Aula encontrada" : "Coleção criada",
+              },
+            });
+          }
+          const state = store.run(reg, run.id);
+          assert.notEqual(state.state, "failed", state.error);
+          if (action === "decline" && state.state === "completed") break;
+          if (
+            state.state === "completed" &&
+            ((await api("desktop.home.query", { mode: "search", query: "jazz" })) as { items: unknown[] })
+              .items.length
+          )
+            break;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(approvals, action === "search" ? 0 : 1);
+        assert.equal(hosts, action === "decline" ? 0 : 1);
+        assert.equal(store.run(reg, run.id).state, "completed");
+        if (action === "decline") return;
+        const profile = JSON.stringify(await api("desktop.home.query", { mode: "overview" }));
+        assert.match(profile, /Jazz moderno/);
+        assert.doesNotMatch(profile, /Pintura/);
+        const projectB = { ...reg, workspace: path.join(directory, "second") };
+        await service.dispatch(projectB, "desktop.home.bind", { secret }, "second");
+        const otherProject = await service.dispatch(
+          projectB,
+          "desktop.home.query",
+          { mode: "overview" },
+          "second",
+        );
+        assert.equal(JSON.stringify(otherProject), profile);
+        assert.doesNotMatch(profile, /Aulas|Consulta|fixture/);
+      } finally {
+        await service.close();
+      }
+    });

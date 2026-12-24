@@ -4,7 +4,9 @@ import { withStrictStructuredOutput } from "../../agent-core/src/structured-outp
 import { WorkspaceMemory } from "./workspace-memory";
 import { desktopReport } from "../../contracts/src/desktop";
 import { WorkMemory, roundProofs } from "./work-memory";
-import { workMemoryMessages, workMemorySynthesis } from "../../agent-core/src/work-memory";
+import { PersonalMemory } from "./personal-memory";
+import { homeCapability, mediaRead, type MediaReply } from "../../contracts/src/home";
+import { workMemoryMessages, workMemorySynthesis, workWithPersonal } from "../../agent-core/src/work-memory";
 import { workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "../../contracts/src/work-memory";
 import type { WorkspaceMemoryRange } from "../../contracts/src/workspace-memory";
 import { workspaceMemoryQuery, workspaceMemoryRead } from "../../contracts/src/workspace-memory";
@@ -130,6 +132,11 @@ export class AgentService {
   private readonly goals: Goals;
   private readonly memory: ProductMemory;
   private readonly workspaceMemory: WorkspaceMemory;
+  private readonly homes = new Map<string,string>();
+  private readonly personal: PersonalMemory;
+  private homeScope(reg:Registration, id:string) {
+    return this.store.receipt(reg, "private:"+id+":home")?.value as string|undefined;
+  }
   private readonly workMemory: WorkMemory;
   private readonly models: Models;
   private readonly games: GameProjects;
@@ -163,6 +170,7 @@ export class AgentService {
     this.memory = new ProductMemory(store);
     this.workspaceMemory = new WorkspaceMemory(store);
     this.workMemory = new WorkMemory(store);
+    this.personal = new PersonalMemory(store);
     this.models = new Models(store, directory);
     this.games = new GameProjects(store, (reg, file) => {
       const transfer = this.transfers.get(reg, file.transferId);
@@ -353,6 +361,28 @@ export class AgentService {
     if (method.startsWith("games.workflows.") && reg.product === "kidos") throw new AgentError(errors.forbidden, "KidOS production stages and budgets require their protected Core integration.");
     const p = params ?? {};
     switch (method) {
+      case "desktop.home.bind": {
+        if(reg.product!=="companion-mac")throw new AgentError(errors.forbidden,"Desktop only.");
+        const {secret}=z.object({secret:z.string().uuid()}).strict().parse(p);
+        const scope=contentHash([namespace({...reg,workspace:""}),secret]);
+        if(this.homes.has(connection)&&this.homes.get(connection)!==scope) throw new AgentError(errors.forbidden,"Home already bound.");
+        this.homes.set(connection,scope);
+        const pending:string[]=[];
+        if(!reg.workspace){
+          const rows=this.store.db.prepare("SELECT id FROM runs WHERE namespace=? AND state NOT IN ('completed','failed','cancelled')").all(namespace(reg)) as {id:string}[];
+          for(const row of rows){
+            const spec=this.store.receipt(reg,"spec:"+row.id)?.value as DesktopSpec|undefined;
+            pending.push(spec?.spec?.thread?.id ?? "*");
+          }
+        }
+        return {pending};
+      }
+      case "desktop.home.query":
+      case "desktop.home.edit": {
+        const scope=this.homes.get(connection);
+        if(!scope || reg.product!=="companion-mac")throw new AgentError(errors.forbidden,"Home unavailable.");
+        return method.endsWith(".query")?this.personal.query(scope,p):this.personal.edit(scope,p);
+      }
       case "inference.budgets.get": {
         if (reg.product === "kidos") throw new AgentError(errors.forbidden, "KidOS inference policy requires its protected adapter integration.");
         const { sessionId } = z.object({ sessionId: identifier }).strict().parse(p);
@@ -699,6 +729,8 @@ export class AgentService {
           const admitted=this.store.start(reg,v.sessionId,v.key,spec);
           if (admitted.created && reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production") {
             const request = spec.spec.userQuestion ?? spec.spec.request.split("\n\nUser-selected sources.", 1)[0]!;
+            const home=this.homes.get(connection);
+            if(home)this.store.saveReceipt(reg,admitted.run.id,"private:"+admitted.run.id+":home","configuration",home);
             this.workMemory.admit(reg, admitted.run, spec.spec.thread.id, redactSensitiveText(request, this.secrets(reg)).slice(0, 8000));
           }
           if(admitted.created){const windows=this.models.configuration(reg)?.contextWindows;if(windows&&Object.keys(windows).length)this.store.saveReceipt(reg,admitted.run.id,`private:${admitted.run.id}:model-context-windows`,"configuration",windows);this.captureContextWorkingBudget(reg,admitted.run);}
@@ -729,7 +761,7 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
-            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1"] : []),
+            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1",homeCapability] : []),
             "installed-tool-invocation-v1",
             "installed-tool-inspection-v1",
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
@@ -1034,6 +1066,9 @@ export class AgentService {
       case "runs.resume": {
         const { id } = z.object({ id: identifier }).strict().parse(p);
         const run = this.store.run(reg, id);
+        const owner = this.homeScope(reg,id);
+        if (owner && owner !== this.homes.get(connection))
+          throw new AgentError(errors.forbidden, "Abra a instalação que iniciou a execução.");
         if (terminalStates.has(run.state)) return run;
         if (run.state === "awaiting_reconciliation")
           throw new AgentError(
@@ -1121,6 +1156,7 @@ export class AgentService {
           .filter(
             ([, w]) =>
               w.reg.id === reg.id && namespace(w.reg) === namespace(reg) &&
+              (!this.homeScope(reg,w.run) || this.homeScope(reg,w.run)===this.homes.get(connection)) &&
               (!w.delivered || w.delivered === connection),
           )
           .map(([id, w]) => {
@@ -1356,8 +1392,10 @@ export class AgentService {
         const models = new ProviderModels(provider, credential, controller.signal, "desktop");
         try {
           const model = models.model("evaluator", false, { requiresTools: false, timeout: 20_000 });
-          const result = await withStrictStructuredOutput(model, workMemorySynthesis, "workspace_work_synthesis")
+          const home=this.homeScope(reg,run.id);
+          const result = await withStrictStructuredOutput(model, home?workWithPersonal:workMemorySynthesis, "workspace_work_synthesis")
             .invoke(workMemoryMessages({
+              ...(home?{personal:true}:{}),
               request: current.request ?? current.title, response: clean(answer).slice(0, 6500), outcome: current.outcome ?? "unknown",
               ...(current.report?.validations?.length ? { deliveryObjective: current.report.objective } : {}),
               proofs: offered,
@@ -1367,14 +1405,23 @@ export class AgentService {
               callbacks: [new InferenceBudgetCallback(this.inferencePort(reg, run, controller.signal, false), () => "work-memory")],
             });
           controller.signal.throwIfAborted();
-          const parsed = workMemorySynthesis.parse(this.protect(reg, result));
+          const projection=home?workWithPersonal.safeParse(this.protect(reg,result)):undefined;
+          const {personal:_personal,...work}=this.protect(reg,result) as typeof result & {personal?:unknown};
+          const parsed = workMemorySynthesis.parse(work);
           const synthesis = workMemorySynthesis.parse({ ...parsed, frontTitle: clean(parsed.frontTitle),
             title: clean(parsed.title), summary: clean(parsed.summary), records: parsed.records.map(record => ({
               ...record, title: clean(record.title), summary: clean(record.summary),
               userQuote: record.userQuote ? clean(record.userQuote) : null,
             })),
           });
-          this.workMemory.apply(reg, round.id, round.revision, synthesis, fronts.map(front => front.id), [...evidence, ...offered].map(entry => entry.id));
+          const applied=this.workMemory.apply(reg, round.id, round.revision, synthesis, fronts.map(front => front.id), [...evidence, ...offered].map(entry => entry.id));
+          if (applied && home && projection?.success) {
+            const supported = projection.data.personal.flatMap(({ evidence, ...fact }) => {
+              const source = fact.kind === "knowledge" ? clean(answer).slice(0, 6500) : current.request;
+              return evidence.trim().length >= 4 && source?.includes(evidence) ? [fact] : [];
+            });
+            this.personal.learn(home, round.id, supported);
+          }
         } finally { await models.close(); }
         return false;
       },
@@ -1728,6 +1775,17 @@ export class AgentService {
                 },
               }
             : undefined,
+          ...(this.homeScope(reg,run.id) ? {home: {
+            context:query=>this.personal.context(this.homeScope(reg,run.id)!,query),
+            recall:input=>this.personal.query(this.homeScope(reg,run.id)!,input),
+            invoke:async (tool,input)=>{
+              const effect=!mediaRead(tool,input);
+              const operation=this.operationScope.getStore();
+              if(!operation || (effect && spec.spec.mode==="plan"))throw new AgentError(errors.forbidden,"Operação indisponível.");
+              return await this.wait(reg,run,"tool",{operation:"media",tool,input,
+                ...(effect?{callId:operation.slice(run.id.length+1)}:{})}) as MediaReply;
+            }
+          }}:{}),
           browserHost: spec.spec.browser?.enabled
             ? { invoke: async (action: DesktopBrowserAction) => {
                 const effect = action.action === "fill" || action.action === "select" || action.action === "click";
@@ -2216,10 +2274,17 @@ export class AgentService {
     return { ...input, ...(record.response ? { response: humanInputResponse.parse(record.response) } : {}) };
   }
   disconnect(connection: string): void {
+    this.homes.delete(connection);
     if (this.closed) return;
     for (const [id, wait] of this.pending) {
       if (wait.delivered !== connection) continue;
-      const payload = wait.payload as { callId?: string };
+      const payload = wait.payload as { callId?: string; operation?: string };
+      // Reconnect to the same installation and reuse the exact pending ID. The
+      // desktop commits its media receipt together with the catalog mutation.
+      if (wait.kind === "tool" && payload.operation === "media" && this.homeScope(wait.reg,wait.run)) {
+        wait.delivered = undefined;
+        continue;
+      }
       if (wait.kind === "tool" && payload.callId) {
         const effect = this.store.receipt(wait.reg, `${wait.run}:${payload.callId}`);
         const tool = wait.reg.toolCatalog?.find((tool) => tool.name === (wait.payload as {tool?:string}).tool);

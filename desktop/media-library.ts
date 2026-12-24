@@ -1,0 +1,579 @@
+import { DatabaseSync } from "node:sqlite";
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream, constants } from "node:fs";
+import { open, mkdir, realpath, stat, link, unlink, readdir } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { Transform } from "node:stream";
+import * as path from "node:path";
+import {
+  mediaTools,
+  mediaRead,
+  type MediaInput,
+  type MediaTool,
+  type MediaReply,
+} from "@companion/client-sdk/contracts";
+
+const mime: Record<string, string> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".flac": "audio/flac",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".aac": "audio/aac",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/mp4",
+};
+// Check the container signature before admitting a file. Codec support is confirmed by playback.
+function validContainer(ext: string, b: Buffer) {
+  const starts = (s: string) => b.subarray(0, s.length).toString("latin1") === s;
+  switch (ext) {
+    case ".wav":
+      return (starts("RIFF") || starts("RF64")) && b.toString("ascii", 8, 12) === "WAVE";
+    case ".ogg":
+    case ".opus":
+      return starts("OggS");
+    case ".flac":
+      return starts("fLaC");
+    case ".webm":
+      return b.readUInt32BE(0) === 0x1a45dfa3;
+    case ".mp3":
+    case ".aac":
+      return starts("ID3") || (b[0] === 255 && (b[1]! & 224) === 224);
+    default:
+      return ["ftyp", "moov", "wide", "mdat", "free"].includes(b.toString("ascii", 4, 8));
+  }
+}
+type Filter = NonNullable<MediaInput<"media_search">["filters"]>;
+type Item = {
+  id: string;
+  title: string;
+  artist?: string;
+  tags?: string[];
+  year?: number;
+  related?: string[];
+  manual?: string[];
+  inferred?: string[];
+  mode: "copy" | "link" | "reference";
+  type: "audio" | "video" | "link";
+  url?: string;
+  duration?: string;
+  expires?: number;
+  revision: number;
+  available?: boolean;
+};
+type Entry = { item: Item; file?: string; identity?: string; mime?: string };
+type Collection = {
+  id: string;
+  title: string;
+  kind: "fixed" | "smart" | "playlist";
+  filters?: Filter;
+  members: string[];
+  revision: number;
+};
+export type Queue = { ids: string[]; index: number; position: number; playing: boolean; revision: number };
+const ok = (data: unknown, detail: string): MediaReply => ({ ok: true, data, detail });
+function matches(item: Item, query: string, f?: Filter) {
+  const words = [item.title, item.artist, ...(item.tags ?? [])].join(" ").toLowerCase();
+  return (
+    [query, f?.text].every((q) => !q || words.includes(q.toLowerCase())) &&
+    (!f?.tag || item.tags?.some((t) => t.toLowerCase() === f.tag!.toLowerCase())) &&
+    (!f?.artist || item.artist?.toLowerCase().includes(f.artist.toLowerCase())) &&
+    (!f?.year || item.year === f.year) &&
+    (!f?.type || item.type === f.type)
+  );
+}
+const identity = (s: { dev: number; ino: number; size: number; mtimeMs: number }) =>
+  [s.dev, s.ino, s.size, s.mtimeMs].join(":");
+export function overlaps(a: string, b: string) {
+  const inside = (p: string, q: string) => p === q || p.startsWith(q.endsWith(path.sep) ? q : q + path.sep);
+  return inside(a, b) || inside(b, a);
+}
+type WebOptions = { key: () => Promise<string | undefined>; allowed: () => boolean; fetch?: typeof fetch };
+export class MediaLibrary {
+  private db: DatabaseSync;
+  private candidates = new Map<string, Item>();
+  constructor(
+    private root: string,
+    private web: WebOptions,
+  ) {
+    this.db = new DatabaseSync(path.join(root, "catalog.sqlite"));
+    this.db.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS entries (id TEXT PRIMARY KEY,record TEXT NOT NULL); CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY,record TEXT NOT NULL); CREATE TABLE IF NOT EXISTS player (id INTEGER PRIMARY KEY, record TEXT NOT NULL); CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY,result TEXT NOT NULL)",
+    );
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS expires ON entries(json_extract(record,'$.item.expires'));
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_items USING fts5(words,tokenize='trigram');
+      CREATE TRIGGER IF NOT EXISTS search_insert AFTER INSERT ON entries BEGIN
+        INSERT INTO search_items(rowid,words) VALUES(new.rowid,
+          json_extract(new.record,'$.item.title') || ' ' ||
+          coalesce(json_extract(new.record,'$.item.artist'),'') || ' ' ||
+          coalesce((SELECT group_concat(value,' ') FROM json_each(new.record,'$.item.tags')),''));
+      END;
+      CREATE TRIGGER IF NOT EXISTS search_delete AFTER DELETE ON entries BEGIN
+        DELETE FROM search_items WHERE rowid=old.rowid;
+      END;
+      PRAGMA recursive_triggers=ON;
+    `);
+    this.deleteExpired();
+    const queue = this.queue();
+    this.persist({ ...queue, playing: false, revision: queue.revision + Number(queue.playing) });
+  }
+  close() {
+    this.db.close();
+  }
+  private get(id: string) {
+    const r = this.db.prepare("SELECT record FROM entries WHERE id=?").get(id);
+    return r ? (JSON.parse(String(r.record)) as Entry) : undefined;
+  }
+  private put(e: Entry) {
+    this.db.prepare("INSERT OR REPLACE INTO entries VALUES(?,?)").run(e.item.id, JSON.stringify(e));
+  }
+  private search(query: string, filters: Filter | undefined, offset: number, limit: number) {
+    // The parameter is a literal phrase, never an FTS expression from the agent.
+    const term = [query, filters?.text, filters?.tag, filters?.artist].find((t) => t && [...t].length >= 3);
+    const where = term ? " WHERE rowid IN (SELECT rowid FROM search_items WHERE words MATCH ?)" : "";
+    const params = term ? ['"' + term.replaceAll('"', '""') + '"'] : [];
+    const rows = this.db.prepare("SELECT record FROM entries" + where + " ORDER BY rowid DESC");
+    let count = 0;
+    const items: Item[] = [];
+    for (const row of rows.iterate(...params)) {
+      const item = (JSON.parse(String(row.record)) as Entry).item;
+      if (!matches(item, query, filters)) continue;
+      if (count++ >= offset && items.length < limit) items.push(item);
+    }
+    return { items, count };
+  }
+  collections(): Collection[] {
+    return this.db
+      .prepare("SELECT record FROM collections ORDER BY rowid DESC")
+      .all()
+      .map((r) => JSON.parse(String(r.record)));
+  }
+  private deleteExpired() {
+    // Keep the user's bookmark, tags and edits even after provider metadata expires.
+    const expired = this.db
+      .prepare("SELECT record FROM entries WHERE json_extract(record,'$.item.expires')<=?")
+      .all(Date.now());
+    for (const row of expired) {
+      const entry = JSON.parse(String(row.record)) as Entry;
+      const item = entry.item;
+      const own = (field: string) => item.manual?.includes(field) || item.inferred?.includes(field);
+      if (!own("title")) item.title = "YouTube · " + item.id.slice(3);
+      if (!own("artist")) delete item.artist;
+      delete item.duration;
+      delete item.expires;
+      item.revision++;
+      this.put(entry);
+    }
+    for (const [id, v] of this.candidates) if (v.expires! <= Date.now()) this.candidates.delete(id);
+  }
+  private async lookup(file: string, root?: string) {
+    const name = await realpath(file);
+    if ((root && name !== root && !name.startsWith(root + path.sep)) || overlaps(this.root, name))
+      throw Error("Fora da seleção.");
+    const ext = path.extname(name).toLowerCase();
+    if (!Object.hasOwn(mime, ext)) throw Error("Formato não suportado.");
+    return { name, ext };
+  }
+  async importLocal(
+    file: string,
+    mode: "copy" | "link",
+    signal?: AbortSignal,
+    root?: string,
+    replace?: string,
+  ) {
+    const { name, ext } = await this.lookup(file, root);
+    const handle = await open(name, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const tmp = path.join(this.root, "staging", randomUUID());
+    try {
+      const s = await handle.stat();
+      if (!s.isFile() || s.size < 12) throw Error("Arquivo inválido.");
+      const header = Buffer.alloc(12);
+      if ((await handle.read(header, 0, 12, 0)).bytesRead !== 12 || !validContainer(ext, header))
+        throw Error("Formato inválido.");
+      signal?.throwIfAborted();
+      let target = name;
+      if (mode === "copy") {
+        await mkdir(path.dirname(tmp), { recursive: true, mode: 0o700 });
+        const hash = createHash("sha256");
+        await pipeline(
+          handle.createReadStream({ autoClose: false }),
+          new Transform({
+            transform(chunk, _enc, callback) {
+              hash.update(chunk);
+              callback(null, chunk);
+            },
+          }),
+          createWriteStream(tmp, { flags: "wx", mode: 0o600 }),
+          { signal },
+        );
+        if (identity(await handle.stat()) !== identity(s)) throw Error("Arquivo alterado durante a cópia.");
+        target = path.join(this.root, "media", hash.digest("hex"));
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        await link(tmp, target).catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== "EEXIST") throw e;
+        });
+      }
+      const id =
+        replace ??
+        createHash("sha256")
+          .update(mode + target)
+          .digest("hex");
+      const version = identity(await stat(target));
+      const old = this.get(id);
+      if (replace && old?.item.mode !== "link") throw Error("Vínculo inválido.");
+      if (old && !replace) return { item: old.item, duplicate: true };
+      const item: Item = {
+        ...old?.item,
+        id,
+        mode,
+        title: old?.item.title ?? path.basename(name, ext).slice(0, 120),
+        type: mime[ext]!.startsWith("audio") ? "audio" : "video",
+        revision: (old?.item.revision ?? 0) + 1,
+      };
+      this.put({ item, file: target, identity: version, mime: mime[ext] });
+      return { item, duplicate: false };
+    } finally {
+      await handle.close();
+      await unlink(tmp).catch(() => {});
+    }
+  }
+  async importSelection(
+    files: string[],
+    mode: "copy" | "link",
+    signal: AbortSignal,
+    progress: (text: string) => void,
+  ) {
+    let added = 0,
+      duplicates = 0,
+      failed = 0;
+    const walk = async (file: string, root?: string): Promise<void> => {
+      signal.throwIfAborted();
+      try {
+        const name = await realpath(file);
+        if ((root && !name.startsWith(root + path.sep)) || overlaps(this.root, name))
+          throw Error("Fora da seleção.");
+        if ((await stat(name)).isDirectory()) {
+          for (const e of await readdir(name, { withFileTypes: true })) {
+            if (
+              !e.name.startsWith(".") &&
+              !e.isSymbolicLink() &&
+              (e.isDirectory() || (e.isFile() && Object.hasOwn(mime, path.extname(e.name).toLowerCase())))
+            )
+              await walk(path.join(name, e.name), root ?? name);
+          }
+          return;
+        }
+        progress("Importando " + path.basename(file));
+        const r = await this.importLocal(name, mode, signal, root);
+        if (r.duplicate) duplicates++;
+        else added++;
+      } catch {
+        signal.throwIfAborted();
+        failed++;
+      }
+    };
+    for (const file of files) await walk(file);
+    return { added, duplicates, failed };
+  }
+  async resolve(id: string) {
+    const e = this.get(id);
+    if (
+      !e?.file ||
+      !e.mime ||
+      e.item.mode === "reference" ||
+      (await realpath(e.file)) !== e.file ||
+      identity(await stat(e.file)) !== e.identity
+    )
+      throw Error("Arquivo indisponível. Localize novamente.");
+    return { file: e.file, mime: e.mime };
+  }
+  async remove(id: string, erase: boolean) {
+    const entry = this.get(id);
+    if (!entry) return;
+    if (erase && entry.item.mode !== "copy") throw Error("O original é protegido.");
+    if (this.queue().ids.includes(id)) throw Error("Retire o item da fila antes de remover.");
+    this.db.prepare("DELETE FROM entries WHERE id=?").run(id);
+    for (const c of this.collections())
+      if (c.members.includes(id)) {
+        c.members = c.members.filter((m) => m !== id);
+        c.revision++;
+        this.saveCollection(c);
+      }
+    if (erase && entry.file && path.dirname(entry.file) === path.join(this.root, "media"))
+      await unlink(entry.file);
+  }
+  private async youtube(input: MediaInput<"media_search">) {
+    if (!this.web.allowed()) throw Error("Ative a Web e permita YouTube nas configurações.");
+    const key = await this.web.key();
+    if (!key) throw Error("Configure a chave da API de dados do YouTube na Biblioteca.");
+    const call = async (method: string, params: Record<string, string>) => {
+      if (!this.web.allowed()) throw Error("Acesso Web desativado.");
+      const response = await (this.web.fetch ?? fetch)(
+        "https://www.googleapis.com/youtube/v3/" + method + "?" + new URLSearchParams(params),
+        { headers: { "X-Goog-Api-Key": key }, redirect: "error", signal: AbortSignal.timeout(15000) },
+      );
+      if (!response.ok)
+        throw Error(
+          response.status === 403 ? "Confira a chave e a cota do YouTube." : "YouTube indisponível.",
+        );
+      return (await response.json()) as {
+        nextPageToken?: string;
+        items?: Array<{
+          id: string | { videoId: string };
+          snippet?: { title: string; channelTitle: string };
+          contentDetails?: { duration: string };
+        }>;
+      };
+    };
+    const result = await call("search", {
+      part: "snippet",
+      type: "video",
+      maxResults: "10",
+      q: input.query,
+      ...(input.cursor ? { pageToken: input.cursor } : {}),
+    });
+    const ids = (result.items ?? [])
+      .map((r) => (typeof r.id === "object" ? r.id.videoId : ""))
+      .filter((id) => /^[\w-]{11}$/.test(id));
+    const details = ids.length
+      ? await call("videos", { part: "snippet,contentDetails", id: ids.join(",") })
+      : {};
+    const items: Item[] = [];
+    for (const r of details.items ?? []) {
+      if (!r.snippet || typeof r.id !== "string" || !ids.includes(r.id)) continue;
+      const item: Item = {
+        id: "yt-" + r.id,
+        type: "link",
+        mode: "reference",
+        title: r.snippet.title.slice(0, 120),
+        artist: r.snippet.channelTitle.slice(0, 120),
+        url: "https://www.youtube.com/watch?v=" + r.id,
+        duration: r.contentDetails?.duration,
+        revision: 1,
+        expires: Date.now() + 30 * 86400000,
+      };
+      items.push(item);
+      this.candidates.set(item.id, item);
+      if (this.candidates.size > 300) this.candidates.delete(this.candidates.keys().next().value!);
+    }
+    return ok({ items, next: result.nextPageToken }, items.length + " resultados no YouTube");
+  }
+  private saveCollection(c: Collection) {
+    this.db.prepare("INSERT OR REPLACE INTO collections VALUES(?,?)").run(c.id, JSON.stringify(c));
+  }
+  private collection(q: MediaInput<"media_collection">) {
+    const list = this.collections();
+    if (q.action === "list")
+      return ok(
+        list.map(({ id, title, kind, revision }) => ({ id, title, kind, revision })),
+        list.length + " coleções",
+      );
+    const current = list.find((c) => c.id === q.id);
+    if (q.action === "create" && (!q.title || !q.kind || q.id)) throw Error("Informe título e tipo.");
+    const c: Collection =
+      q.action === "create"
+        ? { id: randomUUID(), title: q.title!, kind: q.kind!, members: [], filters: q.filters, revision: 0 }
+        : (current ??
+          (() => {
+            throw Error("Coleção não encontrada.");
+          })());
+    if (q.action !== "get") {
+      if (current && q.revision !== c.revision) throw Error("Coleção alterada. Atualize a seleção.");
+      if (q.action === "create" && list.some((o) => o.title.toLowerCase() === c.title.toLowerCase()))
+        throw Error("Coleção já existente.");
+      if (c.kind === "smart") {
+        if (q.action === "add" || !q.filters || !Object.keys(q.filters).length || q.members?.length)
+          throw Error("Use filtros para a coleção dinâmica.");
+        c.filters = q.filters;
+      } else {
+        if (!q.members || q.members.some((id) => !this.get(id)))
+          throw Error("Importe os itens antes de adicioná-los.");
+        c.members = [...new Set([...(q.action === "add" ? c.members : []), ...q.members])];
+      }
+      c.revision++;
+      this.saveCollection(c);
+    }
+    const start = q.cursor ?? 0;
+    const members = c.members.slice(start, start + 100);
+    const { items, count } =
+      c.kind === "smart"
+        ? this.search("", c.filters, start, 100)
+        : { items: members.flatMap((id) => this.get(id)?.item ?? []), count: c.members.length };
+    return ok(
+      {
+        ...c,
+        members,
+        items,
+        next: start + 100 < count ? start + 100 : undefined,
+        count,
+      },
+      c.title + " · " + count + " itens",
+    );
+  }
+  queue(): Queue {
+    const row = this.db.prepare("SELECT record FROM player WHERE id=1").get();
+    return row
+      ? JSON.parse(String(row.record))
+      : { ids: [], index: 0, playing: false, revision: 0, position: 0 };
+  }
+  persist(q: Queue) {
+    this.db.prepare("INSERT OR REPLACE INTO player VALUES(1,?)").run(JSON.stringify(q));
+  }
+  private async control(q: MediaInput<"media_player">, send: (queue: Queue) => Promise<boolean>) {
+    const next = this.queue();
+    if (q.action === "state") return ok(next, "Estado do player");
+    if (next.revision !== q.expectedRevision) throw Error("A fila mudou. Consulte o estado atual.");
+    const incoming = q.itemIds ?? [];
+    if (incoming.some((id) => !this.get(id)?.file)) throw Error("A fila aceita somente arquivos locais.");
+    if (q.action === "enqueue" && !incoming.length) throw Error("Selecione arquivos.");
+    if (q.action === "enqueue") next.ids.push(...incoming);
+    if (q.action === "play" && incoming.length) {
+      next.ids = incoming;
+      next.index = 0;
+      next.position = 0;
+    }
+    if (q.action === "next") {
+      next.index++;
+      next.position = 0;
+    }
+    if (next.ids.length > 500) throw Error("Limite da fila atingido.");
+    const active = next.ids[next.index];
+    if (!active) throw Error("Fim da fila.");
+    if (q.action !== "enqueue") {
+      if (q.action !== "pause") await this.resolve(active);
+      next.playing = q.action !== "pause";
+      if (!(await send(next))) throw Error("O player não confirmou a operação.");
+    }
+    if (this.queue().revision !== next.revision) throw Error("A fila mudou.");
+    next.revision++;
+
+    return ok(
+      next,
+      "Fila · " + (next.index + 1) + " de " + next.ids.length + (next.playing ? " · tocando" : " · pausada"),
+    );
+  }
+  private tail = Promise.resolve();
+  async invoke(
+    name: MediaTool,
+    input: unknown,
+    operation: string,
+    manual = false,
+    send: (queue: Queue) => Promise<boolean> = async () => false,
+  ): Promise<MediaReply> {
+    if (!Object.hasOwn(mediaTools, name)) throw Error("Ferramenta inválida.");
+    const parsed = mediaTools[name].parse(input);
+    // Network searches do not hold the writer queue or delay pause/stop.
+    if (name === "media_search" && "source" in parsed && parsed.source === "youtube")
+      return this.youtube(parsed);
+    const task = this.tail.then(async () => {
+      const read = mediaRead(name, parsed);
+      this.deleteExpired();
+      if (!read) {
+        const prior = this.db.prepare("SELECT result FROM operations WHERE id=?").get(operation);
+        if (prior) return JSON.parse(String(prior.result)) as MediaReply;
+      }
+      // Never hold a SQLite transaction across IPC or filesystem I/O.
+      const player =
+        name === "media_player" ? await this.control(mediaTools.media_player.parse(parsed), send) : undefined;
+      let reply: MediaReply;
+      if (!read) this.db.exec("BEGIN IMMEDIATE");
+      try {
+        if (player) {
+          if (!read) this.persist(player.data as Queue);
+          reply = player;
+        } else if (name === "media_search") {
+          const q = mediaTools.media_search.parse(parsed);
+
+          const offset = Number(q.cursor ?? 0);
+          if (!Number.isSafeInteger(offset) || offset < 0) throw Error("Página inválida.");
+          const { items, count } = this.search(q.query, q.filters, offset, 30);
+          await Promise.all(
+            items.map(async (i) => {
+              if (i.mode !== "reference")
+                i.available = await this.resolve(i.id).then(
+                  () => true,
+                  () => false,
+                );
+            }),
+          );
+          return ok(
+            { items, next: count > offset + 30 ? String(offset + 30) : undefined },
+            count + " itens locais ou referências",
+          );
+        } else if (name === "media_get") {
+          const ids = mediaTools.media_get.parse(parsed).ids;
+          const items = ids.flatMap((id) => this.get(id)?.item ?? []);
+          return ok(items, items.length + " itens");
+        } else if (name === "media_import") {
+          const sourceIds = mediaTools.media_import.parse(parsed).sourceIds;
+          const added: string[] = [],
+            duplicates: string[] = [],
+            failed: string[] = [];
+          for (const id of sourceIds) {
+            const item = this.candidates.get(id);
+            if (this.get(id)) duplicates.push(id);
+            else if (item) {
+              this.put({ item });
+              added.push(id);
+            } else failed.push(id);
+          }
+          reply = {
+            ...ok(
+              { added, duplicates, failed },
+              added.length +
+                " adicionados · " +
+                duplicates.length +
+                " repetidos · " +
+                failed.length +
+                " pendentes",
+            ),
+            ok: added.length + duplicates.length > 0,
+          };
+        } else if (name === "media_update") {
+          const { itemId, revision, patch } = mediaTools.media_update.parse(parsed);
+          const entry = this.get(itemId);
+          if (!entry || entry.item.revision !== revision) throw Error("Item alterado. Consulte novamente.");
+          const item = entry.item;
+          const keys = Object.keys(patch);
+          if (
+            !keys.length ||
+            (!manual && keys.some((k) => item.manual?.includes(k))) ||
+            patch.related?.some((id) => !this.get(id))
+          )
+            throw Error("Metadados inválidos ou protegidos.");
+          Object.assign(item, patch);
+          if (manual) {
+            item.manual = [...new Set([...(item.manual ?? []), ...keys])];
+            item.inferred = item.inferred?.filter((k) => !keys.includes(k));
+          } else item.inferred = [...new Set([...(item.inferred ?? []), ...keys])];
+          item.revision++;
+          this.put(entry);
+          reply = ok(item, "Metadados atualizados");
+        } else reply = this.collection(mediaTools.media_collection.parse(parsed));
+        if (!read) {
+          // Receipts never retain provider metadata or a full collection of personal items.
+          const value = reply.data as Record<string, unknown>;
+          const receipt =
+            name === "media_update" || name === "media_collection"
+              ? { ...reply, data: { id: value.id, revision: value.revision, replayed: true } }
+              : reply;
+          this.db.prepare("INSERT INTO operations VALUES(?,?)").run(operation, JSON.stringify(receipt));
+          this.db.exec("COMMIT");
+        }
+        return reply;
+      } catch (error) {
+        if (!read) this.db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+    this.tail = task.then(
+      () => {},
+      () => {},
+    );
+    return task;
+  }
+}

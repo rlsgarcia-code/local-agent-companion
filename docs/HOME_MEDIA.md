@@ -1,0 +1,87 @@
+# Home e biblioteca pessoal
+
+Ficha de trabalho dos blocos companion-macos (desktop Mac e Linux), engine e contracts-sdk.
+Base 4b14cf4 em worktrees/companion/home-media, branch feat/home-media.
+Objetivo aprovado em 24/12. Separar histórico e trabalho por pasta, preservar um
+perfil pessoal e catálogo locais por instalação. O serviço é responsável por
+autoridade, memória e coordenação. O desktop é o adaptador de concessões de
+arquivos, credenciais, mídia local e reprodução. Clientes antigos não negociam a capacidade.
+
+Aceite com perfis descartáveis. Verificar migração, escopo, idempotência, consultas
+e efeitos do agente padrão e Deep, recuperação, indisponibilidade e uso offline.
+Assinatura, publicação, instalação e aprovação humana são etapas distintas.
+Uma reversão não restaura conversas sem pasta já removidas.
+
+## Como usar
+
+O desktop abre a Home quando não há pasta selecionada. O seletor de pasta
+continua disponível e o botão Home retorna da pasta ao espaço pessoal. Cada
+pasta conserva as próprias conversas, leituras e memória de trabalho.
+
+Abra **Memória → Pessoal** para navegar por Preferências, Interesses e
+Conhecimentos adquiridos. Cada tema abre registros que podem ser fixados,
+corrigidos ou excluídos. A busca e as sínteses dos pais consultam os registros
+atuais. Antes de interpretar e após identificar o objetivo, o agente recupera
+dados locais com limite de 1.500 caracteres por seleção. O modelo configurado
+pode receber essas lembranças. O uso da biblioteca também pode fornecer ao
+modelo os metadados que a ferramenta consultou.
+
+Em **Biblioteca de mídia → Importação e fontes**, escolha cópia ou vínculo e
+arquivo ou pasta. A pasta é percorrida no momento da importação. Se mover um
+arquivo vinculado, escolha Localizar. Para criar uma playlist, marque os itens
+na ordem desejada e clique em Nova coleção. Uma coleção dinâmica usa um filtro
+sobre o acervo. A fila é independente das coleções e volta pausada ao reabrir.
+Para excluir um arquivo gerenciado, retire-o da fila e selecione Apagar cópia.
+Remover apenas desfaz o cadastro e pode deixar a cópia em disco.
+
+Para pesquisar vídeos, habilite Web, permita YouTube caso haja uma lista de
+domínios e salve uma chave da API de dados do YouTube em Importação e fontes.
+A chave fica cifrada pelo desktop com safeStorage, separada da chave de modelo.
+Buscas consultam metadados. Guardar cria referências que abrem na origem.
+Metadados temporários expiram em 30 dias e são descartados ao iniciar ou
+consultar o catálogo. Para material próprio, use arquivos locais exportados.
+Não há download externo de mídia nem integração com youtube-dl nesta versão.
+
+## Contratos e recuperação
+
+- O SDK negocia desktop-home-v1 e vincula a conexão por desktop.home.bind.
+  O serviço deriva o escopo de usuário, produto, perfil e segredo de instalação.
+  O desktop guarda a identidade, work, media, staging e catalog.sqlite sob
+  personal nos dados privados do app. O agente só recebe work como pasta da Home.
+- O serviço armazena a árvore no SQLite do engine. A síntese de trabalho
+  existente também propõe fatos pessoais com evidência textual conferida
+  contra a pergunta ou a resposta. O trecho de suporte é descartado na
+  projeção. A pertinência semântica depende do modelo. Uma correção manual
+  tem precedência e o mesmo evento consumido não recria um registro excluído.
+- A ferramenta recall_home_context navega por overview, children, search e get.
+  media_search, media_get, media_import, media_update, media_collection e
+  media_player trabalham com IDs. O agente só importa referências retornadas
+  pela pesquisa. Arquivos locais dependem do seletor nativo. Alterações
+  exigem contrato media_effect. O modo Plano bloqueia efeitos e Revisar usa
+  o fluxo de aprovação. O player confirma a ação pelo renderer.
+- A busca usa SQLite FTS5. As cópias são lidas em blocos e deduplicadas por
+  SHA-256. O catálogo registra a operação junto da alteração na transação.
+  Na reconexão ao serviço vivo, a instalação recebe o mesmo ID pendente.
+  Um crash do serviço com resultado incerto continua sujeito à reconciliação
+  do engine. Não há garantia de que o player tocou se o processo morreu antes
+  da confirmação.
+- Na primeira ativação compatível, o desktop grava os IDs candidatos antes da
+  remoção das conversas locais sem pasta. Vínculos ambíguos ou de projetos
+  movidos ficam preservados. Pendências são reavaliadas na inicialização.
+  A migração não limpa backups preexistentes nem o histórico interno do engine.
+
+## Verificação
+
+Use npm run check, npm run build, npm test, npm run engine:build e npm run
+desktop:build. O teste test/home-media.test.ts cobre migração, escopos,
+edição, aprendizado, pesquisa simulada, arquivo de 257 MiB, cancelamento,
+índice, expiração, recibos, reconexão, aprovação e recusa nos dois agentes.
+Com o desktop compilado e ffmpeg no PATH, node scripts/qualify-home.mjs usa
+um perfil descartável e vídeo sintético sem áudio. A captura fica em
+.cache/home.png. No Alien os testes do serviço e catálogo usam o Node e o
+SQLite distribuídos com o Flatpak, fora da interface gráfica.
+
+Ainda precisam de qualificação a interface dentro do Flatpak, concessões
+persistentes do portal, provedores reais, disco cheio e a comparação de
+latência, tokens e memória com a versão instalada. Não publicar, assinar nem
+substituir a instalação como parte dos testes sintéticos.

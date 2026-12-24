@@ -1,3 +1,4 @@
+import { initHome } from "./home";
 import { workspaceMemoryRead, workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "./contracts";
 import {modelContextWindow} from '@companion/client-sdk/contracts';
 import { eligibleRunApproval } from "./approval-policy";
@@ -56,6 +57,7 @@ const runtime = new OllamaDesktopRuntime({
     : {}),
   onRunState: (state) => publish({ type: "run-state", state })
 });
+let personal:Awaited<ReturnType<typeof initHome>>;
 let contextBrowser: DesktopContextBrowser;
 let acceptingRequest = false;
 const approvals = new Map<string, { request: ApprovalRequest; resolve: (response: ApprovalResponse) => void; response: Promise<ApprovalResponse> }>();
@@ -79,11 +81,14 @@ let closeInterfaceBroker: (() => Promise<void>) | undefined;
 
 app.setName("Local Companion");
 
-app.whenReady().then(async () => {
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(async () => {
   store = await DesktopStateStore.open(path.join(app.getPath("userData"), "desktop-state.json"));
   credentialStore = new DesktopCredentialStore(path.join(app.getPath("userData"), "provider-credentials.json"));
   await store.update({ openAiKeyStored: await credentialStore.hasOpenAiKey() });
   if (dockerSandboxInstallParameter()) await store.update({ dockerSandboxEnabled: true });
+  try {personal=await initHome(store,runtime,()=>window)}
+  catch(e){dialog.showErrorBox("Home indisponível",String(e))}
   createWindow();
   contextBrowser = new DesktopContextBrowser(
     () => window,
@@ -256,6 +261,7 @@ function createWindow(): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.on("closed", () => {
     contextBrowser?.close();
+    personal?.resetPlayer();
     window = undefined;
   });
 }
@@ -289,6 +295,15 @@ function registerIpc(): void {
     if (result.response === 1) await runtime.restartEngine(store.snapshot().workspacePath);
     return snapshot(true);
   });
+  ipcMain.handle("companion:select-home",async event=>{
+    if(!personal||event.sender!==window?.webContents||event.senderFrame!==event.sender.mainFrame)throw Error("Home indisponível.");
+    if(runtime.running||acceptingRequest)throw Error("Conclua a execução antes de mudar de workspace.");
+    if(store.snapshot().workspacePath!==personal.home){
+      await store.selectWorkspace(personal.home);
+      contextBrowser.close();
+    }
+    return publishSnapshot();
+  });
   ipcMain.handle("companion:choose-workspace", async () => {
     if (runtime.running || acceptingRequest) throw new Error("Interrompa ou conclua a execução atual antes de trocar de workspace.");
     const result = await dialog.showOpenDialog(window!, {
@@ -299,6 +314,7 @@ function registerIpc(): void {
     const workspacePath = await realpath(result.filePaths[0]);
     if (runtime.running || acceptingRequest) throw new Error("Uma execução começou enquanto a pasta estava sendo escolhida.");
     const before = store.snapshot();
+    personal?.check(workspacePath);
     await store.selectWorkspace(workspacePath);
     if (workspacePath !== before.workspacePath) contextBrowser.close();
     else if (store.snapshot().activeThreadId !== before.activeThreadId) contextBrowser.clearConversationContext();
@@ -329,6 +345,7 @@ function registerIpc(): void {
     const current = store.snapshot();
     if (!runtime.running && !acceptingRequest && current.activeThreadId === before.activeThreadId &&
         current.workspacePath === before.workspacePath) {
+      personal?.check(boundPath);
       await store.bindThread(before.activeThreadId, boundPath);
       contextBrowser.close();
     }
@@ -1005,6 +1022,7 @@ function savedActivityOutputs(activities: ReadonlyMap<string, DesktopActivity>):
       kind: activity.kind,
       title: redactSensitiveText(activity.title).slice(0, 300),
       ...(activity.detail ? { detail: redactSensitiveText(activity.detail).slice(0, 2_000) } : {}),
+      ...(activity.collectionId ? { collectionId: activity.collectionId } : {}),
       ...(activity.memoryId ? { memoryId: activity.memoryId } : {}),
       status: activity.status === "complete" ? "complete" as const : "failed" as const
     }))
@@ -1332,6 +1350,7 @@ async function snapshot(refreshOllama = false): Promise<DesktopSnapshot> {
     : undefined;
   return {
     ...current,
+    homeWorkspace: personal?.home,
     modelContextWindows,
     engine: { version: engine.version, state: engine.ready ? "ready" : "busy", blockers: engine.blockers },
     workspaceRun: {
@@ -1379,7 +1398,7 @@ async function publishSnapshot(refreshOllama = false): Promise<DesktopSnapshot> 
 }
 
 function publish(event: DesktopEvent): void {
-  window?.webContents.send("companion:event", event);
+  if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send("companion:event", event);
 }
 
 function dockerSandboxInstallParameter(): boolean {

@@ -300,3 +300,4 @@ export { modelConfiguration } from "./models";
 export { contentHash } from "./identity";
 export { gameFilePath } from "./games";
 export { gameAssetResult } from "./game-assets";
+export * from "./home";

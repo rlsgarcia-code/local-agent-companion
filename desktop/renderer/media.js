@@ -1,0 +1,522 @@
+const $ = (id) => document.getElementById(id);
+const node = (tag, text, css) => {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (css) el.className = css;
+  return el;
+};
+const request = (action, args) => window.companion.home(action, args);
+const tool = async (tool, input) => (await request("tool", { tool, input })).data;
+const row = (...children) => {
+  const el = node("div", "", "home-row");
+  el.append(...children);
+  return el;
+};
+function button(title, fn, fail) {
+  const b = node("button", title);
+  b.type = "button";
+  b.onclick = () => Promise.resolve().then(fn).catch(fail);
+  return b;
+}
+function form(title, fields, submit, fail) {
+  const dialog = $("home-dialog"),
+    body = $("home-form");
+  body.replaceChildren(node("h2", title));
+  for (const [label, key, value] of fields) {
+    const input = Array.isArray(value) ? node("select") : node("input");
+    if (Array.isArray(value)) for (const [id, title] of value) input.append(new Option(title, id));
+    else {
+      input.value = value;
+      input.maxLength = key === "summary" ? 480 : 120;
+    }
+    input.name = key;
+    const wrap = node("label", label);
+    wrap.append(input);
+    body.append(wrap);
+  }
+  body.append(
+    row(
+      button("Cancelar", () => dialog.close(), fail),
+      node("button", "Salvar"),
+    ),
+  );
+  body.onsubmit = (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(body));
+    dialog.close();
+    void Promise.resolve()
+      .then(() => submit(data))
+      .catch(fail);
+  };
+  dialog.showModal();
+}
+export async function renderPersonal(tree, query, valid, reload) {
+  const fail = (e) => {
+    if (valid()) tree.prepend(node("p", e.message, "workspace-tree-message error"));
+  };
+  async function page(target, params) {
+    const result = await request("profile", params);
+    if (!valid()) return;
+    if (!result.items.length)
+      target.append(node("p", "Nenhuma lembrança pessoal aqui.", "workspace-tree-message"));
+    for (const n of result.items) {
+      const branch = node("details", "", "memory-branch");
+      const title = node("summary");
+      title.append(
+        node("span", (n.pinned ? "★ " : "") + n.title),
+        node("small", n.leaf ? "" : String(n.childCount)),
+      );
+      branch.append(title);
+      const body = node("div", "", "personal-detail");
+      if (n.summary) body.append(node("p", n.summary));
+      if (n.leaf) {
+        const update = async (action, summary) => {
+          if (!valid()) return;
+          await request("edit", { id: n.id, revision: n.revision, action, summary });
+          if (valid()) await reload();
+        };
+        body.append(
+          node(
+            "small",
+            n.path.slice(0, -1).join(" › ") +
+              " · " +
+              (n.manual ? "Manual" : "Aprendida") +
+              " · " +
+              new Date(n.updated).toLocaleDateString("pt-BR"),
+          ),
+          row(
+            button(n.pinned ? "Desafixar" : "Fixar", () => update(n.pinned ? "unpin" : "pin"), fail),
+            button(
+              "Editar",
+              () =>
+                form(n.title, [["Lembrança", "summary", n.summary]], (v) => update("edit", v.summary), fail),
+              fail,
+            ),
+            button("Excluir", () => update("delete"), fail),
+          ),
+        );
+      } else {
+        let loaded = false;
+        branch.ontoggle = () => {
+          if (branch.open && !loaded) {
+            loaded = true;
+            void page(body, { mode: "children", nodeId: n.id }).catch(fail);
+          }
+        };
+      }
+      branch.append(body);
+      target.append(branch);
+    }
+    if (result.next != null) {
+      const more = button(
+        "Mais",
+        () => {
+          more.remove();
+          return page(target, { ...params, cursor: result.next });
+        },
+        fail,
+      );
+      target.append(more);
+    }
+  }
+  tree.replaceChildren();
+  await page(tree, { mode: query.trim() ? "search" : "overview", query });
+}
+
+export function libraryPanel(open, report) {
+  const panel = $("home-library"),
+    results = $("home-results"),
+    status = $("home-status"),
+    video = $("home-video");
+  const source = $("home-source"),
+    list = $("home-list"),
+    query = $("home-query");
+  const selected = new Map();
+  let visible = false,
+    started = false,
+    generation = 0,
+    queue,
+    collections = [],
+    queueView = false,
+    loadedId = "",
+    lastPosition = 0;
+  const fail = (error) => {
+    if (visible) status.textContent = error.message || String(error);
+    else report(error);
+  };
+  const run = (fn) => (event) => {
+    event?.preventDefault();
+    void Promise.resolve().then(fn).catch(fail);
+  };
+  const click = (id, fn) => {
+    $(id).onclick = run(fn);
+  };
+  const btn = (title, fn) => button(title, fn, fail);
+  const player = (action, itemIds) =>
+    tool("media_player", { action, itemIds, expectedRevision: queue?.revision });
+  const playback = () => player(queue?.playing ? "pause" : "play");
+  const search = () => {
+    queueView = false;
+    list.value = "";
+    return load();
+  };
+  const reset = () => {
+    source.value = "library";
+    query.value = "";
+    list.value = "";
+    queueView = false;
+  };
+  const checked = () => {
+    $("home-selected").classList.toggle("hidden", !selected.size);
+    $("home-save").hidden = source.value !== "youtube";
+    $("home-add").hidden = $("home-enqueue").hidden = source.value === "youtube";
+  };
+  function renderItem(item) {
+    const wrap = node("div", "", "home-item");
+    const choice = node("input");
+    choice.type = "checkbox";
+    choice.setAttribute("aria-label", "Selecionar " + item.title);
+    choice.onchange = () => {
+      if (choice.checked) selected.set(item.id, item);
+      else selected.delete(item.id);
+      checked();
+    };
+    const title = node("div");
+    title.append(
+      node("strong", item.title),
+      node(
+        "small",
+        [
+          item.available === false
+            ? "Indisponível"
+            : { copy: "Copiado", link: "Vinculado", reference: "YouTube · Link" }[item.mode],
+          item.artist,
+          item.year,
+          item.duration,
+          ...(item.tags ?? []),
+          item.inferred?.length ? "Sugestão da IA" : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    );
+    const play = item.url
+      ? btn("Abrir ↗", () => request("external", { id: item.id }))
+      : item.available === false && item.mode === "link"
+        ? btn("Localizar", () => request("import", { id: item.id }))
+        : btn("▷", () => player("play", [item.id]));
+    play.title = item.url
+      ? "Abrir no YouTube"
+      : play.textContent === "Localizar"
+        ? "Localizar novamente"
+        : "Reproduzir " + item.title;
+    play.setAttribute("aria-label", play.title);
+    const actions = node("details");
+    actions.append(node("summary", "Opções"));
+    actions.append(
+      btn("Editar dados", () =>
+        form(
+          "Dados da mídia",
+          [
+            ["Título", "title", item.title],
+            ["Artista ou canal", "artist", item.artist ?? ""],
+            ["Ano", "year", item.year ?? ""],
+            ["Tags separadas por vírgula", "tags", (item.tags ?? []).join(", ")],
+          ],
+          (v) =>
+            tool("media_update", {
+              itemId: item.id,
+              revision: item.revision,
+              patch: {
+                title: v.title,
+                ...(v.artist ? { artist: v.artist } : {}),
+                ...(v.year ? { year: Number(v.year) } : {}),
+                tags: v.tags
+                  .split(",")
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              },
+            }),
+          fail,
+        ),
+      ),
+      btn("Remover", () => request("remove", { id: item.id })),
+    );
+    if (item.mode === "copy")
+      actions.append(btn("Apagar cópia", () => request("remove", { id: item.id, erase: true })));
+    wrap.append(row(choice, title, play));
+    if (source.value !== "youtube") wrap.append(actions);
+    results.append(wrap);
+  }
+  async function load(cursor, collectionId) {
+    const id = ++generation;
+    if (!visible) return;
+    if (!cursor) {
+      selected.clear();
+      checked();
+      results.replaceChildren();
+      status.textContent = "Consultando…";
+      const chosen = collectionId ?? list.value;
+      const current = await tool("media_collection", { action: "list" });
+      if (id !== generation) return;
+      collections = current;
+      list.replaceChildren(
+        new Option("Todas as mídias", ""),
+        ...current.map(
+          (c) =>
+            new Option(
+              c.title + " · " + { smart: "dinâmica", fixed: "fixa", playlist: "playlist" }[c.kind],
+              c.id,
+            ),
+        ),
+      );
+      list.value = chosen;
+      if (collectionId && list.value !== collectionId) {
+        status.textContent = "Coleção indisponível nesta instalação.";
+        return;
+      }
+    }
+    let items, next;
+    if (queueView) {
+      const ids = queue?.ids ?? [];
+      items = [];
+      for (let i = 0; i < ids.length; i += 100)
+        items.push(...(await tool("media_get", { ids: ids.slice(i, i + 100) })));
+    } else if (list.value)
+      ({ items, next } = await tool("media_collection", { action: "get", id: list.value, cursor }));
+    else ({ items, next } = await tool("media_search", { source: source.value, query: query.value, cursor }));
+    if (id !== generation || !visible) return;
+    status.textContent = queueView
+      ? "Fila de reprodução"
+      : !items.length
+        ? source.value === "library"
+          ? "Nenhuma mídia encontrada. Importe arquivos ou pesquise no YouTube."
+          : "Nenhum vídeo encontrado."
+        : "";
+    if (list.value && items.some((i) => !i.url))
+      results.append(
+        btn(cursor || next ? "Reproduzir esta página" : "Reproduzir seleção local", () =>
+          player(
+            "play",
+            items.filter((i) => !i.url).map((i) => i.id),
+          ),
+        ),
+      );
+    items.forEach(renderItem);
+    if (next) {
+      const more = btn("Carregar mais", () => {
+        more.remove();
+        return load(next);
+      });
+      results.append(more);
+    }
+  }
+  async function sync() {
+    const q = await player("state");
+    queue = q;
+    const id = q.ids[q.index];
+    $("home-player").classList.toggle("hidden", !id);
+    $("home-mini").classList.toggle("hidden", !id || visible);
+    if (!id) {
+      video.pause();
+      video.removeAttribute("src");
+      loadedId = "";
+      return;
+    }
+    const [item] = await tool("media_get", { ids: [id] });
+    if (queue !== q) return;
+    $("home-now").textContent =
+      q.index + 1 + "/" + q.ids.length + " · " + (item?.title ?? "Mídia indisponível");
+    $("mini-open").textContent = item?.title ?? "Fila";
+    $("mini-play").textContent = q.playing ? "Ⅱ" : "▷";
+    $("home-play").textContent = q.playing ? "Pausar" : "Reproduzir";
+    video.hidden = item?.type !== "video";
+    $("home-position").value = String(q.position);
+  }
+  window.companion.onHomeControl?.(async (id, q) => {
+    let ok = false;
+    try {
+      const item = q.ids[q.index];
+      if (q.playing) {
+        if (loadedId !== item || video.ended || video.error) {
+          loadedId = item;
+          video.src = "companion-media://local/" + item;
+        }
+        video.currentTime = q.position;
+        await video.play();
+        ok = !video.paused;
+      } else {
+        video.pause();
+        ok = video.paused;
+      }
+    } catch (e) {
+      fail(e);
+    }
+    await request("control-result", { id, ok });
+  });
+  video.ontimeupdate = () => {
+    if (!Number.isFinite(video.duration)) return;
+    $("home-position").max = String(video.duration);
+    $("home-position").value = String(video.currentTime);
+    if (Date.now() - lastPosition > 1500) {
+      lastPosition = Date.now();
+      void request("position", { id: loadedId, position: video.currentTime }).catch(fail);
+    }
+  };
+  const stopped = (position = 0) =>
+    request("position", { id: loadedId, position, stopped: true }).catch(fail);
+  video.onended = async () => {
+    if (queue?.index + 1 < queue?.ids.length) {
+      try {
+        await player("next");
+        return;
+      } catch (e) {
+        fail(e);
+      }
+    }
+    await stopped();
+  };
+  video.onerror = () => {
+    if (loadedId && queue?.playing) void stopped(video.currentTime || 0);
+  };
+  $("home-position").oninput = (e) => {
+    if (loadedId) video.currentTime = Number(e.target.value);
+  };
+  window.companion.onHomeProgress?.((text) => (status.textContent = text));
+  window.companion.onHomeChanged?.(
+    run(async () => {
+      await sync();
+      if (source.value === "library") await load();
+    }),
+  );
+  $("home-search").onsubmit = run(search);
+  list.onchange = run(() => {
+    queueView = false;
+    source.value = "library";
+    query.value = "";
+    return load();
+  });
+  source.onchange = run(() => {
+    list.value = "";
+    queueView = false;
+    selected.clear();
+    checked();
+    results.replaceChildren();
+    generation++;
+    if (source.value === "library") return load();
+    status.textContent = "Pesquise por tema para guardar links do YouTube.";
+  });
+  click("home-import", async () => {
+    $("home-cancel").hidden = false;
+    try {
+      reset();
+      const r = await request("import", { folder: $("home-folder").checked, link: $("home-link").checked });
+      await load();
+      if (r)
+        status.textContent =
+          r.added + " adicionados · " + r.duplicates + " repetidos · " + r.failed + " falhas";
+    } finally {
+      $("home-cancel").hidden = true;
+    }
+  });
+  click("home-cancel", () => request("cancel-import"));
+  $("youtube-key").onsubmit = run(async () => {
+    await request("key", { key: $("home-key").value.trim() });
+    $("home-key").value = "";
+    status.textContent = "Chave atualizada.";
+  });
+  click("home-key-clear", async () => {
+    await request("key", { key: "" });
+    status.textContent = "Chave removida.";
+  });
+  click("home-save", async () => {
+    const result = await tool("media_import", { sourceIds: [...selected.keys()], mode: "reference" });
+    reset();
+    await load();
+    status.textContent =
+      result.added.length +
+      " adicionados · " +
+      result.duplicates.length +
+      " repetidos · " +
+      result.failed.length +
+      " pendentes";
+  });
+  click("home-new", () =>
+    form(
+      "Nova coleção",
+      [
+        ["Nome", "title", ""],
+        [
+          "Tipo",
+          "kind",
+          [
+            ["fixed", "Fixa"],
+            ["smart", "Dinâmica"],
+            ["playlist", "Playlist"],
+          ],
+        ],
+        ["Filtro para coleção dinâmica", "text", query.value],
+      ],
+      async (v) => {
+        if (selected.size && source.value === "youtube") throw Error("Guarde as referências primeiro.");
+        await tool("media_collection", {
+          action: "create",
+          title: v.title,
+          kind: v.kind,
+          ...(v.kind === "smart" ? { filters: { text: v.text } } : { members: [...selected.keys()] }),
+        });
+        reset();
+        await load();
+      },
+      fail,
+    ),
+  );
+  click("home-add", () => {
+    const choices = collections.filter((c) => c.kind !== "smart");
+    if (!choices.length) throw Error("Use Nova coleção para guardar a seleção.");
+    form(
+      "Adicionar à coleção",
+      [["Destino", "id", choices.map((c) => [c.id, c.title])]],
+      (v) =>
+        tool("media_collection", {
+          action: "add",
+          id: v.id,
+          revision: choices.find((c) => c.id === v.id).revision,
+          members: [...selected.keys()],
+        }),
+      fail,
+    );
+  });
+  click("home-enqueue", () => player("enqueue", [...selected.keys()]));
+  click("home-queue", () => {
+    reset();
+    queueView = true;
+    return load();
+  });
+  click("home-clear", () => request("clear-queue"));
+  click("home-play", playback);
+  click("mini-play", playback);
+  click("home-next", () => player("next"));
+  click("mini-next", () => player("next"));
+  click("mini-open", open);
+  return {
+    openCollection(id) {
+      reset();
+      open();
+      void load(undefined, id).catch(fail);
+    },
+    show(enabled, next) {
+      if (!enabled) return;
+      if (!started) {
+        started = true;
+        void sync().catch(fail);
+      }
+      if (next === visible) return;
+      visible = next;
+      panel.classList.toggle("hidden", !visible);
+      $("home-mini").classList.toggle("hidden", !queue?.ids.length || visible);
+      if (visible && source.value === "library") void load().catch(fail);
+      if (!visible) generation++;
+    },
+  };
+}

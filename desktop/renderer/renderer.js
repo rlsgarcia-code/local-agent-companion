@@ -1,3 +1,4 @@
+import { libraryPanel } from "./media.js";
 import { workspaceMemoryPanel } from "./workspace-memory.js";
 import { updateMarkdownContent } from "./message-markdown.ts";
 
@@ -78,6 +79,7 @@ const el = Object.fromEntries([
   "approval-modal", "approval-title", "approval-detail", "approval-guidance", "approval-auto-note", "deny-approval", "approve-for-me", "allow-approval", "toast"
 ].map((id) => [id, document.getElementById(id)]));
 
+const library=libraryPanel(()=>setInspectorMode("library"),showError);
 const memoryPanel = workspaceMemoryPanel(openMessageLink, selectMemoryThread);
 
 async function selectMemoryThread(id, valid) {
@@ -269,7 +271,21 @@ function render(conversationEffect = null) {
   shell.classList.toggle("execution-open", appState.executionOpen);
   shell.classList.toggle("sidebar-collapsed", appState.sidebarCollapsed);
   syncWorkspaceTreeIdentity(snapshot.workspacePath);
-  el["workspace-label"].textContent = snapshot.workspacePath ? basename(snapshot.workspacePath) : "Escolher projeto";
+  const atHome=Boolean(snapshot.homeWorkspace&&snapshot.workspacePath===snapshot.homeWorkspace);
+  el["workspace-files-shortcut"].querySelector("strong").textContent=atHome?"Arquivos da Home":"Arquivos do projeto";
+  const welcome=el.welcome;
+  if(welcome){
+    welcome.querySelector(".eyebrow").textContent=atHome?"HOME":"SEU PROJETO";
+    welcome.querySelector("h2").textContent=atHome?"Como posso ajudar?":"O que vamos construir?";
+    welcome.querySelector("h2 + p").textContent=atHome?"Comece aqui ou escolha um projeto na barra lateral.":"Trabalhe com os arquivos do projeto selecionado.";
+    welcome.querySelector(".prompt-row").classList.toggle("hidden",atHome);
+  }
+  const homeButton=document.getElementById("select-home");
+  homeButton.classList.toggle("hidden", !snapshot.homeWorkspace || atHome);
+  homeButton.disabled=snapshot.running||appState.sending;
+  for(const b of document.querySelectorAll('[data-inspector-mode="library"],[data-context-destination="library"],[data-memory-kind="personal"]'))b.classList.toggle("hidden",!snapshot.homeWorkspace);
+  if(!snapshot.homeWorkspace&&appState.inspectorMode==="library")appState.inspectorMode="files";
+  el["workspace-label"].textContent = atHome?"Home":snapshot.workspacePath ? basename(snapshot.workspacePath) : "Escolher projeto";
   el["workspace-label"].title = snapshot.workspacePath || "";
   el["workspace-button"].disabled = snapshot.running || appState.sending;
   el["files-change-workspace"].disabled = snapshot.running || appState.sending;
@@ -321,6 +337,7 @@ function render(conversationEffect = null) {
     context: activeContext?.title || "Páginas e pesquisa",
     preview: activeContext?.title || "Preview local",
     files: snapshot.workspacePath ? basename(snapshot.workspacePath) : "Arquivos do workspace",
+    library:"Biblioteca de mídia",
     memory: "Memória do workspace"
   };
   el["context-title"].textContent = inspectorTitles[appState.inspectorMode];
@@ -450,7 +467,7 @@ function renderThreadList() {
     thread.title.toLocaleLowerCase("pt-BR").includes(query));
   const groups = appState.showingArchived ? [["ARQUIVADAS", filtered]] : [
     ["FIXADAS", filtered.filter(thread => thread.pinned)],
-    [workspacePath ? "PROJETO ATUAL" : "SEM PASTA", filtered.filter(thread => !thread.pinned)],
+    [workspacePath&&workspacePath===appState.snapshot.homeWorkspace?"HOME":workspacePath ? "PROJETO ATUAL" : "SEM PASTA", filtered.filter(thread => !thread.pinned)],
   ];
   const nodes = groups.flatMap(([label, values]) => {
     if (!values.length) return [];
@@ -1054,6 +1071,14 @@ function renderInspector() {
     heading.append(title, status);
     body.append(heading);
     if (activity.detail) body.append(paragraph(activity.detail));
+    if (activity.collectionId && snapshot.homeWorkspace) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "activity-memory-link";
+      link.textContent = "Ver coleção";
+      link.addEventListener("click", () => library.openCollection(activity.collectionId));
+      body.append(link);
+    }
     if (activity.memoryId && hasWorkspace) {
       const link = document.createElement("button");
       link.type = "button";
@@ -1402,6 +1427,7 @@ function renderContext() {
   const browserVisible = appState.inspectorOpen && ["context", "preview"].includes(appState.inspectorMode);
   const filesVisible = appState.inspectorOpen && appState.inspectorMode === "files";
   const memoryVisible = appState.inspectorOpen && appState.inspectorMode === "memory";
+  library.show(Boolean(appState.snapshot.homeWorkspace),appState.inspectorOpen && appState.inspectorMode==="library");
   memoryPanel.show(memoryVisible, appState.snapshot.workspacePath);
   document.querySelector(".inspector").classList.toggle("preview-mode", appState.inspectorMode === "preview");
   document.querySelectorAll("[data-inspector-mode]").forEach((button) => {
@@ -1411,11 +1437,11 @@ function renderContext() {
   });
   el["context-view"].classList.toggle("hidden", !browserVisible);
   el["workspace-files-view"].classList.toggle("hidden", !filesVisible);
-  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files", "memory"].includes(appState.inspectorMode)));
+  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files", "memory", "library"].includes(appState.inspectorMode)));
   el["context-button"].setAttribute("aria-expanded", String(appState.contextLauncherOpen));
   el["context-launcher"].classList.toggle("hidden", !appState.contextLauncherOpen);
-  el["privacy-title"].textContent = filesVisible || memoryVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
-  el["privacy-copy"].textContent = memoryVisible ? "Leituras e pesquisas deste workspace." : filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
+  el["privacy-title"].textContent = appState.inspectorMode==="library"?"Home · nesta instalação":filesVisible || memoryVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
+  el["privacy-copy"].textContent = appState.inspectorMode==="library"?"O acervo e a fila acompanham você entre projetos.":memoryVisible ? "O provedor configurado pode receber lembranças selecionadas." : filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
     ? "O contexto usado na resposta é enviado à OpenAI."
     : "Projeto e conversas permanecem neste Mac.";
   el["context-count"].textContent = String(context.tabs.length);
@@ -1789,7 +1815,7 @@ function applyUiPreferences() {
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(savedWidth)}px`);
   }
   const savedMode = localStorage.getItem("companion.inspectorMode");
-  if (["context", "preview", "files", "memory"].includes(savedMode)) appState.inspectorMode = savedMode;
+  if (["context", "preview", "files", "memory", "library"].includes(savedMode)) appState.inspectorMode = savedMode;
   document.querySelectorAll("[data-theme]").forEach((button) => button.classList.toggle("active", button.dataset.theme === theme));
 }
 
@@ -1891,6 +1917,9 @@ el["open-unbound-history"].addEventListener("click", async () => {
 });
 el["sidebar-collapse"].addEventListener("click", () => setSidebarCollapsed(true));
 el["sidebar-reveal"].addEventListener("click", () => setSidebarCollapsed(false));
+document.getElementById("select-home").onclick=async()=>{
+  try{appState.snapshot=await window.companion.selectHome();render()}catch(e){showError(e)}
+};
 el["workspace-button"].addEventListener("click", chooseWorkspace);
 el["files-change-workspace"].addEventListener("click", chooseWorkspace);
 el["workspace-tree-refresh"].addEventListener("click", refreshWorkspaceTree);

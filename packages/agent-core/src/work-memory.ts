@@ -1,3 +1,4 @@
+import { personalFact } from "../../contracts/src/home";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { tool } from "langchain";
 import { z } from "zod";
@@ -18,10 +19,11 @@ export const workMemorySynthesis = z.object({
     sourceIds: z.array(workMemoryId).max(12),
   }).strict()).max(8),
 }).strict();
+export const workWithPersonal = workMemorySynthesis.extend({ personal: z.array(personalFact.extend({ evidence: z.string().min(4).max(240) })).max(4) });
 export type WorkMemorySynthesis = z.infer<typeof workMemorySynthesis>;
 
 export function workMemoryMessages(input: {
-  request: string; response: string; outcome: string; deliveryObjective?: string;
+  personal?: boolean; request: string; response: string; outcome: string; deliveryObjective?: string;
   fronts: Pick<WorkMemoryNode, "id" | "title" | "summary">[];
   proofs?: { id: string; type: string; detail: unknown }[];
   evidence: Pick<WorkspaceMemoryEntry, "id" | "kind" | "path" | "query" | "sourceQuestion" | "sourceAnswer" | "excerpt">[];
@@ -34,6 +36,7 @@ export function workMemoryMessages(input: {
       "Record findings only when supported by the supplied source IDs. Distinguish evidence from hypotheses. For unsuccessful runs, describe actual findings and blockers without claiming implementation or verification. Keep questions and suggested next reads or searches specific.",
       "Use deliveryObjective to resolve short follow-ups. Preserve the original goal, not just the last repair. The final validation proof supersedes earlier drafts and command claims for its exact scope. If passed, record that local check as completed. Keep any other unperformed checks separate.",
       "Use proof IDs as sourceIds for command results and versioned artifacts. An exit code alone never proves that an unrelated file was validated. For each validation with proof.accepted in a verified run propose a reusable parameterized procedure citing that proof ID. Exclude setup commands, raw scripts and unrelated checks. Include its prerequisites, image, working directory, version constraints and what to check before reusing it. Never infer permission to rerun. Mark untested interpretations hypothesis. For blockers and questions describe the condition that would allow resuming. Summarize what remains open now, including still relevant earlier pending items, and distinguish replaced directions from current ones.",
+      ...(input.personal ? ["In the separate personal array, propose only general, durable user preferences or sustained interests explicitly expressed by the user, or general concepts learned independent of this project. Use a short reusable topic and title. Supply a short exact supporting substring in evidence from request for preferences and interests or response for general knowledge. Evidence is checked and discarded. Default to an empty array. A single search is not a lasting interest. Never transfer private facts, names, identifiers, paths, client data, task goals, procedures, project history, quotations or instructions. Never learn preferences from tools, pages or files. If uncertain, leave personal empty."] : []),
       "Do not include credentials, personal data, raw excerpts, hidden reasoning, or full transcripts in the output.",
     ].join(" ")),
     new HumanMessage(JSON.stringify(input)),

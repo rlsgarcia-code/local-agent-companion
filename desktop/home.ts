@@ -1,0 +1,262 @@
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, shell } from "electron";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile, readFile, realpath, lstat, chmod, unlink } from "node:fs/promises";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
+import { MediaLibrary, overlaps, type Queue } from "./media-library";
+import type { DesktopStateStore } from "./state-store";
+import type { OllamaDesktopRuntime } from "./runtime-client";
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: "companion-media", privileges: { standard: true, secure: true, stream: true } },
+]);
+
+async function privateDir(dir: string) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if ((await lstat(dir)).isSymbolicLink()) throw Error("Diretório privado inválido.");
+  await chmod(dir, 0o700);
+  return realpath(dir);
+}
+export async function initHome(
+  store: DesktopStateStore,
+  runtime: OllamaDesktopRuntime,
+  window: () => BrowserWindow | undefined,
+) {
+  const data = await realpath(app.getPath("userData"));
+  const root = await privateDir(path.join(data, "personal"));
+  const identity = path.join(root, "installation");
+  try {
+    await writeFile(identity, randomUUID(), { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+  const secret = await readFile(identity, "utf8");
+  const binding = await runtime.initializeHome(secret);
+  if (!binding) return;
+  const home = await privateDir(path.join(root, "work"));
+  for (const folder of ["media", "staging"]) await privateDir(path.join(root, folder));
+  const check = (candidate: string) => {
+    if (candidate !== home && overlaps(candidate, data))
+      throw Error("Escolha um projeto fora dos dados privados do Companion.");
+  };
+  const current = store.snapshot().workspacePath;
+  if (current && overlaps(current, data) && current !== home) await store.selectWorkspace(home);
+  const keyPath = path.join(root, "youtube.key");
+  const allowed = () => {
+    const { enabled, allowedDomains } = store.snapshot().webResearch;
+    return (
+      enabled &&
+      (!allowedDomains.length ||
+        allowedDomains.includes("youtube.com") ||
+        allowedDomains.includes("www.youtube.com"))
+    );
+  };
+  const library = new MediaLibrary(root, {
+    allowed,
+    key: async () => {
+      try {
+        return safeStorage.decryptString(await readFile(keyPath));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+          throw Error("Não foi possível ler a chave do YouTube.");
+        return undefined;
+      }
+    },
+  });
+  let importing: AbortController | undefined;
+  const pending = new Map<string, (ok: boolean) => void>();
+  const send = (q: Queue) =>
+    new Promise<boolean>((resolve) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        resolve(false);
+      }, 12000);
+      pending.set(id, (ok) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        resolve(ok);
+      });
+      window()?.webContents.send("home:control", id, q);
+    });
+  const changed = () => window()?.webContents.send("home:changed");
+  const invoke = async (
+    tool: MediaTool,
+    input: unknown,
+    id: string,
+    manual: boolean,
+  ): Promise<MediaReply> => {
+    const result = await library.invoke(tool, input, id, manual, send);
+    if (
+      !["media_search", "media_get"].includes(tool) &&
+      !["list", "get", "state"].includes((input as { action: string }).action)
+    )
+      changed();
+    return result;
+  };
+  const mediaHost: NonNullable<typeof runtime.mediaHost> = async (payload, id) => {
+    const p = payload as { tool: MediaTool; input: unknown };
+    try {
+      return await invoke(p.tool, p.input, id, false);
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Falha no catálogo." };
+    }
+  };
+  protocol.handle("companion-media", async (request) => {
+    try {
+      const url = new URL(request.url);
+      if (url.hostname !== "local" || !/^\/[a-f0-9]{64}$/.test(url.pathname)) throw Error();
+      const entry = await library.resolve(url.pathname.slice(1));
+      const headers = new Headers();
+      if (request.headers.has("range")) headers.set("range", request.headers.get("range")!);
+      const res = await net.fetch(pathToFileURL(entry.file).href, { headers, signal: request.signal });
+      const out = new Headers(res.headers);
+      out.set("Content-Type", entry.mime);
+      return new Response(res.body, { status: res.status, headers: out });
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  });
+  ipcMain.handle("home:request", async (event, operation: string, args: Record<string, any> = {}) => {
+    const win = window();
+    const valid = () =>
+      win &&
+      !win.isDestroyed() &&
+      event.sender === win.webContents &&
+      event.senderFrame === event.sender.mainFrame;
+    if (!valid()) throw Error("Janela não autorizada.");
+    const ws = store.snapshot().workspacePath;
+    const fresh = () => {
+      if (!valid() || ws !== store.snapshot().workspacePath) throw Error("O workspace mudou.");
+    };
+    const id = String(args.id ?? "");
+    switch (operation) {
+      case "control-result":
+        pending.get(id)?.(args.ok === true);
+        return;
+      case "position": {
+        const q = library.queue();
+        if (q.ids[q.index] === id && Number.isFinite(args.position) && args.position >= 0) {
+          q.position = args.position;
+          if (args.stopped === true) {
+            q.playing = false;
+            q.revision++;
+            changed();
+          }
+          library.persist(q);
+        }
+        return;
+      }
+      case "clear-queue": {
+        const q = library.queue();
+        if (q.playing && !(await send({ ...q, playing: false }))) throw Error("Aguarde o player.");
+        if (library.queue().revision !== q.revision) throw Error("A fila mudou.");
+        library.persist({ ids: [], revision: q.revision + 1, position: 0, index: 0, playing: false });
+        changed();
+        return;
+      }
+      case "profile": {
+        const page = await runtime.personalMemory(homeQuery.parse(args));
+        fresh();
+        return page;
+      }
+      case "edit": {
+        const edit = homeEdit.parse(args);
+        if (edit.action === "delete") {
+          const answer = await dialog.showMessageBox(win!, {
+            message: "Apagar esta lembrança pessoal?",
+            buttons: ["Cancelar", "Apagar"],
+            cancelId: 0,
+          });
+          if (answer.response !== 1) return;
+        }
+        fresh();
+        return runtime.editPersonalMemory(edit);
+      }
+      case "key": {
+        if (typeof args.key !== "string" || args.key.length > 256) throw Error("Chave inválida.");
+        if (!args.key) {
+          await unlink(keyPath).catch((e: NodeJS.ErrnoException) => {
+            if (e.code !== "ENOENT") throw e;
+          });
+          return;
+        }
+        if (
+          !safeStorage.isEncryptionAvailable() ||
+          (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")
+        )
+          throw Error("Cofre de credenciais indisponível.");
+        return writeFile(keyPath, safeStorage.encryptString(args.key), { mode: 0o600 });
+      }
+      case "cancel-import":
+        importing?.abort();
+        return;
+      case "import": {
+        if (importing) throw Error("Uma importação está em andamento.");
+        const controller = (importing = new AbortController());
+        try {
+          const selected = await dialog.showOpenDialog(win!, {
+            properties: args.folder ? ["openDirectory"] : id ? ["openFile"] : ["openFile", "multiSelections"],
+          });
+          if (selected.canceled) return;
+          fresh();
+          if (id)
+            return await library.importLocal(
+              selected.filePaths[0]!,
+              "link",
+              controller.signal,
+              undefined,
+              id,
+            );
+          return await library.importSelection(
+            selected.filePaths,
+            args.link ? "link" : "copy",
+            controller.signal,
+            (text) => win?.webContents.send("home:progress", text),
+          );
+        } finally {
+          importing = undefined;
+          changed();
+        }
+      }
+      case "remove": {
+        const erase = args.erase === true;
+        const answer = await dialog.showMessageBox(win!, {
+          message: erase ? "Apagar a cópia da Home e remover do catálogo?" : "Remover do catálogo?",
+          detail: "O arquivo original será preservado.",
+          buttons: ["Cancelar", "Remover"],
+          cancelId: 0,
+        });
+        if (answer.response === 1) {
+          fresh();
+          await library.remove(id, erase);
+          changed();
+        }
+        return;
+      }
+      case "external": {
+        if (!allowed() || !/^yt-[\w-]{11}$/.test(id)) throw Error("Ative a Web para abrir este vídeo.");
+        return shell.openExternal("https://www.youtube.com/watch?v=" + id.slice(3));
+      }
+      case "tool": {
+        const result = await invoke(args.tool, args.input, randomUUID(), true);
+        fresh();
+        return result;
+      }
+      default:
+        throw Error("Pedido inválido.");
+    }
+  });
+  await store.initializeHome(home, binding.pending);
+  runtime.activateHome(secret, mediaHost);
+  return {
+    home,
+    check,
+    resetPlayer() {
+      const q = library.queue();
+      if (q.playing) library.persist({ ...q, playing: false, revision: q.revision + 1 });
+      for (const resolve of pending.values()) resolve(false);
+    },
+  };
+}
