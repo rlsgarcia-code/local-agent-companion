@@ -2,6 +2,10 @@ name: Draft Companion engine release
 on:
   workflow_dispatch:
     inputs:
+      desktop_pair:
+        description: Build signed Mac arm64 and Linux x64 candidates without drafting a release
+        type: boolean
+        default: false
       mac_candidate:
         description: Build only the native Mac candidate on macOS 26, without drafting a release
         type: boolean
@@ -19,7 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(inputs.mac_candidate &&
+          ${{ fromJSON(inputs.desktop_pair &&
+          '[{"runner":"macos-26","target":"darwin-arm64"},{"runner":"ubuntu-24.04","target":"linux-x64"}]' ||
+          inputs.mac_candidate &&
           '[{"runner":"macos-26","target":"darwin-arm64"}]' ||
           '[{"runner":"ubuntu-24.04","target":"linux-x64"},
             {"runner":"ubuntu-24.04-arm","target":"linux-arm64"},
@@ -114,7 +120,7 @@ jobs:
             release/desktop/*.manifest.sig
           if-no-files-found: error
   draft:
-    if: github.ref == 'refs/heads/main' && !inputs.mac_candidate
+    if: github.ref == 'refs/heads/main' && !inputs.mac_candidate && !inputs.desktop_pair
     needs: engine
     runs-on: ubuntu-24.04
     permissions:

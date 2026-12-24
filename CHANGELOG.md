@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.10
+
+- Desktop Home, hierarchical personal memory and the local media library use engine and SDK 1.1.10.
+- Detach the player, keep it on top or switch to compact mode without restarting the playing item.
+- On first launch, legacy conversations without a workspace are removed from local history. Linked projects and unresolved runs are preserved. Back up desktop state before activation.
+
 ## 0.13.9
 
 - Desktop engine 1.1.9 distinguishes answers, file inspection and web research from independent executable checks. Both agent runtimes review conflicting validation requirements before selecting tools.
