@@ -462,6 +462,7 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
   });
   ipcMain.handle("companion:set-web-research", async (_event, enabled: unknown) => {
     if (typeof enabled !== "boolean") throw new Error("Escolha explicitamente se a pesquisa web deve ficar ligada ou desligada.");
+    if (!enabled) personal?.cancelSearch();
     await setWebResearchEnabled(enabled);
     return publishSnapshot();
   });
@@ -729,6 +730,7 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
   });
   ipcMain.handle("companion:cancel", async () => {
     cancellationRequested = true;
+    personal?.cancelSearch();
     runtime.cancel();
     for (const pending of approvals.values()) pending.resolve(false);
     approvals.clear();
@@ -781,6 +783,7 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
   });
   ipcMain.handle("companion:context-external", async (_event, enabled: unknown) => {
     if (typeof enabled !== "boolean") throw new Error("Permissão de internet inválida.");
+    if (!enabled) personal?.cancelSearch();
     return contextBrowser.setExternalAccess(enabled);
   });
   ipcMain.handle("companion:context-agent-control", async (_event, enabled: unknown) => {

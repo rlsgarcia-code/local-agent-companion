@@ -255,7 +255,7 @@ export function libraryPanel(open, report) {
       selected.clear();
       checked();
       results.replaceChildren();
-      status.textContent = "Consultando…";
+      status.textContent = source.value === "youtube" ? "Aguardando a pesquisa no navegador…" : "Consultando…";
       const chosen = collectionId ?? list.value;
       const current = await tool("media_collection", { action: "list" });
       if (id !== generation) return;
@@ -462,7 +462,7 @@ export function libraryPanel(open, report) {
     results.replaceChildren();
     generation++;
     if (source.value === "library") return load();
-    status.textContent = "Pesquise por tema para guardar links do YouTube.";
+    status.textContent = "Pesquise por tema. Confirme a consulta para abrir o YouTube no navegador.";
   });
   click("home-import", async () => {
     $("home-cancel").hidden = false;
@@ -478,15 +478,6 @@ export function libraryPanel(open, report) {
     }
   });
   click("home-cancel", () => request("cancel-import"));
-  $("youtube-key").onsubmit = run(async () => {
-    await request("key", { key: $("home-key").value.trim() });
-    $("home-key").value = "";
-    status.textContent = "Chave atualizada.";
-  });
-  click("home-key-clear", async () => {
-    await request("key", { key: "" });
-    status.textContent = "Chave removida.";
-  });
   click("home-save", async () => {
     const result = await tool("media_import", { sourceIds: [...selected.keys()], mode: "reference" });
     reset();

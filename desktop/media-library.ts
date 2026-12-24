@@ -1,3 +1,4 @@
+import type { VideoReference } from "./youtube-results";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, constants } from "node:fs";
@@ -91,7 +92,10 @@ export function overlaps(a: string, b: string) {
   const inside = (p: string, q: string) => p === q || p.startsWith(q.endsWith(path.sep) ? q : q + path.sep);
   return inside(a, b) || inside(b, a);
 }
-type WebOptions = { key: () => Promise<string | undefined>; allowed: () => boolean; fetch?: typeof fetch };
+type WebOptions = {
+  allowed: () => boolean;
+  search: (query:string) => Promise<VideoReference[]>;
+};
 export class MediaLibrary {
   private db: DatabaseSync;
   private candidates = new Map<string, Item>();
@@ -306,61 +310,34 @@ export class MediaLibrary {
     if (erase && entry.file && path.dirname(entry.file) === path.join(this.root, "media"))
       await unlink(entry.file);
   }
+  private page?: { query: string; token: string; items: Item[] };
   private async youtube(input: MediaInput<"media_search">) {
-    if (!this.web.allowed()) throw Error("Ative a Web e permita YouTube nas configurações.");
-    const key = await this.web.key();
-    if (!key) throw Error("Configure a chave da API de dados do YouTube na Biblioteca.");
-    const call = async (method: string, params: Record<string, string>) => {
-      if (!this.web.allowed()) throw Error("Acesso Web desativado.");
-      const response = await (this.web.fetch ?? fetch)(
-        "https://www.googleapis.com/youtube/v3/" + method + "?" + new URLSearchParams(params),
-        { headers: { "X-Goog-Api-Key": key }, redirect: "error", signal: AbortSignal.timeout(15000) },
-      );
-      if (!response.ok)
-        throw Error(
-          response.status === 403 ? "Confira a chave e a cota do YouTube." : "YouTube indisponível.",
-        );
-      return (await response.json()) as {
-        nextPageToken?: string;
-        items?: Array<{
-          id: string | { videoId: string };
-          snippet?: { title: string; channelTitle: string };
-          contentDetails?: { duration: string };
-        }>;
-      };
-    };
-    const result = await call("search", {
-      part: "snippet",
-      type: "video",
-      maxResults: "10",
-      q: input.query,
-      ...(input.cursor ? { pageToken: input.cursor } : {}),
-    });
-    const ids = (result.items ?? [])
-      .map((r) => (typeof r.id === "object" ? r.id.videoId : ""))
-      .filter((id) => /^[\w-]{11}$/.test(id));
-    const details = ids.length
-      ? await call("videos", { part: "snippet,contentDetails", id: ids.join(",") })
-      : {};
-    const items: Item[] = [];
-    for (const r of details.items ?? []) {
-      if (!r.snippet || typeof r.id !== "string" || !ids.includes(r.id)) continue;
-      const item: Item = {
-        id: "yt-" + r.id,
-        type: "link",
-        mode: "reference",
-        title: r.snippet.title.slice(0, 120),
-        artist: r.snippet.channelTitle.slice(0, 120),
+    if (!this.web.allowed()) throw Error("O YouTube não está nos domínios permitidos da Web.");
+    let items: Item[];
+    if (input.cursor) {
+      if (!this.page || input.cursor !== this.page.token || input.query !== this.page.query)
+        throw Error("Pesquisa expirada. Pesquise novamente.");
+      items = this.page.items;
+    } else {
+      const rows = await this.web.search(input.query);
+      if (!this.web.allowed()) throw Error("Acesso Web revogado.");
+      items = rows.map(r => ({
+        id: "yt-" + r.id, type: "link", mode: "reference", title: r.title, artist: r.artist,
         url: "https://www.youtube.com/watch?v=" + r.id,
-        duration: r.contentDetails?.duration,
-        revision: 1,
-        expires: Date.now() + 30 * 86400000,
-      };
-      items.push(item);
+        duration: r.duration, revision: 1, expires: Date.now() + 30 * 86400000,
+      }));
+    }
+    const current = items.slice(0,10);
+    this.page = items.length > 10 ? {query:input.query, items:items.slice(10), token:randomUUID()} : undefined;
+    for (const item of current) {
       this.candidates.set(item.id, item);
       if (this.candidates.size > 300) this.candidates.delete(this.candidates.keys().next().value!);
     }
-    return ok({ items, next: result.nextPageToken }, items.length + " resultados no YouTube");
+    return ok({ items: current, next: this.page?.token }, current.length + " resultados no YouTube");
+  }
+  clearSearch() {
+    this.page = undefined;
+    this.candidates.clear();
   }
   private saveCollection(c: Collection) {
     this.db.prepare("INSERT OR REPLACE INTO collections VALUES(?,?)").run(c.id, JSON.stringify(c));

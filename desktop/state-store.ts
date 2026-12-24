@@ -108,6 +108,11 @@ export class DesktopStateStore {
     });
   }
 
+  public mediaPolicy() {
+    const { activeThreadId, workspacePath, webResearch } = this.state;
+    return { activeThreadId, workspacePath, webResearch };
+  }
+
   public activeThread(): DesktopThread {
     return this.thread(this.state.activeThreadId);
   }

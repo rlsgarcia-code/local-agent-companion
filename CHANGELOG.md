@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.11
+
+- Discover public video references with a one-search browser grant and no YouTube API key.
+- Align planning, evidence review and read-only execution for media discovery in both agents. Engine and SDK 1.1.11.
+
 ## 0.13.10
 
 - Desktop Home, hierarchical personal memory and the local media library use engine and SDK 1.1.10.

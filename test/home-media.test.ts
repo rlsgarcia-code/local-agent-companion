@@ -1,3 +1,4 @@
+import { references, resultsURL, searchResource } from "../desktop/youtube-results";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
@@ -113,7 +114,7 @@ test("offline catalog streams data, preserves originals, distinguishes duplicate
   const dir = await fixture(t),
     root = path.join(dir, "home");
   await mkdir(root);
-  const opts = { allowed: () => false, key: async () => undefined };
+  const opts = { allowed: () => false, search: async () => assert.fail("unexpected browser") };
   let lib = new MediaLibrary(root, opts);
   const invoke = (name: MediaTool, input: unknown) => lib.invoke(name, input, randomUUID());
   const file = path.join(dir, "test.mp4");
@@ -179,7 +180,7 @@ test("detached transport preserves duplicates, rejects stale requests and shares
   const dir = await fixture(t),
     root = path.join(dir, "catalog");
   await mkdir(root);
-  const lib = new MediaLibrary(root, { allowed: () => false, key: async () => undefined });
+  const lib = new MediaLibrary(root, { allowed: () => false, search: async () => assert.fail("unexpected browser") });
   t.after(() => lib.close());
   const file = path.join(dir, "fixture.mp4");
   await writeFile(file, "0000ftyp synthetic storage test");
@@ -220,7 +221,7 @@ test("large import, cancellation, folder traversal and unsupported files", async
     folder = path.join(dir, "files");
   await mkdir(root);
   await mkdir(folder);
-  const lib = new MediaLibrary(root, { key: async () => undefined, allowed: () => false });
+  const lib = new MediaLibrary(root, { search: async () => assert.fail("unexpected browser"), allowed: () => false });
   try {
     const file = path.join(folder, "large.webm");
     await writeFile(file, Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
@@ -239,27 +240,16 @@ test("YouTube metadata only, no writes on search, no autoplay or arbitrary sourc
   const calls: string[] = [];
   const library = new MediaLibrary(dir, {
     allowed: () => true,
-    key: async () => "fixture",
-    fetch: async (url) => {
-      calls.push(String(url));
-      const id = "0123456789a";
-      return Response.json({
-        items: [
-          String(url).includes("/search?")
-            ? { id: { videoId: id } }
-            : { id, snippet: { title: "Aula", channelTitle: "Canal" }, contentDetails: { duration: "PT1M" } },
-        ],
-      });
+    search: async query => {
+      calls.push(query);
+      return references([{href:"/watch?v=0123456789a&list=private",title:"Aula",artist:"Canal",duration:"1:00"}]);
     },
   });
   try {
-    await library.invoke("media_search", { source: "youtube", query: "aula" }, "1");
-    assert.equal(calls.length, 2);
-    assert(
-      calls.every(
-        (url) => url.startsWith("https://www.googleapis.com/youtube/v3/") && !url.includes("fixture"),
-      ),
-    );
+    const resultPage = await library.invoke("media_search", { source: "youtube", query: "aula" }, "1");
+    assert.deepEqual(calls, ["aula"]);
+    assert.match(JSON.stringify(resultPage.data), /youtube.com\/watch/);
+    assert.doesNotMatch(JSON.stringify(resultPage.data), /private/);
     assert.equal(
       (
         (await library.invoke("media_search", { source: "library", query: "" }, "2")).data as {
@@ -295,9 +285,33 @@ test("YouTube metadata only, no writes on search, no autoplay or arbitrary sourc
   }
 });
 
+test("public browser confines requests and returns unique canonical video IDs", () => {
+  const target = resultsURL("dicas & testes #1");
+  assert.equal(new URL(target).searchParams.get("search_query"), "dicas & testes #1");
+  assert.throws(() => resultsURL("  "));
+  assert(searchResource(target, "mainFrame",target));
+  assert(searchResource("https://www.youtube.com/s/player.js","script",target));
+  for (const [url,type] of [
+    ["https://www.youtube.com/watch?v=0123456789a","mainFrame"],
+    ["https://www.youtube.com/video","media"],["https://www.youtube.com/youtubei/v1/player","xhr"],
+    ["https://www.youtube.com.evil.invalid/path","script"],["http://localhost/","xhr"]
+  ] as const) assert.equal(searchResource(url,type,target),false);
+  const rows = references([
+    {href:"/watch?v=0123456789a&list=foo",title:"Aula"},
+    {href:"/watch?v=0123456789a",title:"duplicado"},
+    {href:"https://invalid.example/watch?v=1123456789a",title:"estranho"},
+    {href:"/shorts/2123456789a",title:"Curto"},
+    {href:"/watch?v=1",title:"inválido"},
+  ]);
+  assert.deepEqual(rows.map(row=>row.title), ["Aula","Curto"]);
+});
+
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["search", "create", "decline"])
+  for (const action of ["search", "discovery", "create", "decline"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
+      const discovery = action === "discovery";
+      const searching = discovery || action === "search";
+      let reviewed = false;
       const directory = await fixture(t),
         store = new Store(":memory:"),
         service = new AgentService(store, directory);
@@ -325,10 +339,10 @@ for (const agentRuntime of ["standard", "deep"])
                   content: "",
                   tool_calls: [
                     {
-                      name: action === "search" ? "media_search" : "media_collection",
+                      name: searching ? "media_search" : "media_collection",
                       args:
-                        action === "search"
-                          ? { source: "library", query: "aula" }
+                        searching
+                          ? { source: discovery ? "youtube" : "library", query: "aula" }
                           : { action: "create", kind: "fixed", title: "Aulas", members: [] },
                       id: "call01",
                       type: "tool_call",
@@ -336,7 +350,7 @@ for (const agentRuntime of ["standard", "deep"])
                   ],
                 })
               : new AIMessage(
-                  action === "search"
+                  searching
                     ? "Uma aula encontrada."
                     : action === "create"
                       ? "Coleção Aulas criada."
@@ -347,9 +361,18 @@ for (const agentRuntime of ["standard", "deep"])
       }
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
-          invoke: async () => {
+          invoke: async (messages: BaseMessage[]) => {
+            if (discovery && name === "task_contract") {
+              assert.match(JSON.stringify(messages), /media_read/);
+              return { outcome:"answer", objective:"Buscar uma aula", requiredEvidence:"none", validationCriteria:["c1"] };
+            }
+            if (discovery && name === "evidence_scope_review") {
+              assert.match(JSON.stringify(messages), /media_read/);
+              reviewed = true;
+              return { delivery:"media_read", objective:"Pesquisar aula", validationCriteria:["c1"], acceptanceCriteria:["Título e link"] };
+            }
             if (name === "task_contract")
-              return action === "search"
+              return searching
                 ? { outcome: "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
                 : { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect" };
             if (name === "completion_verdict")
@@ -402,7 +425,7 @@ for (const agentRuntime of ["standard", "deep"])
           spec: {
             thread: { id: "test", title: "test", messages: [], createdAt: 0, updatedAt: 0 },
             request:
-              (action === "search" ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -419,7 +442,7 @@ for (const agentRuntime of ["standard", "deep"])
           const waiting = (await api("host.poll")) as {
             id: string;
             kind: string;
-            payload: { tool: string };
+            payload: { tool: string; input: { source?:string } };
           }[];
           for (const w of waiting) {
             if (w.kind === "approval") {
@@ -427,7 +450,8 @@ for (const agentRuntime of ["standard", "deep"])
               await api("approvals.respond", { id: w.id, value: action !== "decline" });
               continue;
             }
-            assert.equal(w.payload.tool, action === "search" ? "media_search" : "media_collection");
+            assert.equal(w.payload.tool, searching ? "media_search" : "media_collection");
+            if (discovery) assert.equal(w.payload.input.source, "youtube");
             hosts++;
             if (action === "create") {
               service.disconnect("mac");
@@ -443,10 +467,10 @@ for (const agentRuntime of ["standard", "deep"])
               value: {
                 ok: true,
                 data:
-                  action === "search"
+                  searching
                     ? { items: [{ title: "Aula" }] }
                     : { id: "123", title: "Aulas", members: [], revision: 1 },
-                detail: action === "search" ? "Aula encontrada" : "Coleção criada",
+                detail: searching ? "Aula encontrada" : "Coleção criada",
               },
             });
           }
@@ -461,7 +485,8 @@ for (const agentRuntime of ["standard", "deep"])
             break;
           await new Promise((r) => setTimeout(r, 10));
         }
-        assert.equal(approvals, action === "search" ? 0 : 1);
+        assert.equal(reviewed, discovery);
+        assert.equal(approvals, searching ? 0 : 1);
         assert.equal(hosts, action === "decline" ? 0 : 1);
         assert.equal(store.run(reg, run.id).state, "completed");
         if (action === "decline") return;

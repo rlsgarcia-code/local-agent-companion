@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from "electron";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile, readFile, realpath, lstat, chmod, unlink } from "node:fs/promises";
+import { mkdir, writeFile, readFile, realpath, lstat, chmod } from "node:fs/promises";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { MediaLibrary, overlaps, type Queue } from "./media-library";
+import { MediaBrowser } from "./media-browser";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
@@ -43,26 +44,22 @@ export async function initHome(
   };
   const current = store.snapshot().workspacePath;
   if (current && overlaps(current, data) && current !== home) await store.selectWorkspace(home);
-  const keyPath = path.join(root, "youtube.key");
+  const browser = new MediaBrowser();
   const allowed = () => {
-    const { enabled, allowedDomains } = store.snapshot().webResearch;
-    return (
-      enabled &&
-      (!allowedDomains.length ||
-        allowedDomains.includes("youtube.com") ||
-        allowedDomains.includes("www.youtube.com"))
-    );
+    const { allowedDomains } = store.mediaPolicy().webResearch;
+    return !allowedDomains.length || allowedDomains.includes("youtube.com") || allowedDomains.includes("www.youtube.com");
   };
   const library = new MediaLibrary(root, {
     allowed,
-    key: async () => {
-      try {
-        return safeStorage.decryptString(await readFile(keyPath));
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-          throw Error("Não foi possível ler a chave do YouTube.");
-        return undefined;
-      }
+    search: async query => {
+      const owner = window();
+      if (!owner) throw Error("Abra a janela do Companion para pesquisar.");
+      const before = store.mediaPolicy();
+      return browser.search(owner, query, () => {
+        const current = store.mediaPolicy();
+        return current.activeThreadId === before.activeThreadId && current.workspacePath === before.workspacePath &&
+          (!before.webResearch.enabled || current.webResearch.enabled) && allowed();
+      });
     },
   });
   let importing: AbortController | undefined;
@@ -134,9 +131,9 @@ export async function initHome(
     // Playback ticks have no workspace data. Avoid cloning the entire conversation
     // store on every timeupdate or while dragging the volume slider.
     if (operation === "meter") return deck.time(args);
-    const ws = store.snapshot().workspacePath;
+    const ws = store.mediaPolicy().workspacePath;
     const fresh = () => {
-      if (!valid() || ws !== store.snapshot().workspacePath) throw Error("O workspace mudou.");
+      if (!valid() || ws !== store.mediaPolicy().workspacePath) throw Error("O workspace mudou.");
     };
     const id = String(args.id ?? "");
     switch (operation) {
@@ -185,21 +182,6 @@ export async function initHome(
         fresh();
         return runtime.editPersonalMemory(edit);
       }
-      case "key": {
-        if (typeof args.key !== "string" || args.key.length > 256) throw Error("Chave inválida.");
-        if (!args.key) {
-          await unlink(keyPath).catch((e: NodeJS.ErrnoException) => {
-            if (e.code !== "ENOENT") throw e;
-          });
-          return;
-        }
-        if (
-          !safeStorage.isEncryptionAvailable() ||
-          (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")
-        )
-          throw Error("Cofre de credenciais indisponível.");
-        return writeFile(keyPath, safeStorage.encryptString(args.key), { mode: 0o600 });
-      }
       case "cancel-import":
         importing?.abort();
         return;
@@ -247,7 +229,17 @@ export async function initHome(
         return;
       }
       case "external": {
-        if (!allowed() || !/^yt-[\w-]{11}$/.test(id)) throw Error("Ative a Web para abrir este vídeo.");
+        if (!allowed() || !/^yt-[\w-]{11}$/.test(id)) throw Error("Vídeo indisponível ou domínio não permitido.");
+        if (!store.mediaPolicy().webResearch.enabled) {
+          const consent = await dialog.showMessageBox(win!, {
+            message: "Abrir este link no navegador externo?",
+            detail: "www.youtube.com · Somente este vídeo. A pesquisa Web continuará desligada.",
+            buttons: ["Abrir link", "Cancelar"], cancelId: 1, defaultId: 1,
+          });
+          if (consent.response !== 0) return;
+          fresh();
+          if (!allowed()) throw Error("Domínio não permitido.");
+        }
         return shell.openExternal("https://www.youtube.com/watch?v=" + id.slice(3));
       }
       case "tool": {
@@ -264,7 +256,10 @@ export async function initHome(
   return {
     home,
     check,
+    cancelSearch() { browser.cancel(); library.clearSearch(); },
     resetPlayer() {
+      browser.cancel();
+      library.clearSearch();
       deck.close();
       const q = library.queue();
       if (q.playing) library.persist({ ...q, playing: false, revision: q.revision + 1 });

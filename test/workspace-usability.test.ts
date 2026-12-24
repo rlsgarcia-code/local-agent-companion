@@ -611,7 +611,7 @@ for (const agentRuntime of ["standard", "deep"] as const) {
           };
           assert.equal(name, "evidence_scope_review");
           assert.doesNotMatch(JSON.stringify(messages), /invented fact|incorrect hypothesis/);
-          return { delivery, objective: "Identify a material", validationCriteria: [], acceptanceCriteria: ["Explain uncertainty"] };
+          return { delivery, objective: "Identify a material", validationCriteria: delivery === "independent_check" ? [] : ["c1"], acceptanceCriteria: ["Explain uncertainty"] };
         },
       }) };
       t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);

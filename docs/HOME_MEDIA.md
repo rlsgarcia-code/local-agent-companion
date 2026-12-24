@@ -34,13 +34,28 @@ sobre o acervo. A fila é independente das coleções e volta pausada ao reabrir
 Para excluir um arquivo gerenciado, retire-o da fila e selecione Apagar cópia.
 Remover apenas desfaz o cadastro e pode deixar a cópia em disco.
 
-Para pesquisar vídeos, habilite Web, permita YouTube caso haja uma lista de
-domínios e salve uma chave da API de dados do YouTube em Importação e fontes.
-A chave fica cifrada pelo desktop com safeStorage, separada da chave de modelo.
-Buscas consultam metadados. Guardar cria referências que abrem na origem.
+Em Biblioteca → YouTube, digite a consulta e escolha **Pesquisar uma vez**.
+Também é possível pedir ao agente que encontre gravações ou vídeos. A confirmação
+mostra a consulta antes de sair do computador. Só vale para www.youtube.com e
+não ativa a pesquisa geral nem o controle das abas. A lista de domínios segue
+valendo. O navegador abre uma janela isolada e lê os títulos, canais, durações
+e links públicos exibidos. Não exige chave. Guardar salva referências.
 Metadados temporários expiram em 30 dias e são descartados ao iniciar ou
 consultar o catálogo. Para material próprio, use arquivos locais exportados.
 Não há download externo de mídia nem integração com youtube-dl nesta versão.
+
+## Revisão e pesquisa por navegador
+
+Base db39a2c, branch feat/home-media no checkout home-media. O objetivo do
+bloco companion-macos e do engine é integrar a descoberta pública à mesma
+ferramenta media_search da Biblioteca e ao fluxo de revisão dos dois agentes.
+A interpretação e a revisão de evidências distinguem media_read das alterações
+media_effect e dos testes independentes. Critérios extras de uma resposta
+escrita não autorizam comandos. A ponte da Home mantém seus recibos e escopo.
+A pesquisa não usa abas com login, perfil pessoal, reprodução ou downloads.
+O desktop pede consentimento para cada consulta e respeita os domínios
+permitidos. Cancelamento, desafio ou indisponibilidade não contam como leitura.
+Não há migração de credenciais. Chaves antigas permanecem inativas no disco.
 
 ## Contratos e recuperação
 

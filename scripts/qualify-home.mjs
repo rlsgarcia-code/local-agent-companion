@@ -44,10 +44,16 @@ try {
   await page.fill('#home-form input[name="title"]', "Entrevistas");
   await page.click("#home-form button:last-child");
   await page.waitForFunction(() => document.querySelector("#home-list").options.length === 2);
+  await app.evaluate(({dialog}) => {
+    dialog.showMessageBox = async (_owner,options) => {
+      if (options.buttons?.[0] !== "Pesquisar uma vez") throw Error("Unexpected prompt");
+      return {response:1,checkboxChecked:false};
+    };
+  });
   await page.selectOption("#home-source", "youtube");
   await page.fill("#home-query", "Conferência");
   await page.click("#home-search button");
-  await page.waitForFunction(() => /Web|chave/.test(document.querySelector("#home-status").textContent));
+  await page.waitForFunction(() => /cancelada/.test(document.querySelector("#home-status").textContent));
   await page.selectOption("#home-source", "library");
   const videos = [
     "Noite em São Paulo",
