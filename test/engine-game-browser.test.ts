@@ -66,9 +66,12 @@ test("interactive preview uses immutable blobs in a disposable browser, blocks o
   }finally{await preview?.close();canary.closeAllConnections();await new Promise<void>((resolve)=>canary.close(()=>resolve()));await f.close();}
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
-async function settled(client: AgentClient, id: string): Promise<import("../packages/contracts/src/game-production").GameProductionJob> {
-  for (let i = 0; i < 1000; i++) {
+async function settled(client: AgentClient, id: string, timeoutMs = 40_000): Promise<import("../packages/contracts/src/game-production").GameProductionJob> {
+  const deadline = performance.now() + timeoutMs;
+  let lastState: string | undefined;
+  do {
     const job = await client.getGameProduction(id);
+    lastState = job.state;
     if (!["queued", "running", "cancelling"].includes(job.state)) {
       const directory = fixtureDirectories.get(client);
       if (job.state === "awaiting_reconciliation" && directory && /^[a-zA-Z0-9_-]{1,128}$/.test(job.id)) {
@@ -82,13 +85,13 @@ async function settled(client: AgentClient, id: string): Promise<import("../pack
       return job;
     }
     await tick();
-  }
-  throw new Error("Browser collection did not settle");
+  } while (performance.now() < deadline);
+  throw new Error(`Browser collection did not settle within ${timeoutMs} ms (last state: ${lastState}).`);
 }
-async function fixture() {
+async function fixture(workerPath?: string) {
   const directory = await mkdtemp(path.join(tmpdir(), "game-browser-")), store = new Store(path.join(directory, "state.sqlite"));
   const credential = await createClientCredential(directory, reg); store.register(credential);
-  const collector = await createBrowserGameCollector({ stateDirectory: directory });
+  const collector = await createBrowserGameCollector({ stateDirectory: directory, workerPath });
   assert.equal(collector.projectGuide, gameBrowserTestGuide);
   assert.equal(collector.testSuiteFormat, "browser-v1");
   const identity = await ensureIdentity(directory), service = new AgentService(store, directory, undefined, {}, { gameAdapters: createWebGameAdapters(path.resolve("packages/adapter-game-web/runtimes")), gameCollectors: [collector] });
@@ -227,12 +230,15 @@ test("browser network isolation blocks another loopback service and missing pack
 });
 
 test("the actual Babylon runtime renders through the same collector without a real HTTP listener", async (t) => {
-  const f = await fixture();
+  const hostedIntelMac = process.platform === "darwin" && process.arch === "x64" && process.env.GITHUB_ACTIONS === "true";
+  const worker = hostedIntelMac ? path.join(__dirname, "fixtures", "hosted-intel-browser-worker.js") : undefined;
+  const f = await fixture(worker);
   try {
     if (!(await f.collector.probe!(reg)).available) { t.skip("Qualified Chromium browser unavailable"); return; }
     const { job } = await build(f, webFixture("babylon"), "babylon", "babylon");
     const validation = await f.client.startGameValidation("babylon-observation", job.id, f.collector.id);
-    const result = await settled(f.client, validation.id); assert.equal(result.state, "completed", result.error);
+    // Allow the collector's 120-second deadline plus worker startup and shutdown on hosted runners.
+    const result = await settled(f.client, validation.id, 150_000); assert.equal(result.state, "completed", result.error);
     const reports = await f.client.getGameReports(job.id);
     assert.equal(reports[0]!.checks.find((check) => check.id === "boots")!.status, "passed");
     assert.equal(reports[0]!.environment.scope, "automated");
