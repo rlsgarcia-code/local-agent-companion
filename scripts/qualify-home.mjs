@@ -49,27 +49,105 @@ try {
   await page.click("#home-search button");
   await page.waitForFunction(() => /Web|chave/.test(document.querySelector("#home-status").textContent));
   await page.selectOption("#home-source", "library");
-  const video = path.join(root, "Teste.webm");
-  execFileSync("ffmpeg", [
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "color=c=navy:s=160x90:r=5:d=30",
-    "-an",
-    "-c:v",
-    "libvpx",
-    video,
-  ]);
-  await app.evaluate(({ dialog }, file) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-  }, video);
+  const videos = [
+    "Noite em São Paulo",
+    "Luz de inverno",
+    "Horizonte azul",
+    "Depois da chuva",
+    "Fim de tarde",
+  ].map((title) => path.join(root, title + ".webm"));
+  for (const [i, video] of videos.entries())
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=" + ["navy", "teal", "indigo", "purple", "blue"][i] + ":s=160x90:r=5:d=30",
+      "-an",
+      "-c:v",
+      "libvpx",
+      video,
+    ]);
+  await app.evaluate(({ dialog }, files) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
+  }, videos);
   await page.click("#home-import");
   await page.waitForSelector(".home-item");
-  await page.click(".home-item button[title^=Reproduzir]");
+  await page.waitForFunction(() => document.querySelectorAll(".home-item").length === 5);
+  await page.locator(".home-item button[title^=Reproduzir]").first().click();
   await page.waitForFunction(() => document.querySelector("#home-video").currentTime > 0.1);
   await page.waitForFunction(() => document.querySelector("#home-play").textContent === "Pausar");
+  await page.waitForFunction(() => document.querySelectorAll(".home-item").length === 5);
+  for (let i = 1; i < 5; i++) await page.locator(".home-item input").nth(i).check();
+  await page.click("#home-enqueue");
+  await page.waitForFunction(() => document.querySelector("#home-now").textContent.startsWith("1/5"));
+  const floating = app.waitForEvent("window");
+  await page.click("#home-detach");
+  const deck = await floating;
+  deck.setDefaultTimeout(6000);
+  await deck.waitForSelector("body.playing");
+  assert.equal(await deck.evaluate(() => typeof window.companion), "undefined");
+  await deck.click("#next");
+  await deck.waitForFunction(() => document.querySelector("#track").textContent.startsWith("02"));
+  await deck.click("#prev");
+  await deck.waitForFunction(() => document.querySelector("#track").textContent.startsWith("01"));
+  assert.equal(await deck.locator("#title").textContent(), "Fim de tarde");
+  await deck.click("#pin");
+  await deck.waitForSelector("#pin[aria-pressed=true]");
+  assert.equal(
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isAlwaysOnTop())),
+    true,
+  );
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith("/index.html")).minimize());
+  await deck.click("#pause");
+  await page.waitForFunction(() => document.querySelector("#home-video").paused);
+  await deck.waitForSelector("body:not(.playing)");
+  await deck.locator("#volume").evaluate((el) => {
+    el.value = 37;
+    el.dispatchEvent(new Event("input"));
+  });
+  await page.waitForFunction(() => document.querySelector("#home-video").volume === 0.37);
+  await deck.locator("#seek").evaluate((el) => {
+    el.value = 9;
+    el.dispatchEvent(new Event("change"));
+  });
+  await page.waitForFunction(() => document.querySelector("#home-video").currentTime === 9);
+  await deck.click("#loop");
+  await page.waitForFunction(() => document.querySelector("#home-video").loop);
+  await deck.click("#play");
+  await page.waitForFunction(() => document.querySelector("#home-video").currentTime > 9.1);
+  await deck.click("#library");
+  await page.waitForFunction(()=>document.visibilityState==="visible");
+  await deck.click("#list");
+  await deck.waitForSelector("#tracks button");
+  await deck.screenshot({ path: ".cache/player.png", scale: "css" });
+  await deck.click("#compact");
+  await deck.waitForSelector("body.compact");
+  await deck.screenshot({ path: ".cache/compact.png", scale: "css" });
+  await deck.click("#compact");
+  await deck.locator("#tracks button").nth(3).click();
+  await deck.waitForFunction(() => document.querySelector("#track").textContent.startsWith("04"));
+  await deck.click("#stop");
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#home-video").paused && document.querySelector("#home-video").currentTime === 0,
+  );
+  await deck.click("#play");
+  await page.waitForFunction(() => document.querySelector("#home-video").currentTime > 0.2);
+  const before = await page.locator("#home-video").evaluate((v) => v.currentTime);
+  const closed = deck.waitForEvent("close");
+  await deck.click("#close");
+  await closed;
+  await page.waitForFunction(
+    (t) =>
+      document.querySelector("#home-video").currentTime > t && !document.querySelector("#home-video").paused,
+    before,
+  );
+  assert.equal(await page.locator("#home-volume").inputValue(), "37");
+  assert.equal(await page.locator("#home-loop").getAttribute("aria-pressed"), "true");
+  await page.click("#home-loop");
+  assert.equal(await page.locator("#home-video").evaluate((v) => v.loop), false);
   await page.click("#home-play");
   await page.waitForFunction(() => document.querySelector("#home-video").paused);
   await page.screenshot({ path: ".cache/home.png", scale: "css" });
@@ -82,10 +160,20 @@ try {
   await page.click("#workspace-button");
   await page.waitForFunction(() => document.querySelector("#workspace-label").textContent === "project");
   assert.equal((await page.evaluate(() => window.companion.snapshot())).threads[0].id, "project");
-  assert.match(await page.locator("#mini-open").innerText(), /Teste/);
+  assert.match(await page.locator("#mini-open").innerText(), /Luz de inverno/);
+  const reopening = app.waitForEvent("window");
+  await page.click("#mini-detach");
+  const second = await reopening;
+  await second.waitForFunction(() => document.querySelector("#track").textContent.startsWith("04"));
+  await second.click("#play");
+  await second.waitForSelector("body.playing");
   await page.click("#select-home");
   await page.waitForFunction(() => document.querySelector("#workspace-label").textContent === "Home");
   assert.equal((await page.evaluate(() => window.companion.snapshot())).activeThreadId, state.activeThreadId);
+  await second.waitForSelector("body.playing");
+  await second.click("#pause");
+  await page.waitForFunction(() => document.querySelector("#home-video").paused);
+  await second.click("#close");
   console.log("HOME_ELECTRON_OK");
 } finally {
   await app.close();

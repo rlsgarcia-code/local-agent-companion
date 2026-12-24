@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'"
+    />
+    <title>Companion Player</title>
+    <link rel="stylesheet" href="player.css" />
+    <script defer src="player.js"></script>
+  </head>
+  <body>
+    <header>
+      <svg class="mark" viewBox="0 0 20 16" aria-hidden="true">
+        <path d="M1 9h3l2-6 3 11 3-13 3 10 2-4h2" fill="none" stroke="currentColor" stroke-width="2" />
+      </svg>
+      <b>Companion <em>Player</em></b
+      ><i class="grille"></i>
+      <button id="pin" title="Sempre à frente" aria-label="Sempre à frente" aria-pressed="false">
+        <svg viewBox="0 0 16 16">
+          <path d="M5 1h6l-1 2v4l3 3H3l3-3V3zM8 10v5" fill="none" stroke="currentColor" stroke-width="1.5" />
+        </svg>
+      </button>
+      <button id="compact" title="Modo compacto" aria-label="Modo compacto" aria-pressed="false">
+        <svg viewBox="0 0 16 16"><path d="M2 10h12v2H2z" /></svg>
+      </button>
+      <button id="close" title="Reencaixar no Companion" aria-label="Reencaixar no Companion">
+        <svg viewBox="0 0 16 16">
+          <path d="M3 3l10 10M3 13L13 3" fill="none" stroke="currentColor" stroke-width="2" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <div class="glass">
+        <div class="counter">
+          <div class="digits"><span id="indicator">Ⅱ</span><time id="clock">00:00</time></div>
+          <div class="tape" aria-hidden="true"><span></span><i></i><span></span></div>
+        </div>
+        <div class="info">
+          <div class="labels"><span id="state">EM PAUSA</span><span id="track"></span></div>
+          <strong id="title">Fila vazia</strong>
+          <small id="artist"></small>
+        </div>
+      </div>
+      <div class="timeline">
+        <input
+          id="seek"
+          type="range"
+          min="0"
+          max="1"
+          value="0"
+          step="0.1"
+          aria-label="Posição da faixa"
+        /><time id="duration">--:--</time>
+      </div>
+      <div class="aux">
+        <button id="mute" aria-label="Silenciar" title="Silenciar">
+          <svg viewBox="0 0 20 16">
+            <path d="M2 6h4l5-4v12l-5-4H2z" />
+            <path d="M13 5q3 3 0 6m3-9q5 6 0 12" fill="none" stroke="currentColor" stroke-width="1.5" />
+          </svg>
+        </button>
+        <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume" /><output
+          id="level"
+          for="volume"
+          >100%</output
+        >
+        <button id="loop" aria-label="Repetir faixa" title="Repetir faixa" aria-pressed="false">
+          <i></i>REPETIR
+        </button>
+        <button id="list" aria-expanded="false" aria-controls="playlist"><i></i>FILA</button>
+      </div>
+      <div class="transport">
+        <button id="prev" title="Anterior" aria-label="Anterior">
+          <svg viewBox="0 0 20 16"><path d="M3 2h2v12H3zm3 6 11-6v12z" /></svg>
+        </button>
+        <button id="play" title="Reproduzir" aria-label="Reproduzir">
+          <svg viewBox="0 0 20 16"><path d="M5 1l12 7-12 7z" /></svg>
+        </button>
+        <button id="pause" title="Pausar" aria-label="Pausar">
+          <svg viewBox="0 0 20 16"><path d="M4 2h4v12H4zm8 0h4v12h-4z" /></svg>
+        </button>
+        <button id="stop" title="Parar" aria-label="Parar">
+          <svg viewBox="0 0 20 16"><path d="M4 2h12v12H4z" /></svg>
+        </button>
+        <button id="next" title="Próxima" aria-label="Próxima">
+          <svg viewBox="0 0 20 16"><path d="M15 2h2v12h-2zm-1 6L3 2v12z" /></svg>
+        </button>
+        <button id="library" title="Abrir biblioteca de mídia">
+          <svg viewBox="0 0 18 16"><path d="M1 2h2v12H1zm4 0h2v12H5zm4 1 2-1 5 11-2 1z" /></svg>Biblioteca
+        </button>
+      </div>
+    </main>
+    <section id="playlist" hidden>
+      <div class="list-title">FILA DE REPRODUÇÃO <i class="grille"></i><span id="count"></span></div>
+      <div id="tracks"></div>
+    </section>
+    <div id="error" role="alert" hidden></div>
+  </body>
+</html>

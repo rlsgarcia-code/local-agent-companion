@@ -77,6 +77,7 @@ const [mainBuild, rendererBuild] = await Promise.all([
   })
 ]);
 await esbuild.build({entryPoints:["desktop/game-studio-preload.ts"],outfile:path.join(output,"game-studio-preload.cjs"),bundle:true,platform:"node",format:"cjs",target:"node22",external:["electron"]});
+await esbuild.build({entryPoints:["desktop/player-preload.ts"],outfile:path.join(output,"player-preload.cjs"),bundle:true,platform:"node",format:"cjs",target:"node22",external:["electron"]});
 const inputs = Object.keys(mainBuild.metafile.inputs);
 if (!inputs.some((name) => name.includes("release/sdk/typescript/client-ts/src/bootstrap.cjs"))) {
   throw new Error("The Mac client did not consume the packaged Companion SDK.");
@@ -93,7 +94,7 @@ await cp("node_modules/playwright-core",path.join(output,"node_modules/playwrigh
 await cp("packages/game-studio-ui",path.join(output,"game-studio"),{recursive:true});
 await copyGameModelRuntime(path.join(output,"game-model-runtime"));
 
-for (const file of ["index.html", "styles.css"])
+for (const file of ["index.html", "styles.css", "player.html", "player.css", "player.js"])
   await copyFile(path.join("desktop", "renderer", file), path.join(output, "renderer", file));
 await cp("ops/searxng", path.join(output, "ops", "searxng"), { recursive: true });
 await copyFile("desktop/assets/icon.png", path.join(output, "icon.png"));

@@ -23,7 +23,7 @@
         <button class="history-shortcut hidden" id="archived-history" type="button" aria-pressed="false">Arquivadas</button>
         <button class="history-shortcut hidden" id="open-unbound-history" type="button">Conversas sem pasta</button>
         <footer class="sidebar-footer">
-          <div id="home-mini" class="home-row hidden"><button id="mini-open" title="Abrir fila"></button><button id="mini-play" aria-label="Reproduzir ou pausar">▷</button><button id="mini-next" aria-label="Avançar">›</button></div>
+          <div id="home-mini" class="home-row hidden"><button id="mini-open" title="Abrir fila"></button><button id="mini-play" aria-label="Reproduzir ou pausar">▷</button><button id="mini-next" aria-label="Avançar">›</button><button id="mini-detach" title="Destacar player" aria-label="Destacar player">↗</button></div>
           <button id="select-home" class="workspace-button hidden" type="button"><span class="home-symbol">⌂</span><strong>Home</strong></button>
           <button class="workspace-button" id="workspace-button" title="Trocar workspace">
             <span class="workspace-icon" aria-hidden="true"></span>
@@ -196,8 +196,15 @@
           <div id="home-results"></div>
           <div id="home-player" class="hidden">
             <video id="home-video" playsinline></video>
-            <div id="home-now"></div>
-            <div class="home-row"><button id="home-play">Reproduzir</button><input aria-label="Posição" type="range" min="0" value="0" step="1" id="home-position"><button id="home-next">Avançar</button><button id="home-clear">Limpar</button></div>
+            <div class="home-row"><div id="home-now"></div><button id="home-detach" title="Destacar player">↗ Destacar</button></div>
+            <input aria-label="Posição" type="range" min="0" value="0" step="0.1" id="home-position">
+            <div class="home-row">
+              <button id="home-play">Reproduzir</button>
+              <button id="home-next" aria-label="Avançar" title="Avançar">▶▏</button>
+              <button id="home-loop" aria-pressed="false" title="Repetir faixa" aria-label="Repetir faixa">↻</button>
+              <input id="home-volume" aria-label="Volume" type="range" min="0" max="100" value="100">
+              <button id="home-clear" title="Limpar fila" aria-label="Limpar fila">Limpar</button>
+            </div>
           </div>
         </section>
         <section class="context-view hidden" id="context-view" aria-label="Contexto visual">

@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { MediaLibrary, overlaps, type Queue } from "./media-library";
+import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
 
@@ -80,7 +81,11 @@ export async function initHome(
       });
       window()?.webContents.send("home:control", id, q);
     });
-  const changed = () => window()?.webContents.send("home:changed");
+  function changed() {
+    window()?.webContents.send("home:changed");
+    deck.refresh();
+  }
+  const deck = playerWindow(window, library, send, changed);
   const invoke = async (
     tool: MediaTool,
     input: unknown,
@@ -126,12 +131,17 @@ export async function initHome(
       event.sender === win.webContents &&
       event.senderFrame === event.sender.mainFrame;
     if (!valid()) throw Error("Janela não autorizada.");
+    // Playback ticks have no workspace data. Avoid cloning the entire conversation
+    // store on every timeupdate or while dragging the volume slider.
+    if (operation === "meter") return deck.time(args);
     const ws = store.snapshot().workspacePath;
     const fresh = () => {
       if (!valid() || ws !== store.snapshot().workspacePath) throw Error("O workspace mudou.");
     };
     const id = String(args.id ?? "");
     switch (operation) {
+      case "detach":
+        return deck.open();
       case "control-result":
         pending.get(id)?.(args.ok === true);
         return;
@@ -139,12 +149,13 @@ export async function initHome(
         const q = library.queue();
         if (q.ids[q.index] === id && Number.isFinite(args.position) && args.position >= 0) {
           q.position = args.position;
+          if (args.revision !== undefined && args.revision !== q.revision) return;
           if (args.stopped === true) {
             q.playing = false;
             q.revision++;
-            changed();
           }
           library.persist(q);
+          if (args.stopped === true) changed();
         }
         return;
       }
@@ -254,6 +265,7 @@ export async function initHome(
     home,
     check,
     resetPlayer() {
+      deck.close();
       const q = library.queue();
       if (q.playing) library.persist({ ...q, playing: false, revision: q.revision + 1 });
       for (const resolve of pending.values()) resolve(false);

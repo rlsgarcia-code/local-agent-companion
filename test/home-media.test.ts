@@ -175,6 +175,45 @@ test("offline catalog streams data, preserves originals, distinguishes duplicate
   assert.match(await readFile(moved, "utf8"), /synthetic/);
   lib.close();
 });
+test("detached transport preserves duplicates, rejects stale requests and shares one queue with the agent", async (t) => {
+  const dir = await fixture(t),
+    root = path.join(dir, "catalog");
+  await mkdir(root);
+  const lib = new MediaLibrary(root, { allowed: () => false, key: async () => undefined });
+  t.after(() => lib.close());
+  const file = path.join(dir, "fixture.mp4");
+  await writeFile(file, "0000ftyp synthetic storage test");
+  const { item } = await lib.importLocal(file, "link");
+  const sent: number[] = [];
+  const send = async (q: { index: number }) => {
+    sent.push(q.index);
+    return true;
+  };
+  const ids = [item.id, item.id, item.id];
+  await lib.invoke(
+    "media_player",
+    { action: "play", expectedRevision: 0, itemIds: ids },
+    "play",
+    false,
+    send,
+  );
+  const click = lib.transport("select", 1, 2, send);
+  const stale = lib.invoke("media_player", { action: "next", expectedRevision: 1 }, "next", false, send);
+  await click;
+  await assert.rejects(stale, /fila mudou/);
+  assert.equal(lib.queue().index, 2);
+  assert.deepEqual(lib.queue().ids, ids);
+  assert.equal(lib.playerView().tracks.length, 3);
+  assert.ok(!JSON.stringify(lib.playerView()).includes(dir));
+  await assert.rejects(lib.transport("select", 2, 3, send));
+  await assert.rejects(lib.transport("select", 2, 0, async () => false));
+  await lib.transport("select", 2, 1, send);
+  lib.persist({ ...lib.queue(), position: 15 });
+  await lib.transport("stop", 3, undefined, send);
+  assert.deepEqual(sent, [0, 2, 1, 1]);
+  assert.deepEqual(lib.queue(), { ids, index: 1, revision: 4, playing: false, position: 0 });
+});
+
 test("large import, cancellation, folder traversal and unsupported files", async (t) => {
   const dir = await fixture(t),
     root = path.join(dir, "library"),

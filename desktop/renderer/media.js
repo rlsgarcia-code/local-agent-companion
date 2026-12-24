@@ -311,6 +311,53 @@ export function libraryPanel(open, report) {
       results.append(more);
     }
   }
+  let observing = false;
+  const meter = () => {
+    $("home-loop").setAttribute("aria-pressed", String(video.loop));
+    $("home-volume").value = String(Math.round(video.volume * 100));
+    if (!observing || !queue) return;
+    const current = queue.ids[queue.index] === loadedId;
+    void request("meter", {
+      revision: queue.revision,
+      position: current && !video.ended ? video.currentTime : queue.position,
+      duration: current && Number.isFinite(video.duration) ? video.duration : 0,
+      loop: video.loop,
+      volume: video.volume,
+    }).catch(fail);
+  };
+  const saveTime = () =>
+    request("position", { id: loadedId, position: video.currentTime, revision: queue?.revision });
+  window.companion.onDeck?.(({ action, value, revision }) => {
+    if (action === "library") {
+      open();
+      return;
+    }
+    if (action === "observe") {
+      observing = Boolean(value);
+      for (const key of ["mini-detach", "home-detach"]) {
+        $(key).title = observing ? "Mostrar player destacado" : "Destacar player";
+        $(key).setAttribute("aria-label", $(key).title);
+      }
+      $("home-detach").textContent = observing ? "↗ Mostrar" : "↗ Destacar";
+    } else if (queue?.revision !== revision) return;
+    else if (action === "volume") video.volume = value;
+    else if (action === "loop") video.loop = Boolean(value);
+    else if (action === "seek" && loadedId === queue.ids[queue.index] && Number.isFinite(video.duration)) {
+      video.currentTime = Math.min(value, video.duration);
+      void saveTime().catch(fail);
+    }
+    meter();
+  });
+  $("home-volume").oninput = (e) => {
+    video.volume = e.target.valueAsNumber / 100;
+    meter();
+  };
+  click("home-loop", () => {
+    video.loop = !video.loop;
+    meter();
+  });
+  click("home-detach", () => request("detach"));
+  click("mini-detach", () => request("detach"));
   async function sync() {
     const q = await player("state");
     queue = q;
@@ -320,7 +367,9 @@ export function libraryPanel(open, report) {
     if (!id) {
       video.pause();
       video.removeAttribute("src");
+      video.loop = false;
       loadedId = "";
+      meter();
       return;
     }
     const [item] = await tool("media_get", { ids: [id] });
@@ -330,6 +379,10 @@ export function libraryPanel(open, report) {
     $("mini-open").textContent = item?.title ?? "Fila";
     $("mini-play").textContent = q.playing ? "Ⅱ" : "▷";
     $("home-play").textContent = q.playing ? "Pausar" : "Reproduzir";
+    if (!q.playing && loadedId === id && video.paused && q.position === 0 && video.currentTime > 0)
+      video.currentTime = 0;
+    meter();
+    $("home-next").disabled = q.index + 1 >= q.ids.length;
     video.hidden = item?.type !== "video";
     $("home-position").value = String(q.position);
   }
@@ -347,6 +400,7 @@ export function libraryPanel(open, report) {
         ok = !video.paused;
       } else {
         video.pause();
+        if (loadedId === item) await saveTime();
         ok = video.paused;
       }
     } catch (e) {
@@ -355,16 +409,17 @@ export function libraryPanel(open, report) {
     await request("control-result", { id, ok });
   });
   video.ontimeupdate = () => {
-    if (!Number.isFinite(video.duration)) return;
+    meter();
+    if (!Number.isFinite(video.duration) || !loadedId) return;
     $("home-position").max = String(video.duration);
     $("home-position").value = String(video.currentTime);
-    if (Date.now() - lastPosition > 1500) {
+    if (!video.paused && Date.now() - lastPosition > 1500) {
       lastPosition = Date.now();
-      void request("position", { id: loadedId, position: video.currentTime }).catch(fail);
+      void saveTime().catch(fail);
     }
   };
   const stopped = (position = 0) =>
-    request("position", { id: loadedId, position, stopped: true }).catch(fail);
+    request("position", { id: loadedId, position, stopped: true, revision: queue?.revision }).catch(fail);
   video.onended = async () => {
     if (queue?.index + 1 < queue?.ids.length) {
       try {
@@ -380,7 +435,10 @@ export function libraryPanel(open, report) {
     if (loadedId && queue?.playing) void stopped(video.currentTime || 0);
   };
   $("home-position").oninput = (e) => {
-    if (loadedId) video.currentTime = Number(e.target.value);
+    if (loadedId) {
+      video.currentTime = Number(e.target.value);
+      void saveTime().catch(fail);
+    }
   };
   window.companion.onHomeProgress?.((text) => (status.textContent = text));
   window.companion.onHomeChanged?.(

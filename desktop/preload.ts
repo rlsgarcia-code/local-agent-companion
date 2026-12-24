@@ -17,6 +17,7 @@ import type { DesktopWorkspaceDirectory } from "./workspace-browser";
 const api = {
   selectHome:()=>ipcRenderer.invoke("companion:select-home"),
   home:(action:string,args:unknown={})=>ipcRenderer.invoke("home:request",action,args),
+  onDeck:(fn:(data:unknown)=>void)=>{ipcRenderer.on("home:deck",(_,data)=>fn(data))},
   onHomeChanged:(fn:()=>void)=>{ipcRenderer.on("home:changed",()=>fn())},
   onHomeProgress:(fn:(text:string)=>void)=>{ipcRenderer.on("home:progress",(_,text)=>fn(text))},
   onHomeControl:(fn:(id:string,q:unknown)=>void)=>{ipcRenderer.on("home:control",(_,id,q)=>fn(id,q))},

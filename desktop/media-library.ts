@@ -423,7 +423,47 @@ export class MediaLibrary {
   persist(q: Queue) {
     this.db.prepare("INSERT OR REPLACE INTO player VALUES(1,?)").run(JSON.stringify(q));
   }
-  private async control(q: MediaInput<"media_player">, send: (queue: Queue) => Promise<boolean>) {
+  playerView() {
+    const { ids, index, playing, revision, position } = this.queue();
+    const tracks = ids.map((id) => {
+      const item = this.get(id)?.item;
+      return { title: item?.title ?? "Indisponível", artist: item?.artist, type: item?.type };
+    });
+    return { tracks, index, playing, revision, position };
+  }
+
+  // Local physical controls share the agent's writer queue. Selection uses
+  // an index so repeated tracks remain distinct and the order stays intact.
+  transport(
+    action: "select" | "stop" | "play" | "pause",
+    revision: number,
+    index: number | undefined,
+    send: (q: Queue) => Promise<boolean>,
+  ) {
+    const work = this.tail.then(async () => {
+      if (
+        action === "select" &&
+        (!Number.isInteger(index) || index === undefined || index < 0 || index >= this.queue().ids.length)
+      )
+        throw Error("Faixa inválida.");
+      const result = await this.control(
+        { action: action === "stop" || action === "pause" ? "pause" : "play", expectedRevision: revision },
+        send,
+        action === "select" ? index : undefined,
+        action === "stop",
+      );
+      this.persist(result.data as Queue);
+    });
+    this.tail = work.catch(() => {});
+    return work;
+  }
+
+  private async control(
+    q: MediaInput<"media_player">,
+    send: (queue: Queue) => Promise<boolean>,
+    selection?: number,
+    stop = false,
+  ) {
     const next = this.queue();
     if (q.action === "state") return ok(next, "Estado do player");
     if (next.revision !== q.expectedRevision) throw Error("A fila mudou. Consulte o estado atual.");
@@ -440,6 +480,11 @@ export class MediaLibrary {
       next.index++;
       next.position = 0;
     }
+    if (selection !== undefined) {
+      next.index = selection;
+      next.position = 0;
+    }
+    if (stop) next.position = 0;
     if (next.ids.length > 500) throw Error("Limite da fila atingido.");
     const active = next.ids[next.index];
     if (!active) throw Error("Fim da fila.");
@@ -447,6 +492,7 @@ export class MediaLibrary {
       if (q.action !== "pause") await this.resolve(active);
       next.playing = q.action !== "pause";
       if (!(await send(next))) throw Error("O player não confirmou a operação.");
+      if (q.action === "pause" && !stop) next.position = this.queue().position;
     }
     if (this.queue().revision !== next.revision) throw Error("A fila mudou.");
     next.revision++;

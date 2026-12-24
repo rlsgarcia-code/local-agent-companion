@@ -775,6 +775,10 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 #home-results {min-height:0;overflow:auto;padding:0 12px}
 .home-item {padding:13px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .home-item details {margin-left:22px} .home-item details button {margin:4px 4px 0 0}
+#home-player { grid-template-columns: minmax(0,1fr); }
+#home-player :is(#home-position,#home-volume) { width:100%;padding:0;accent-color:var(--accent);cursor:pointer }
+#home-player #home-loop[aria-pressed=true] {color:var(--message-link);background:var(--accent-soft);border-color:var(--accent)}
+#home-player #home-detach {color:var(--message-link)}
 #home-video {width:100%;max-height:25vh;background:black;border-radius:7px}
 #home-mini {font-size:12px;padding-bottom:5px}
 #home-now,#mini-open {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

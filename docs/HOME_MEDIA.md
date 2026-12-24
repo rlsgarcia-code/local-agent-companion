@@ -85,3 +85,26 @@ Ainda precisam de qualificação a interface dentro do Flatpak, concessões
 persistentes do portal, provedores reais, disco cheio e a comparação de
 latência, tokens e memória com a versão instalada. Não publicar, assinar nem
 substituir a instalação como parte dos testes sintéticos.
+
+## Player destacável
+
+Bloco companion-macos, branch feat/home-media, base 168eb9c. A mudança é
+local ao desktop. Os arquivos home.ts, media-library.ts, preload.ts, renderer,
+player-window.ts e player-preload.ts implementam a janela e a ponte privada.
+O empacotamento e o teste ficam em scripts/build-desktop.mjs e qualify-home.mjs.
+A apresentação combina metal escovado e visor verde com tempo, faixa,
+transporte, volume e fila. O movimento dos carretéis acompanha a reprodução.
+O aceite exige uma única sessão ao destacar, minimizar, trocar de projeto e
+reencaixar, com proteção contra comandos enviados para uma fila antiga.
+
+Com uma faixa na fila, clique em **↗ Destacar** na Biblioteca ou na seta
+do miniplayer lateral. Arraste pela barra de título. O alfinete fixa a janela,
+o traço alterna o modo compacto e **Fila** abre a lista. Clique em uma faixa
+para saltar diretamente até ela. O botão Biblioteca traz a janela principal
+de volta. Use **Esc** ou **×** para fechar apenas os controles destacados.
+
+A janela destacada só recebe metadados da fila, posição e controles. Não
+carrega o arquivo nem recebe o caminho. O elemento de reprodução e a imagem
+de vídeo ficam no Companion. Mantenha a janela principal aberta ou minimizada.
+Fechar a janela principal encerra o player. Fila e posição ficam na Home.
+Posição da janela, modo compacto e fixação duram até o fim da sessão do app.
