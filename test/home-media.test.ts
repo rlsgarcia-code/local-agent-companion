@@ -391,6 +391,14 @@ for (const agentRuntime of ["standard", "deep"])
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
+            if (action === "create" && name === "task_contract")
+              return { outcome: "workspace_change", objective: "incorrect file owner", requiredEvidence: "none" };
+            if (action === "create" && name === "delivery_intent_review") {
+              assert.doesNotMatch(JSON.stringify(messages), /incorrect file owner/);
+              assert.match(JSON.stringify(messages), /media_collection.create/);
+              return { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect",
+                requiredEffects: ["media_collection.create"] };
+            }
             if (audio && name === "task_contract") {
               return { outcome: agentRuntime === "deep" ? "plan" : "answer", objective: "incorrect written hypothesis", requiredEvidence: "none" };
             }
