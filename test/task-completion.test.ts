@@ -1,4 +1,4 @@
-import { reviewExcerpt } from "../packages/agent-core/src/task-completion";
+import { missingEffects, reviewExcerpt } from "../packages/agent-core/src/task-completion";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -586,4 +586,15 @@ test("review of large structured evidence keeps bounded whole references and rep
   assert.equal(projected.items.at(-1).path, rows[projected.items.length-1]!.path);
   assert.doesNotMatch(excerpt, /sensitive-value/);
   assert.match(reviewExcerpt("plain".repeat(1200)), /truncated/);
+});
+
+test("compound effects require the acquired item to be confirmed by the player", () => {
+  const requested = ["media_acquire", "media_player.play"];
+  const acquire = {kind:"media_effect" as const, effect:"media_acquire", itemId:"a", detail:"stored"};
+  const play = {kind:"media_effect" as const, effect:"media_player.play", itemId:"a", detail:"playing"};
+  assert.deepEqual(missingEffects(requested, [{kind:"media_read", detail:"links"}]), requested);
+  for (const events of [[acquire], [play, acquire], [acquire, {...play,itemId:"b"}]])
+    assert.deepEqual(missingEffects(requested, events), ["media_player.play"]);
+  assert.deepEqual(missingEffects(requested, [acquire,play]), []);
+  assert.deepEqual(missingEffects(["media_player.play"], [play]), []);
 });

@@ -6,7 +6,7 @@ import { COMPANION_RELEASE_PUBLIC_KEY, ensureEngine } from "@companion/client-sd
 import {
   AgentError,
   DEFAULT_WEB_RESEARCH_CONFIGURATION,
-  homeCapability, type HomeQuery, type HomeEdit, type MediaReply,
+  audioCapability, homeCapability, type HomeQuery, type HomeEdit, type MediaReply,
   engineCapabilities,
   errors,
   terminalStates,
@@ -88,6 +88,7 @@ export class OllamaDesktopRuntime {
     },
   ) {}
   private homeSecret?:string;
+  private audioClients = new WeakSet<AgentClient>();
   mediaHost?: (payload:unknown, id:string)=>Promise<MediaReply>;
   async initializeHome(secret:string) {
     const client=await this.connect();
@@ -169,6 +170,7 @@ export class OllamaDesktopRuntime {
   }
   private async assertSdkCompatibility(client: AgentClient): Promise<EngineInfo> {
     const info = await client.engineInfo();
+    if (new Set<string>(info.capabilities).has(audioCapability)) this.audioClients.add(client);
     if (this.homeSecret && new Set<string>(info.capabilities).has(homeCapability)) await client.bindDesktopHome(this.homeSecret);
     const missing = engineCapabilities.filter((capability) => !info.capabilities.includes(capability));
     if (missing.length) {
@@ -441,7 +443,7 @@ export class OllamaDesktopRuntime {
         existing ??
         (await client.importSession(key, { thread: options.thread }));
       const { callbacks, openPreview, browserAction, browserHost: _browserHost, execution: _execution, ...provided } = options;
-      const spec = { ...provided, workspacePath: client.options.credential.registration.workspace };
+      const spec = { ...provided, ...(this.mediaHost && this.audioClients.has(client) ? { authorizedAudio: true as const } : {}), workspacePath: client.options.credential.registration.workspace };
       if (this.cancelRequested) throw new Error("Run cancelled before admission.");
       let run: Run | undefined;
       for (let attempt = 0; !run; attempt++) {

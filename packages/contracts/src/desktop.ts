@@ -29,6 +29,7 @@ export type DesktopBrowserAction = z.infer<typeof desktopBrowserAction>;
 
 export const desktopRunSpec = z
   .object({
+    authorizedAudio: z.literal(true).optional(),
     capabilityProfile: z.enum(["workspace", "game-production"]).default("workspace"),
     thread: z
       .object({

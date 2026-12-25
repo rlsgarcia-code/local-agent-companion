@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const audioCapability = "desktop-authorized-audio-v1";
 export const homeCapability = "desktop-home-v1";
 export const homeKinds = {
   preference: "Preferências",
@@ -70,6 +71,9 @@ export const mediaTools = {
     })
     .strict(),
   media_get: z.object({ ids: ids.min(1) }).strict(),
+  media_acquire: z.object({
+    sourceId: z.string().regex(/^yt-[A-Za-z0-9_-]{11}$/).describe("One opaque ID from media_search or a saved reference. Never a URL."),
+  }).strict(),
   media_import: z.object({ sourceIds: ids.min(1), mode: z.literal("reference") }).strict(),
   media_update: z
     .object({
@@ -119,6 +123,7 @@ export function mediaRead(name: MediaTool, input: unknown) {
 }
 export type MediaReply = { ok: boolean; error?: string; data?: unknown; detail?: string };
 export type HomePort = {
+  authorizedAudio?: boolean;
   context: (query: string) => string;
   recall: (input: HomeQuery) => HomePage;
   invoke: (tool: MediaTool, input: unknown) => Promise<MediaReply>;

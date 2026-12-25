@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.13
+
+- Negotiate authorized audio acquisition with the desktop host. Keep discovery, saving references, importing local audio and playback separate.
+- Check that requested effects occurred on the same item before completing compound operations. Engine and SDK 1.1.13.
+
 ## 0.13.12
 
 - Reassess inconsistent verification requests once and keep the original user scope in written reviews.
