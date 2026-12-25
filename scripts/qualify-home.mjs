@@ -37,6 +37,37 @@ try {
   assert.ok(state.workspacePath.startsWith(root) || state.workspacePath.startsWith("/private" + root));
   assert.equal(state.threads.length, 1);
   assert.notEqual(state.threads[0].id, "legacy");
+  // Reproduce clicking a rendered answer without contacting an external site.
+  const link = "https://example.org/docs?item=1&key=2";
+  await page.evaluate((href) => {
+    const button = document.createElement("button");
+    button.className = "message-link";
+    button.dataset.linkKind = "web";
+    button.dataset.linkTarget = href;
+    document.querySelector("#conversation").append(button);
+    button.click();
+  }, link);
+  await page.waitForSelector("#context-view");
+  assert.equal(await page.inputValue("#context-input"), link);
+  assert.equal(await page.getAttribute("#context-external-toggle", "aria-pressed"), "false");
+  await page.click("#context-external-toggle");
+  await page.waitForSelector('#context-external-toggle[aria-pressed="true"]');
+  const browser = await page.evaluate(async () => (await window.companion.snapshot()).context);
+  assert.equal(browser.tabs.length, 0);
+  assert.equal(browser.agentControl, false);
+  await app.evaluate(({dialog}) => {
+    dialog.showMessageBox = async (_owner, options) => {
+      if (options.buttons?.[0] !== "Permitir este domínio") throw Error("Unexpected prompt");
+      return {response:1,checkboxChecked:false};
+    };
+  });
+  await page.click("#context-open-form button");
+  await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("navegação externa foi cancelada"));
+  assert.equal(await page.inputValue("#context-input"), link);
+  assert.equal(await page.evaluate(async () => (await window.companion.snapshot()).context.tabs.length), 0);
+  await page.click("#context-external-toggle");
+  await page.waitForSelector('#context-external-toggle[aria-pressed="false"]');
+  await page.click("#context-close");
   await page.click("#context-button");
   await page.click('[data-context-destination="library"]');
   await page.waitForSelector("#home-library");

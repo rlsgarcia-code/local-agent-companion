@@ -1,3 +1,4 @@
+import { resolveDesktopContextTarget } from "../context-policy.ts";
 import { libraryPanel } from "./media.js";
 import { workspaceMemoryPanel } from "./workspace-memory.js";
 import { updateMarkdownContent } from "./message-markdown.ts";
@@ -310,7 +311,11 @@ function render(conversationEffect = null) {
   renderConversation(active, conversationEffect);
   el["cancel-button"].classList.toggle("hidden", !snapshot.running && !appState.sending);
   const consent = el["run-consent"];
-  if (snapshot.activeThreadId !== appState.currentDraftThread || consent.dataset.workspace !== snapshot.workspacePath || snapshot.mode === "plan") consent.checked = false;
+  if (snapshot.activeThreadId !== appState.currentDraftThread || consent.dataset.workspace !== (snapshot.workspacePath || "")) {
+    el["context-input"].value = "";
+    consent.checked = false;
+  }
+  if (snapshot.mode === "plan") consent.checked = false;
   consent.dataset.workspace = snapshot.workspacePath || "";
   consent.disabled = snapshot.mode === "plan" || snapshot.running || appState.sending;
   if (snapshot.activeThreadId !== appState.currentDraftThread) {
@@ -1452,7 +1457,11 @@ function renderContext() {
     : "Projeto e conversas permanecem neste Mac.";
   el["context-count"].textContent = String(context.tabs.length);
   el["context-external-toggle"].classList.toggle("active", context.externalAccess);
-  el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Internet bloqueada";
+  el["context-external-toggle"].setAttribute("aria-pressed", String(context.externalAccess));
+  el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Ativar Internet";
+  document.getElementById("context-access-help").textContent = context.externalAccess
+    ? "Clique em ＋ para abrir. Novos domínios e envios exigem aprovação."
+    : "Web permite pesquisar. Para abrir um link, ative a Internet e clique em ＋.";
   el["context-agent-toggle"].classList.toggle("active", context.agentControl);
   el["context-agent-toggle"].querySelector("span").textContent = context.agentControl ? "Controle do agente ligado" : "Controle do agente desligado";
   el["context-agent-toggle"].setAttribute("aria-pressed", String(context.agentControl));
@@ -1539,6 +1548,15 @@ function setInspectorMode(mode, outputs = null) {
 async function openInspectorSurface(mode, url, outputs) {
   if (url) {
     const tab = appState.snapshot.context?.tabs.find((candidate) => candidate.url === url);
+    // Research and visual browsing have separate grants. Stage a user-clicked
+    // external link, never grant access or navigate on a later settings change.
+    if (!tab && mode === "context" && !appState.snapshot.context?.externalAccess &&
+        resolveDesktopContextTarget(url).kind === "web") {
+      setInspectorMode(mode, outputs);
+      el["context-input"].value = url;
+      el["context-external-toggle"].focus();
+      return;
+    }
     appState.snapshot.context = tab
       ? await window.companion.selectContextTab(tab.id)
       : await window.companion.openContext(url);
@@ -2065,7 +2083,7 @@ el["context-open-form"].addEventListener("submit", (event) => {
   if (!value) return;
   void performContextAction(async () => {
     const snapshot = await window.companion.openContext(value);
-    el["context-input"].value = "";
+    if (el["context-input"].value.trim() === value) el["context-input"].value = "";
     return snapshot;
   });
 });

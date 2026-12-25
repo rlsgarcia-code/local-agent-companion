@@ -44,6 +44,16 @@ Metadados temporários expiram em 30 dias e são descartados ao iniciar ou
 consultar o catálogo. Para material próprio, use arquivos locais exportados.
 Não há download externo de mídia nem integração com youtube-dl nesta versão.
 
+### Abrir links da conversa
+
+O botão **Web** controla a pesquisa. O navegador tem permissão própria.
+Ao clicar em um link HTTPS externo com a Internet desativada, o Companion
+mostra o endereço no painel Web. Selecione **Ativar Internet**, confira o
+endereço, clique em **＋** e decida se quer permitir o domínio. Ativar a Internet
+por si só não abre a página nem concede controle ao agente. Se cancelar, o
+endereço fica disponível na conversa atual e é limpo ao trocar de conversa.
+A referência externa não entra na fila de reprodução local.
+
 ## Revisão e pesquisa por navegador
 
 Base db39a2c, branch feat/home-media no checkout home-media. O objetivo do
