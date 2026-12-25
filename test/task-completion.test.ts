@@ -598,3 +598,61 @@ test("compound effects require the acquired item to be confirmed by the player",
   assert.deepEqual(missingEffects(requested, [acquire,play]), []);
   assert.deepEqual(missingEffects(["media_player.play"], [play]), []);
 });
+
+test("an action follow-up is reviewed independently and cannot pass without its own execution evidence", async () => {
+  for (const reviewed of ["execution", "answer"] as const) {
+    const request = "Agora faça isso.";
+    const calls: string[] = [];
+    const model = {
+      invoke: async (messages: BaseMessage[]) => {
+        calls.push(JSON.stringify(messages));
+        const reply = calls.length === 1 ? { outcome: "answer", objective: "stale-hypothesis" }
+          : calls.length === 2 ? { outcome: reviewed, objective: "Run the tests",
+            requiredEvidence: reviewed === "execution" ? "command_success" : "none" }
+          : { verdict: reviewed === "execution" ? "satisfied" : "blocked", reason: "No command ran" };
+        return { text: JSON.stringify(reply) };
+      }
+    } as unknown as BaseChatModel;
+    const middleware = createTaskCompletionMiddleware({
+      model, mode: "execute", availableTools: ["run_command"], tracker: tracker(0),
+      conversation: [
+        { role: "user", content: "Como posso rodar os testes?" },
+        { role: "assistant", content: "Eu só consigo explicar." },
+        { role: "user", content: request + " untrusted-attachment" }
+      ],
+      deliveryContext: { request, effects: [] },
+      signal: new AbortController().signal, onRetry: async () => {}
+    });
+    const result = await createAgent({model: new FakeToolCallingModel(), tools: [], middleware: [middleware]})
+      .invoke({messages: [{ role: "user", content: request }]});
+    assert.match(calls[1]!, /rodar os testes/);
+    assert.doesNotMatch(calls[1]!, /stale-hypothesis|untrusted-attachment/);
+    assert.ok(calls.length >= 3);
+    assert.equal(completionGateResult(result).completionOutcome, "incomplete");
+    if (reviewed === "answer") assert.equal(completionGateResult(result).completionBlocked, true);
+  }
+});
+
+test("a direct text edit still needs an observed change, while execution checks keep their proof requirements", async () => {
+  for (const directEdit of [true, false]) {
+    let round = 0;
+    const model = { invoke: async () => {
+      const answer = ++round <= 2
+        ? { outcome:"workspace_change", objective:"Update a document", decision:"confirm_workspace_change",
+            requiredEvidence:"command_success", validationCriteria:["c1"], directEdit }
+        : { verdict:"satisfied", reason:"Accepted by model" };
+      return {text:JSON.stringify(answer)};
+    }} as unknown as BaseChatModel;
+    const middleware = createTaskCompletionMiddleware({
+      model, mode:"execute", tracker:tracker(0), deliveryContext:{request:"Update it.",effects:[]},
+      conversation:[{role:"user",content:"Update it."}], signal:new AbortController().signal,
+      onRetry:async()=>{}, onContract:contract=>{
+        assert.deepEqual(contract.validationCriteria, directEdit ? [] : ["c1"]);
+        assert.equal(contract.requiredEvidence, directEdit ? "none" : "command_success");
+      }
+    });
+    const result = await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[middleware]})
+      .invoke({messages:[{role:"user",content:"Update it."}]});
+    assert.equal(completionGateResult(result).completionOutcome,"incomplete");
+  }
+});

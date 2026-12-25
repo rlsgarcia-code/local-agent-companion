@@ -97,18 +97,18 @@ export const mediaTools = {
       id: id.optional(),
       cursor: z.number().int().nonnegative().optional(),
       title: label.optional(),
-      members: ids.optional(),
+      members: ids.optional().describe("Required on create, add and replace for playlists and fixed collections. Supply local library itemId values. Create can include all initial members."),
       filters: filters.optional(),
       revision: z.number().int().positive().optional(),
     })
-    .strict(),
+    .strict().describe("create requires title, kind and members (local itemId array) for a playlist or fixed collection. create includes membership in one operation. add is only for an existing collection with id and revision."),
   media_player: z
     .object({
       action: z.enum(["state", "play", "pause", "next", "enqueue"]),
-      itemIds: ids.optional(),
-      expectedRevision: z.number().int().nonnegative().optional(),
+      itemIds: ids.optional().describe("Local library itemId values to play or enqueue. Omit for state and to resume an existing queue."),
+      expectedRevision: z.number().int().nonnegative().optional().describe("Required for every action except state. Read revision from state immediately before the action."),
     })
-    .strict(),
+    .strict().describe("Call state first. Wait for the result, then pass data.revision as expectedRevision and local itemIds to play. Never issue state and play together."),
 };
 export type MediaTool = keyof typeof mediaTools;
 export type MediaInput<K extends MediaTool> = z.infer<(typeof mediaTools)[K]>;

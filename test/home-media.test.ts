@@ -392,11 +392,17 @@ for (const agentRuntime of ["standard", "deep"])
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
             if (audio && name === "task_contract") {
+              return { outcome: agentRuntime === "deep" ? "plan" : "answer", objective: "incorrect written hypothesis", requiredEvidence: "none" };
+            }
+            if (audio && name === "delivery_intent_review") {
+              assert.doesNotMatch(JSON.stringify(messages), /incorrect written hypothesis/);
+              assert.match(JSON.stringify(messages), /media_player.play/);
+              assert.match(JSON.stringify(messages), /Baixe e toque/);
               assert.match(JSON.stringify(messages), /media_acquire/);
               return { outcome: "execution", objective: "Baixar e ouvir a aula", requiredEvidence: "media_effect",
                 requiredEffects: ["media_acquire", "media_player.play"] };
             }
-            if (discovery && name === "task_contract") {
+            if (discovery && ["task_contract", "delivery_intent_review"].includes(name)) {
               assert.match(JSON.stringify(messages), /media_read/);
               return { outcome:"answer", objective:"Buscar uma aula", requiredEvidence:"none", validationCriteria:["c1"] };
             }
@@ -407,7 +413,7 @@ for (const agentRuntime of ["standard", "deep"])
                 return { delivery:"independent_check", objective:"Consultar", validationCriteria:[], acceptanceCriteria:["Consultar"] };
               return { delivery:"media_read", objective:"Pesquisar aula", validationCriteria:["c1"], acceptanceCriteria:["Título e link", "extraneous biography"] };
             }
-            if (name === "task_contract")
+            if (name === "task_contract" || name === "delivery_intent_review")
               return searching
                 ? { outcome: "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
                 : { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect" };

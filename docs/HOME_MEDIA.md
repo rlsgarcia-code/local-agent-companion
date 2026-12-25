@@ -202,3 +202,20 @@ reconexão, concorrência, IDs, fila e correspondência de recibos.
 O teste externo requer permissão de download para a gravação escolhida.
 Verifique em perfil isolado que o tempo do player avança, que a repetição
 reutiliza a cópia e que negar a autorização não grava conteúdo.
+
+## Revisão da entrega no desktop
+
+Base 01dff87 em feat/home-media. O middleware comum a ReAct e Deep recebe a
+instrução atual separada dos anexos e as operações com recibos registradas pelo
+adaptador. Para revisar a fronteira entre texto e execução, uma segunda leitura
+recebe o pedido, histórico limitado para resolver referências e capacidades,
+sem a hipótese inicial. O modo Plano mantém seu bloqueio de alterações.
+O inventário restringe nomes de operações e nunca concede autorização.
+A verificação compara o pedido com evidências da execução atual. Um resultado
+de busca não comprova uma alteração. Uma negativa em resposta a um pedido de
+ação deve ser reportada como impedimento.
+
+O aceite abrange descoberta sem alteração, continuação com dependência entre
+ferramentas, conferência do resultado no destino e um pedido de edição de
+arquivo após conversa explicativa. As descrições de parâmetros no SDK são
+aditivas. Os clientes sem contexto de entrega mantêm a interface anterior.

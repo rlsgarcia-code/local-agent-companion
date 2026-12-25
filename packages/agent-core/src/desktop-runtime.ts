@@ -430,7 +430,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
             updateActivity(id,"context",mediaLabels[name],"Operação interrompida","failed","execution");throw error;
           }
         };
-        return tool(invoke,{name,description:name==="media_search" ? mediaGuidance : name==="media_acquire" ? "Request user authorization for one public recording they own or may download. Saves audio to Home via yt-dlp. Returns local itemId. Does not play. Never retry a refusal." : mediaLabels[name]+". Use opaque IDs from results. For updates and player commands read current revision first.",schema:mediaTools[name]});
+        return tool(invoke,{name,description:name==="media_search" ? mediaGuidance : name==="media_acquire" ? "Request user authorization for one public recording they own or may download. Saves audio to Home via yt-dlp. Returns local itemId. Does not play. Never retry a refusal." : [mediaLabels[name], mediaTools[name].description, "Use opaque IDs from results. For updates and player commands read current revision first."].filter(Boolean).join(" "),schema:mediaTools[name]});
       }) : [];
       const memoryTools = [
         ...(home?[tool(input=>home.recall(input),{name:"recall_home_context",schema:homeQuery,
@@ -518,6 +518,18 @@ export class OllamaDesktopRuntime extends OllamaModels {
             ...direct.filter(item => !paths.has(item.path))];
         },
         reviewWrittenScope: provider.kind === "ollama",
+        deliveryContext: {
+          request: options.userQuestion ?? options.request,
+          effects: media.flatMap(({ name, description }) => {
+            const tool = name as MediaTool;
+            const fields = mediaTools[tool].shape;
+            const actions = "action" in fields ? fields.action.options : [undefined];
+            return actions.filter(action => !mediaRead(tool, {action})).map(action => ({
+              name: action ? name + "." + action : name,
+              evidence: "media_effect" as const, description,
+            }));
+          }),
+        },
         beforeReview: () => ledger.revalidate(),
         webEvidence: () => [...webSources].slice(-32).map(url => url.slice(0, 512)),
         research: validationEnabled ? { available, allow: query => {
