@@ -142,6 +142,7 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", () => {
+  personal?.cancelSearch();
   runtime.dispose();
   void closeInterfaceBroker?.();
   contextBrowser?.close();

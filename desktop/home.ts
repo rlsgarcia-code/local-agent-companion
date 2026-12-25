@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { MediaLibrary, overlaps, type Queue } from "./media-library";
+import { downloadAudio, sourceURL } from "./audio-acquisition";
 import { MediaBrowser } from "./media-browser";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
@@ -49,8 +50,43 @@ export async function initHome(
     const { allowedDomains } = store.mediaPolicy().webResearch;
     return !allowedDomains.length || allowedDomains.includes("youtube.com") || allowedDomains.includes("www.youtube.com");
   };
+  let importing: AbortController | undefined;
+  let downloading = false;
   const library = new MediaLibrary(root, {
     allowed,
+    acquire: async (source, directory, cancel) => {
+      const owner = window();
+      if (!owner || importing) throw Error("Abra a biblioteca e aguarde a importação atual.");
+      const before = store.mediaPolicy();
+      const permitted = () => {
+        const current = store.mediaPolicy();
+        return !owner.isDestroyed() && owner === window() && allowed() &&
+          current.activeThreadId === before.activeThreadId && current.workspacePath === before.workspacePath &&
+          (!before.webResearch.enabled || current.webResearch.enabled);
+      };
+      const signal = AbortSignal.any([cancel, AbortSignal.timeout(300_000)]);
+      const watch = setInterval(() => { if (!permitted()) library.cancelAcquisition(); }, 250);
+      const progress = (value: string) => {
+        if (permitted()) owner.webContents.send("home:progress", value);
+      };
+      try {
+        if (!permitted() || signal.aborted) throw Error("Download indisponível.");
+        const answer = await dialog.showMessageBox(owner, {
+          type:"question", title:"Áudio autorizado", message:"Baixar uma cópia de áudio para a Home?",
+          detail: [source.title,source.artist,sourceURL(source.id),"",
+            "O yt-dlp acessará o YouTube e seus servidores de mídia sem login. O áudio ficará nesta instalação."].join("\n"),
+          checkboxLabel:"Tenho direito de baixar e guardar este áudio", checkboxChecked:false,
+          buttons:["Baixar áudio","Cancelar"], cancelId:1, defaultId:1, noLink:true, signal,
+        });
+        if (answer.response !== 0 || !answer.checkboxChecked) throw Error("Download sem autorização. Nenhuma cópia foi feita.");
+        if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
+        await downloadAudio(source.id,directory,signal,progress);
+        if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
+      } catch (error) {
+        if (signal.aborted) throw Error(cancel.aborted ? "Download cancelado." : "Tempo limite do download excedido.");
+        throw error;
+      } finally { clearInterval(watch); }
+    },
     search: async query => {
       const owner = window();
       if (!owner) throw Error("Abra a janela do Companion para pesquisar.");
@@ -62,7 +98,6 @@ export async function initHome(
       });
     },
   });
-  let importing: AbortController | undefined;
   const pending = new Map<string, (ok: boolean) => void>();
   const send = (q: Queue) =>
     new Promise<boolean>((resolve) => {
@@ -89,7 +124,20 @@ export async function initHome(
     id: string,
     manual: boolean,
   ): Promise<MediaReply> => {
-    const result = await library.invoke(tool, input, id, manual, send);
+    const track = tool === "media_acquire" && !downloading;
+    if (track) {
+      downloading = true;
+      window()?.webContents.send("home:transfer", true);
+    }
+    let result: MediaReply;
+    try {
+      result = await library.invoke(tool, input, id, manual, send);
+    } finally {
+      if (track) {
+        downloading = false;
+        window()?.webContents.send("home:transfer", false);
+      }
+    }
     if (
       !["media_search", "media_get"].includes(tool) &&
       !["list", "get", "state"].includes((input as { action: string }).action)
@@ -184,9 +232,10 @@ export async function initHome(
       }
       case "cancel-import":
         importing?.abort();
+        library.cancelAcquisition();
         return;
       case "import": {
-        if (importing) throw Error("Uma importação está em andamento.");
+        if (importing || downloading) throw Error("Uma importação está em andamento.");
         const controller = (importing = new AbortController());
         try {
           const selected = await dialog.showOpenDialog(win!, {
@@ -256,8 +305,9 @@ export async function initHome(
   return {
     home,
     check,
-    cancelSearch() { browser.cancel(); library.clearSearch(); },
+    cancelSearch() { library.cancelAcquisition(); browser.cancel(); library.clearSearch(); },
     resetPlayer() {
+      library.cancelAcquisition();
       browser.cancel();
       library.clearSearch();
       deck.close();

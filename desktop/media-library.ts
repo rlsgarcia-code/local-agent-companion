@@ -1,8 +1,9 @@
+import { sourceURL } from "./audio-acquisition";
 import type { VideoReference } from "./youtube-results";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, constants } from "node:fs";
-import { open, mkdir, realpath, stat, link, unlink, readdir } from "node:fs/promises";
+import { open, mkdir, realpath, stat, link, unlink, readdir, mkdtemp, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
 import * as path from "node:path";
@@ -61,6 +62,7 @@ type Item = {
   type: "audio" | "video" | "link";
   url?: string;
   duration?: string;
+  sourceId?: string;
   expires?: number;
   revision: number;
   available?: boolean;
@@ -94,6 +96,7 @@ export function overlaps(a: string, b: string) {
 }
 type WebOptions = {
   allowed: () => boolean;
+  acquire?: (source: Readonly<Item>, directory: string, signal: AbortSignal) => Promise<void>;
   search: (query:string) => Promise<VideoReference[]>;
 };
 export class MediaLibrary {
@@ -126,6 +129,7 @@ export class MediaLibrary {
     this.persist({ ...queue, playing: false, revision: queue.revision + Number(queue.playing) });
   }
   close() {
+    this.cancelAcquisition();
     this.db.close();
   }
   private get(id: string) {
@@ -165,7 +169,7 @@ export class MediaLibrary {
       const entry = JSON.parse(String(row.record)) as Entry;
       const item = entry.item;
       const own = (field: string) => item.manual?.includes(field) || item.inferred?.includes(field);
-      if (!own("title")) item.title = "YouTube · " + item.id.slice(3);
+      if (!own("title")) item.title = "YouTube · " + (item.sourceId ?? item.id).slice(3);
       if (!own("artist")) delete item.artist;
       delete item.duration;
       delete item.expires;
@@ -479,6 +483,117 @@ export class MediaLibrary {
       "Fila · " + (next.index + 1) + " de " + next.ids.length + (next.playing ? " · tocando" : " · pausada"),
     );
   }
+  private transfer?: { operation: string; sourceId: string; controller: AbortController; result: Promise<MediaReply> };
+  cancelAcquisition() { this.transfer?.controller.abort(); }
+
+  private acquire(sourceId: string, operation: string) {
+    if (this.transfer) {
+      if (this.transfer.operation === operation && this.transfer.sourceId === sourceId) return this.transfer.result;
+      throw Error("Já existe um download em andamento.");
+    }
+    const controller = new AbortController();
+    const result = this.acquireOnce(sourceId, operation, controller.signal).finally(() => {
+      this.transfer = undefined;
+    });
+    this.transfer = {operation, sourceId, controller, result};
+    return result;
+  }
+
+  private async acquireOnce(sourceId: string, operation: string, signal: AbortSignal): Promise<MediaReply> {
+    const prior = this.db.prepare("SELECT result FROM operations WHERE id=?").get(operation);
+    if (prior) {
+      const reply = JSON.parse(String(prior.result));
+      if (reply.data?.sourceId !== sourceId) throw Error("Operação incompatível.");
+      return reply;
+    }
+    this.deleteExpired();
+    const source = this.get(sourceId)?.item ?? this.candidates.get(sourceId);
+    const confirm = this.web.acquire;
+    if (!confirm || !source || source.mode !== "reference" || source.url !== sourceURL(sourceId))
+      throw Error("Escolha uma referência da biblioteca ou de uma pesquisa recente.");
+    if (!this.web.allowed()) throw Error("Domínio não permitido.");
+    const receipt = (itemId: string, duplicate: boolean) => {
+      const reply = ok({itemId, sourceId, duplicate}, duplicate ? "Áudio já disponível na biblioteca" : "Áudio salvo na biblioteca");
+      this.db.prepare("INSERT INTO operations VALUES(?,?)").run(operation, JSON.stringify(reply));
+      return reply;
+    };
+    const existing = this.db.prepare("SELECT id FROM entries WHERE json_extract(record,'$.item.sourceId')=?").get(sourceId);
+    if (existing) {
+      const id = String(existing.id);
+      await this.resolve(id);
+      signal.throwIfAborted();
+      return receipt(id, true);
+    }
+    const staging = path.join(this.root, "staging");
+    await mkdir(staging, {recursive:true, mode:0o700});
+    const directory = await mkdtemp(path.join(staging, "audio-"));
+    let created: string | undefined;
+    try {
+      signal.throwIfAborted();
+      await confirm({...source}, directory, signal);
+      signal.throwIfAborted();
+      const file = path.join(directory, "audio.mp3");
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const hash = createHash("sha256");
+      try {
+        const info = await handle.stat();
+        const header = Buffer.alloc(12);
+        if (!info.isFile() || info.size < 512 || info.size > 128 * 1024 * 1024 ||
+            (await handle.read(header, 0, 12, 0)).bytesRead !== 12 || !validContainer(".mp3",header))
+          throw Error("O resultado não é um áudio MP3 válido.");
+        for await (const chunk of handle.createReadStream({autoClose:false,signal})) hash.update(chunk);
+        if (identity(info) !== identity(await handle.stat())) throw Error("O áudio mudou durante a importação.");
+      } finally { await handle.close(); }
+      const target = path.join(this.root, "media", hash.digest("hex"));
+      const itemId = createHash("sha256").update("copy" + target).digest("hex");
+      const fresh = () => {
+        signal.throwIfAborted();
+        const now = this.get(sourceId)?.item ?? this.candidates.get(sourceId);
+        if (!this.web.allowed() || !now || now.revision !== source.revision || now.url !== source.url)
+          throw Error("O acesso ou a referência mudou.");
+      };
+      fresh();
+      if (this.get(itemId)) {
+        await this.resolve(itemId);
+        fresh();
+        return receipt(itemId,true);
+      }
+      try {
+        await link(file, target);
+        created = target;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        // A retained copy (or an interrupted commit) must match the digest.
+        const saved = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const check = createHash("sha256");
+          for await (const chunk of saved.createReadStream({autoClose:false,signal})) check.update(chunk);
+          if (check.digest("hex") !== path.basename(target)) throw Error("Cópia local inconsistente.");
+        } finally { await saved.close(); }
+      }
+      const version = identity(await stat(target));
+      fresh();
+      const {url: _url, ...metadata} = source;
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const duplicate = !!this.get(itemId);
+        if (!duplicate) this.put({file:target, identity:version, mime:"audio/mpeg",
+          item:{...metadata, sourceId, id:itemId, mode:"copy", type:"audio", revision:1}});
+        const result = receipt(itemId, duplicate);
+        this.db.exec("COMMIT");
+        created = undefined;
+        return result;
+      } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    } catch (error) {
+      if (created) await unlink(created).catch(() => {});
+      if (signal.aborted) throw Error("Download cancelado.");
+      if ((error as NodeJS.ErrnoException).code) throw Error("Falha ao importar o áudio. Confira o espaço disponível.");
+      throw error;
+    } finally {
+      await rm(directory,{recursive:true,force:true}).catch(() => {});
+    }
+  }
+
   private tail = Promise.resolve();
   async invoke(
     name: MediaTool,
@@ -489,6 +604,8 @@ export class MediaLibrary {
   ): Promise<MediaReply> {
     if (!Object.hasOwn(mediaTools, name)) throw Error("Ferramenta inválida.");
     const parsed = mediaTools[name].parse(input);
+    if (name === "media_acquire")
+      return this.acquire(mediaTools.media_acquire.parse(parsed).sourceId, operation);
     // Network searches do not hold the writer queue or delay pause/stop.
     if (name === "media_search" && "source" in parsed && parsed.source === "youtube")
       return this.youtube(parsed);

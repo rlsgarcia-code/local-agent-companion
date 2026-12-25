@@ -1,7 +1,9 @@
+import { downloadArgs, sourceURL } from "../desktop/audio-acquisition";
 import { navigationFailure, references, resultsURL, searchResource } from "../desktop/youtube-results";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
+  readdir,
   realpath,
   mkdir,
   writeFile,
@@ -310,8 +312,18 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["search", "discovery", "regression", "blocked", "create", "decline"])
+  for (const action of ["search", "discovery", "regression", "blocked", "create", "decline", "audio"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
+      const audio = action === "audio";
+      const sourceId = "yt-0123456789a";
+      const itemId = "e".repeat(64);
+      const steps = [
+        { name: "media_search", args: { source: "youtube", query: "aula" }, data: { items: [{ id: sourceId, title: "Aula" }] } },
+        { name: "media_acquire", args: { sourceId }, data: { itemId, duplicate: false, sourceId } },
+        { name: "media_player", args: { action: "state" }, data: { revision: 3, playing: false, ids: [] } },
+        { name: "media_player", args: { action: "play", expectedRevision: 3, itemIds: [itemId] },
+          data: { revision: 4, ids: [itemId], index: 0, playing: true } },
+      ];
       const regression = action === "regression";
       const blocked = action === "blocked";
       const discovery = regression || blocked || action === "discovery";
@@ -342,6 +354,14 @@ for (const agentRuntime of ["standard", "deep"])
           return this;
         }
         async _generate(_messages: BaseMessage[]) {
+          if (audio) {
+            const step = steps[calls++];
+            const message = step ? new AIMessage({
+              content: "",
+              tool_calls: [{ name: step.name, args: step.args, id: "audio" + calls, type: "tool_call" }],
+            }) : new AIMessage("Aula salva e em reprodução.");
+            return { generations: [{ message, text: message.text }] };
+          }
           const message =
             ++calls === 1
               ? new AIMessage({
@@ -371,6 +391,11 @@ for (const agentRuntime of ["standard", "deep"])
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
+            if (audio && name === "task_contract") {
+              assert.match(JSON.stringify(messages), /media_acquire/);
+              return { outcome: "execution", objective: "Baixar e ouvir a aula", requiredEvidence: "media_effect",
+                requiredEffects: ["media_acquire", "media_player.play"] };
+            }
             if (discovery && name === "task_contract") {
               assert.match(JSON.stringify(messages), /media_read/);
               return { outcome:"answer", objective:"Buscar uma aula", requiredEvidence:"none", validationCriteria:["c1"] };
@@ -444,8 +469,9 @@ for (const agentRuntime of ["standard", "deep"])
           key: "test",
           spec: {
             thread: { id: "test", title: "test", messages: [], createdAt: 0, updatedAt: 0 },
+            ...(audio ? { authorizedAudio: true } : {}),
             request:
-              (discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -468,6 +494,14 @@ for (const agentRuntime of ["standard", "deep"])
             if (w.kind === "approval") {
               approvals++;
               await api("approvals.respond", { id: w.id, value: action !== "decline" });
+              continue;
+            }
+            if (audio) {
+              const step = steps[hosts++];
+              assert.ok(step, "Unexpected media operation");
+              assert.equal(w.payload.tool, step.name);
+              assert.deepEqual(w.payload.input, step.args);
+              await api("host.respond", { id: w.id, value: { ok: true, data: step.data, detail: step.name } });
               continue;
             }
             assert.equal(w.payload.tool, searching ? "media_search" : "media_collection");
@@ -506,8 +540,8 @@ for (const agentRuntime of ["standard", "deep"])
           await new Promise((r) => setTimeout(r, 10));
         }
         assert.equal(reviewed, discovery);
-        assert.equal(approvals, searching ? 0 : 1);
-        assert.equal(hosts, action === "decline" ? 0 : 1);
+        assert.equal(approvals, audio ? 2 : searching ? 0 : 1);
+        assert.equal(hosts, audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:{text:string;outcome:string}}).message;
         if (action === "decline" || blocked) {
@@ -544,3 +578,93 @@ for (const agentRuntime of ["standard", "deep"])
         await service.close();
       }
     });
+
+test("authorized audio only accepts known IDs and commits a playable item with a durable receipt", async t => {
+  const dir = await fixture(t);
+  await mkdir(path.join(dir,"media"));
+  let count = 0, allowed = true;
+  const opts = {
+    allowed: () => allowed,
+    search: async () => references([{href:"/watch?v=0123456789a",title:"Entrevista",artist:"Equipe"}]),
+    acquire: async (_source: unknown, folder: string) => {
+      count++;
+      await writeFile(path.join(folder,"audio.mp3"),Buffer.concat([Buffer.from("ID3"),Buffer.alloc(1024)]));
+    }
+  };
+  let lib = new MediaLibrary(dir, opts);
+  const input = {sourceId:"yt-0123456789a"};
+  const acquire = (id: string) => lib.invoke("media_acquire",input,id);
+  try {
+    await assert.rejects(acquire("unknown"),/referência/);
+    await lib.invoke("media_search",{source:"youtube",query:"Entrevista"},"q");
+    await assert.rejects(lib.invoke("media_acquire",{...input,url:"https://example.org"},"url"));
+    await assert.rejects(lib.invoke("media_acquire",{sourceId:"--config"},"cli"));
+    allowed = false;
+    await assert.rejects(acquire("denied"),/permitido/);
+    assert.equal(count,0);
+    allowed = true;
+    await lib.invoke("media_import",{mode:"reference",sourceIds:[input.sourceId]},"bookmark");
+    lib.clearSearch();
+    const first = acquire("request");
+    const replay = acquire("request");
+    await assert.rejects(acquire("concurrent"),/andamento/);
+    const reply = await first;
+    assert.deepEqual(await replay,reply);
+    const id = (reply.data as {itemId:string}).itemId;
+    assert.match(id,/^[0-9a-f]{64}$/);
+    assert.equal((await lib.resolve(id)).mime,"audio/mpeg");
+    assert.deepEqual(lib.queue().ids,[]);
+    assert.equal(count,1);
+    lib.close();
+    lib = new MediaLibrary(dir,opts);
+    assert.deepEqual(await acquire("request"),reply);
+    assert.deepEqual((await acquire("again")).data,{itemId:id,duplicate:true,...input});
+    assert.equal(count,1);
+    const local = await lib.invoke("media_get",{ids:[id]},"get");
+    assert.match(JSON.stringify(local.data),/Entrevista/);
+    assert.doesNotMatch(JSON.stringify(local.data),/https|audio\.mp3/);
+    await assert.rejects(lib.invoke("media_player",{action:"play",itemIds:[id],expectedRevision:0},"no-player"),/confirmou/);
+    assert.equal(lib.queue().playing,false);
+    const result = await lib.invoke("media_player",{action:"play",itemIds:[id],expectedRevision:0},"play",false,async q=>q.ids[0]===id);
+    assert.ok(result.ok && lib.queue().playing);
+  } finally {lib.close();}
+});
+
+test("cancelled, refused and malformed acquisitions leave no files, queue or catalog items", async t => {
+  const dir = await fixture(t);
+  await mkdir(path.join(dir,"media"));
+  let stage = 0;
+  const lib = new MediaLibrary(dir,{
+    allowed:()=>true,
+    search: async()=>references([{href:"/watch?v=0123456789a",title:"Test"}]),
+    acquire:async (_source, folder, signal) => {
+      if (stage===0) throw Error("Sem autorização");
+      await writeFile(path.join(folder,"audio.mp3"),Buffer.alloc(920));
+      if (stage===1) {
+        assert.ok((await lib.invoke("media_player",{action:"state"},"during")).ok);
+        lib.cancelAcquisition();
+        assert.ok(signal.aborted);
+      }
+    }
+  });
+  try {
+    await lib.invoke("media_search",{source:"youtube",query:"Test"},"s");
+    for (const error of [/autorização/,/cancelado/,/MP3/]) {
+      await assert.rejects(lib.invoke("media_acquire",{sourceId:"yt-0123456789a"},"op"+stage),error);
+      stage++;
+    }
+    assert.equal(lib.queue().ids.length,0);
+    assert.deepEqual((await lib.invoke("media_search",{source:"library",query:""},"list")).data,{items:[],next:undefined});
+    for (const sub of ["staging","media"]) assert.deepEqual(await readdir(path.join(dir,sub)),[]);
+  } finally {lib.close();}
+});
+
+test("download command is limited to a single anonymous public video", () => {
+  const args = downloadArgs("yt--123456789_", "node:/app/bin/node");
+  assert.deepEqual(args.slice(-2), ["--", "https://www.youtube.com/watch?v=-123456789_"]);
+  for (const flag of ["--no-playlist", "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--max-filesize"])
+    assert.ok(args.includes(flag));
+  assert.ok(!args.some(arg => arg.includes("cookies")));
+  for (const bad of ["https://example.org", "yt-12345678901&list=9", "yt-12345678901/../../", "--exec"])
+    assert.throws(() => sourceURL(bad));
+});

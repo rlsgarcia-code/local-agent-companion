@@ -41,8 +41,30 @@ não ativa a pesquisa geral nem o controle das abas. A lista de domínios segue
 valendo. O navegador abre uma janela isolada e lê os títulos, canais, durações
 e links públicos exibidos. Não exige chave. Guardar salva referências.
 Metadados temporários expiram em 30 dias e são descartados ao iniciar ou
-consultar o catálogo. Para material próprio, use arquivos locais exportados.
-Não há download externo de mídia nem integração com youtube-dl nesta versão.
+consultar o catálogo. A cópia local é independente da referência.
+
+### Baixar e ouvir áudio autorizado
+
+Na **Home**, peça ao agente padrão ou Deep que pesquise uma gravação sua,
+baixe o áudio autorizado e toque a cópia. Também é possível escolher **Baixar
+áudio** ou **Baixar e ouvir** em um resultado do YouTube ou em uma referência
+guardada. Confira o título, o canal e o endereço na janela nativa. Marque a
+confirmação de que você tem direito de baixar e guardar o áudio e clique em
+**Baixar áudio**. Essa confirmação é separada da aprovação da ação em Revisar.
+Nem a aprovação automática nem o modelo podem marcar a caixa pelo usuário.
+A consulta sozinha não inicia uma transferência.
+
+Cada transferência aceita um vídeo público por vez, sem login, cookies, listas,
+transmissões ao vivo ou componentes remotos de execução. O limite é de uma
+hora, 128 MiB e cinco minutos de espera. A Biblioteca mostra o progresso e
+permite cancelar. A cópia MP3 a 192 kb/s fica no acervo local desta instalação.
+Se já existe uma cópia para a mesma referência, a Biblioteca a reutiliza.
+O player também pode tocar a cópia sem rede.
+
+No macOS, o adaptador procura yt-dlp, FFmpeg com libmp3lame e Deno em
+/opt/homebrew/bin no Apple Silicon ou /usr/local/bin em Intel. O Flatpak do
+Alien usa /app/bin/yt-dlp, o Node do motor e o FFmpeg do runtime. O adaptador
+não instala ferramentas nem executa um comando sugerido pelo agente.
 
 ### Abrir links da conversa
 
@@ -79,9 +101,10 @@ Não há migração de credenciais. Chaves antigas permanecem inativas no disco.
   projeção. A pertinência semântica depende do modelo. Uma correção manual
   tem precedência e o mesmo evento consumido não recria um registro excluído.
 - A ferramenta recall_home_context navega por overview, children, search e get.
-  media_search, media_get, media_import, media_update, media_collection e
-  media_player trabalham com IDs. O agente só importa referências retornadas
-  pela pesquisa. Arquivos locais dependem do seletor nativo. Alterações
+  media_search, media_get, media_import, media_acquire, media_update,
+  media_collection e media_player trabalham com IDs. media_import guarda
+  referências. media_acquire pede autorização ao desktop, obtém um MP3 e
+  devolve o itemId local. Aceita apenas um sourceId do catálogo ou da busca. Arquivos locais dependem do seletor nativo. Alterações
   exigem contrato media_effect. O modo Plano bloqueia efeitos e Revisar usa
   o fluxo de aprovação. O player confirma a ação pelo renderer.
 - A busca usa SQLite FTS5. As cópias são lidas em blocos e deduplicadas por
@@ -155,3 +178,27 @@ exibe apenas o código de rede disponível, sem incluir a URL de erro.
 Aceite com perfis descartáveis, busca simulada e local, falha de navegação,
 reparo regressivo, recusa, reconexão e reprodução de um arquivo local sintético.
 O par Mac e Linux usa o engine assinado 1.1.12 e o cliente 0.13.12.
+
+## Integração de aquisição de áudio
+
+Base 42504bb na branch feat/home-media, blocos engine, contracts-sdk e desktop.
+O serviço anuncia desktop-authorized-audio-v1. O cliente indica authorizedAudio
+ao iniciar uma rodada com a ponte da Home conectada. Sem negociação, o agente
+não recebe a ferramenta. O modelo define os efeitos necessários na interpretação
+do pedido. Para baixar e ouvir, a revisão exige o recibo de aquisição e a
+confirmação do player para o mesmo ID. O agente lê a revisão atual da fila
+antes de enviar media_player.play. Uma busca ou referência não satisfaz o par.
+
+O adaptador desktop/audio-acquisition.ts executa os programas com argumentos
+fixos e arquivos temporários privados. desktop/home.ts controla a confirmação
+e o cancelamento. desktop/media-library.ts verifica o arquivo e registra a
+cópia e o recibo na mesma transação do catálogo. A ponte preload e a interface
+renderer/media.js usam o mesmo catálogo e player. O engine não recebe caminhos
+privados nem URLs de transferência.
+
+Aceite automatizado em test/home-media.test.ts e test/task-completion.test.ts
+com modelo e mídia simulados. Inclui os dois agentes, recusas, cancelamento,
+reconexão, concorrência, IDs, fila e correspondência de recibos.
+O teste externo requer permissão de download para a gravação escolhida.
+Verifique em perfil isolado que o tempo do player avança, que a repetição
+reutiliza a cópia e que negar a autorização não grava conteúdo.

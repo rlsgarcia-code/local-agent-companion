@@ -141,7 +141,7 @@ export function libraryPanel(open, report) {
     loadedId = "",
     lastPosition = 0;
   const fail = (error) => {
-    if (visible) status.textContent = error.message || String(error);
+    if (visible) status.textContent = String(error.message || error).replace(/^Error invoking remote method 'home:request': Error:\s*/i, "");
     else report(error);
   };
   const run = (fn) => (event) => {
@@ -171,6 +171,14 @@ export function libraryPanel(open, report) {
     $("home-save").hidden = source.value !== "youtube";
     $("home-add").hidden = $("home-enqueue").hidden = source.value === "youtube";
   };
+  async function acquire(item, play) {
+    const expectedRevision = queue?.revision;
+    const result = await tool("media_acquire", {sourceId:item.id});
+    reset();
+    await load();
+    status.textContent = result.duplicate ? "Áudio já disponível no acervo." : "Áudio salvo no acervo.";
+    if (play) await tool("media_player", {action:"play",itemIds:[result.itemId],expectedRevision});
+  }
   function renderItem(item) {
     const wrap = node("div", "", "home-item");
     const choice = node("input");
@@ -245,6 +253,11 @@ export function libraryPanel(open, report) {
     if (item.mode === "copy")
       actions.append(btn("Apagar cópia", () => request("remove", { id: item.id, erase: true })));
     wrap.append(row(choice, title, play));
+    if (item.mode === "reference") {
+      const download = btn("Baixar áudio", () => acquire(item, false));
+      const listen = btn("Baixar e ouvir", () => acquire(item, true));
+      wrap.append(row(download, listen));
+    }
     if (source.value !== "youtube") wrap.append(actions);
     results.append(wrap);
   }
@@ -445,6 +458,13 @@ export function libraryPanel(open, report) {
       void saveTime().catch(fail);
     }
   };
+  window.companion.onHomeTransfer?.((active) => {
+    $("home-cancel").hidden = !active;
+    $("home-cancel").textContent = active ? "Cancelar download" : "Cancelar importação";
+    $("home-import").disabled = active;
+    if (active) status.textContent = "Aguardando autorização…";
+    else status.textContent = "";
+  });
   window.companion.onHomeProgress?.((text) => (status.textContent = text));
   window.companion.onHomeChanged?.(
     run(async () => {
