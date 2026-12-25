@@ -1,4 +1,4 @@
-import { references, resultsURL, searchResource } from "../desktop/youtube-results";
+import { navigationFailure, references, resultsURL, searchResource } from "../desktop/youtube-results";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
@@ -286,6 +286,9 @@ test("YouTube metadata only, no writes on search, no autoplay or arbitrary sourc
 });
 
 test("public browser confines requests and returns unique canonical video IDs", () => {
+  assert.equal(navigationFailure({code:"ERR_NAME_NOT_RESOLVED",url:"secret"}), "ERR_NAME_NOT_RESOLVED");
+  assert.equal(navigationFailure({errno:-20}), "Chromium -20");
+  assert.doesNotMatch(navigationFailure({code:"ERR_BAD https://secret", message:"secret"}), /secret/);
   const target = resultsURL("dicas & testes #1");
   assert.equal(new URL(target).searchParams.get("search_query"), "dicas & testes #1");
   assert.throws(() => resultsURL("  "));
@@ -307,9 +310,15 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["search", "discovery", "create", "decline"])
+  for (const action of ["search", "discovery", "regression", "blocked", "create", "decline"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
-      const discovery = action === "discovery";
+      const regression = action === "regression";
+      const blocked = action === "blocked";
+      const discovery = regression || blocked || action === "discovery";
+      let scopes = 0, verdicts = 0;
+      const items = Array.from({ length: 10 }, (_, i) => ({ id: "id" + i, title: "Aula " + i,
+        url: "https://example.org/lesson/" + i, extra: "x".repeat(400) }));
+      const initial = "Aulas " + items.map(item => item.url).join(" ");
       const searching = discovery || action === "search";
       let reviewed = false;
       const directory = await fixture(t),
@@ -351,7 +360,7 @@ for (const agentRuntime of ["standard", "deep"])
                 })
               : new AIMessage(
                   searching
-                    ? "Uma aula encontrada."
+                    ? regression ? (calls === 2 ? initial : "Confira a lista.") : blocked ? "Acesso indisponível" : "Uma aula encontrada."
                     : action === "create"
                       ? "Coleção Aulas criada."
                       : "Criação recusada.",
@@ -369,12 +378,23 @@ for (const agentRuntime of ["standard", "deep"])
             if (discovery && name === "evidence_scope_review") {
               assert.match(JSON.stringify(messages), /media_read/);
               reviewed = true;
-              return { delivery:"media_read", objective:"Pesquisar aula", validationCriteria:["c1"], acceptanceCriteria:["Título e link"] };
+              if (regression && ++scopes === 1)
+                return { delivery:"independent_check", objective:"Consultar", validationCriteria:[], acceptanceCriteria:["Consultar"] };
+              return { delivery:"media_read", objective:"Pesquisar aula", validationCriteria:["c1"], acceptanceCriteria:["Título e link", "extraneous biography"] };
             }
             if (name === "task_contract")
               return searching
                 ? { outcome: "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
                 : { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect" };
+            if (name === "completion_verdict" && regression) {
+              const evidence = JSON.parse(messages.at(-1)!.text);
+              assert.doesNotMatch(JSON.stringify(evidence), /extraneous biography/);
+              assert.match(JSON.stringify(evidence.toolEvidence), /lesson\/9/);
+              if (++verdicts === 1) return { verdict:"needs_work", reason:"Clarify" };
+              assert.equal(evidence.previousDraft, initial);
+              assert.equal(evidence.draftAnswer, "Confira a lista.");
+              return { verdict:"satisfied", selectedDraft:"previous", reason:"Supported references" };
+            }
             if (name === "completion_verdict")
               return { verdict: "satisfied", reason: "Catálogo observado", acceptedChecks: [] };
             return {
@@ -464,19 +484,19 @@ for (const agentRuntime of ["standard", "deep"])
             }
             await api("host.respond", {
               id: w.id,
-              value: {
+              value: blocked ? {ok:false, error:"ERR_CONNECTION_RESET"} : {
                 ok: true,
                 data:
                   searching
-                    ? { items: [{ title: "Aula" }] }
+                    ? { items: regression ? items : [{ title: "Aula" }] }
                     : { id: "123", title: "Aulas", members: [], revision: 1 },
                 detail: searching ? "Aula encontrada" : "Coleção criada",
               },
             });
           }
           const state = store.run(reg, run.id);
-          assert.notEqual(state.state, "failed", state.error);
-          if (action === "decline" && state.state === "completed") break;
+          if ((blocked || action === "decline") && state.state === "failed") break;
+          assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
             state.state === "completed" &&
             ((await api("desktop.home.query", { mode: "search", query: "jazz" })) as { items: unknown[] })
@@ -488,8 +508,25 @@ for (const agentRuntime of ["standard", "deep"])
         assert.equal(reviewed, discovery);
         assert.equal(approvals, searching ? 0 : 1);
         assert.equal(hosts, action === "decline" ? 0 : 1);
-        assert.equal(store.run(reg, run.id).state, "completed");
-        if (action === "decline") return;
+        const final = store.run(reg, run.id);
+        const message = (final.result as {message:{text:string;outcome:string}}).message;
+        if (action === "decline" || blocked) {
+          assert.equal(final.state, "failed");
+          assert.equal(message.outcome, "blocked");
+          if (blocked) {
+            assert.match(message.text, /ERR_CONNECTION_RESET/);
+            const metric = store.db.prepare("SELECT value FROM receipts WHERE run=? AND id LIKE ?")
+              .get(run.id, "private:" + run.id + ":tool-time:%") as {value:string};
+            assert.equal(JSON.parse(metric.value).failed, true);
+          }
+          return;
+        }
+        assert.equal(final.state, "completed");
+        if (regression) {
+          assert.equal(scopes, 2);
+          assert.equal(verdicts, 2);
+          assert.equal(message.text, initial);
+        }
         const profile = JSON.stringify(await api("desktop.home.query", { mode: "overview" }));
         assert.match(profile, /Jazz moderno/);
         assert.doesNotMatch(profile, /Pintura/);

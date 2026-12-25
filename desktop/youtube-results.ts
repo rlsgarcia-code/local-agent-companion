@@ -54,3 +54,11 @@ export const readResults = `(() => {
   return { rows, empty: visible(document.querySelector('ytd-search ytd-background-promo-renderer')),
     blocked: !!document.querySelector('form[action*="/sorry/"], #captcha, iframe[src*="recaptcha"], ytd-consent-bump-v2-lightbox') };
 })()`;
+
+// Electron errors also include the full URL and search terms. Retain only the network code.
+export function navigationFailure(error: unknown): string {
+  const info = error as { code?: unknown; errno?: unknown } | undefined;
+  if (typeof info?.code === "string" && /^ERR_[A-Z0-9_]{1,64}$/.test(info.code)) return info.code;
+  if (typeof info?.errno === "number" && Number.isSafeInteger(info.errno)) return "Chromium " + info.errno;
+  return "Confira a conexão ou restrições de acesso.";
+}

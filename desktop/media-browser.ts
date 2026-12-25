@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog, session } from "electron";
-import { readResults, references, resultsURL, searchResource, type VideoReference } from "./youtube-results";
+import { navigationFailure, readResults, references, resultsURL, searchResource, type VideoReference } from "./youtube-results";
 
 // Separate from tabs with a login or form control. A grant covers one public search only.
 export class MediaBrowser {
@@ -59,7 +59,12 @@ export class MediaBrowser {
           timer = setTimeout(() => reject(Error("O YouTube não mostrou resultados a tempo. Confira a conexão ou restrições de acesso.")), 20000);
         });
         const collect = async () => {
-          await contents.loadURL(target).catch(() => { throw Error("Não foi possível abrir a busca do YouTube. Confira a conexão ou restrições de acesso."); });
+          try {
+            await contents.loadURL(target);
+          } catch (error) {
+            active();
+            throw Error("Não foi possível abrir a busca do YouTube. " + navigationFailure(error));
+          }
           for (let i = 0; ; i++) {
             active();
             if (contents.isDestroyed() || contents.getURL() !== target)

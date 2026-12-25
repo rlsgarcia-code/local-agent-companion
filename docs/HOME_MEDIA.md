@@ -123,3 +123,25 @@ carrega o arquivo nem recebe o caminho. O elemento de reprodução e a imagem
 de vídeo ficam no Companion. Mantenha a janela principal aberta ou minimizada.
 Fechar a janela principal encerra o player. Fila e posição ficam na Home.
 Posição da janela, modo compacto e fixação duram até o fim da sessão do app.
+
+## Verificação de entregas escritas
+
+Base 7022b7a da branch feat/home-media. Os blocos engine e desktop usam o mesmo
+fluxo para ReAct e Deep. O middleware reavalia uma classificação de verificação
+inconsistente uma única vez, sem executar comandos. Persistindo o conflito,
+a execução para. Na revisão escrita, o pedido original define o escopo. O modelo
+seleciona a versão mais bem sustentada entre a resposta atual e a anterior
+(até 12 mil caracteres). A seleção continua sujeita às provas obrigatórias.
+O contexto inclui até oito resultados recentes bem-sucedidos, com até 3.500
+caracteres por resultado e indicação de cortes. Listas longas usam projeção
+por item. A seleção e as provas são independentes de palavras do pedido.
+
+Falha explícita do adaptador é uma ToolMessage de erro. O recibo da operação
+continua fechado para evitar repetição. O serviço marca a rodada bloqueada
+como failed e preserva a mensagem com outcome blocked para diagnóstico e
+continuação. O protocolo e as permissões permanecem os mesmos. O navegador
+exibe apenas o código de rede disponível, sem incluir a URL de erro.
+
+Aceite com perfis descartáveis, busca simulada e local, falha de navegação,
+reparo regressivo, recusa, reconexão e reprodução de um arquivo local sintético.
+O par Mac e Linux usa o engine assinado 1.1.12 e o cliente 0.13.12.

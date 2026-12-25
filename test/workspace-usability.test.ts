@@ -441,11 +441,12 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
     assert.ok(waits.some(wait => wait.id === id));
     await assert.rejects(service.dispatch(registration, "approvals.respond", { id, value: { approved: true, guidance: "Proceed" } }, "second"));
     await service.dispatch(registration, "approvals.respond", { id, value: { approved: false, guidance: "Keep the original intact" } }, "second");
-    while (store.run(registration, run.id).state !== "completed" && Date.now() < deadline)
+    while (!["failed", "completed"].includes(store.run(registration, run.id).state) && Date.now() < deadline)
       await new Promise(resolve => setTimeout(resolve, 10));
     const terminal = store.run(registration, run.id);
-    assert.equal(terminal.state, "completed", terminal.error);
+    assert.equal(terminal.state, "failed", terminal.error);
     assert.equal((terminal.result as { message: { status: string } }).message.status, "failed");
+    assert.equal((terminal.result as { message: { outcome: string } }).message.outcome, "blocked");
     const receipt = store.db.prepare("SELECT value FROM receipts WHERE run=? AND status='completed' AND value LIKE '%Keep the original intact%'").get(run.id) as { value: string } | undefined;
     assert.equal(receipt && JSON.parse(receipt.value).value.data.status, "error");
     assert.equal(await readFile(file, "utf8"), "original");
@@ -635,7 +636,7 @@ for (const agentRuntime of ["standard", "deep"] as const) {
           assert.doesNotMatch(result.message.text, /c1|invented fact/);
           assert.ok(!executor.boundTools.some(name => ["write_file", "run_command", "run_sandbox_command", "run_validation"].includes(name)));
         }
-        assert.deepEqual(stages, ["task_contract", "evidence_scope_review"]);
+        assert.deepEqual(stages, ["task_contract", "evidence_scope_review", ...(delivery === "independent_check" ? ["evidence_scope_review"] : [])]);
       } finally { await runtime.shutdown(); saver.db.close(); await rm(dir, { recursive: true, force: true }); }
     });
   }

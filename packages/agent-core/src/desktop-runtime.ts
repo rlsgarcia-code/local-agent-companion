@@ -385,7 +385,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         : tools;
       const home = options.home;
       let mediaBlocker: string | undefined;
-      const mediaGuidance = "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Use a minimal public query without private information. No API key is needed. A search can require user consent. Respect refusals. Report only observed results and their links. Never infer permission to save, play or download.";
+      const mediaGuidance = "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Use a minimal public query without private information. No API key is needed. A search can require user consent. Respect refusals. Report only observed results and their links. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Never infer permission to save, play or download.";
       let personalContext=home?.context(options.userQuestion??options.request) ?? "";
       const mediaLabels = {
         media_search:"Pesquisar na biblioteca ou no YouTube", media_get:"Consultar mídia",
@@ -393,15 +393,17 @@ export class OllamaDesktopRuntime extends OllamaModels {
         media_collection:"Organizar coleção",media_player:"Controlar reprodução"
       };
       const media = home ? (Object.keys(mediaTools) as MediaTool[]).map(name=>{
-        const invoke=async (input:unknown)=>{
+        const invoke=async (input:unknown, runtime:ToolRunnableConfig)=>{
+          // Use the native tool status so receipts, telemetry and the verifier agree.
+          const failure = (reply: unknown) => rejectedDesktopTool(runtime, JSON.stringify(reply));
           const read=mediaRead(name,input);
           if(name==="media_search" && mediaBlocker && (input as {source?:string}).source==="youtube")
-            return {ok:false,error:mediaBlocker};
-          if(!read && options.mode==="plan")return {ok:false,error:"Modo plano."};
+            return failure({ok:false,error:mediaBlocker});
+          if(!read && options.mode==="plan")return failure({ok:false,error:"Modo plano."});
           if(!read && options.mode==="review"){
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
               title:mediaLabels[name],detail:JSON.stringify(input).slice(0,600),confirmLabel:"Permitir"});
-            if(decision!==true)return {ok:false,decision};
+            if(decision!==true)return failure({ok:false,decision});
           }
           const id=activity("context",mediaLabels[name],undefined,"active");
           try {
@@ -412,7 +414,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
             const collection = name === "media_collection" && result.ok ? (result.data as {id?:string})?.id : undefined;
             updateActivity(id,"context",mediaLabels[name],detail,result.ok?"complete":"failed","execution",collection);
             if(result.ok)executionEvidence.push({kind:read?"media_read":"media_effect",detail:JSON.stringify({name,input,detail}).slice(0,1600)});
-            return result;
+            return result.ok ? result : failure(result);
           }catch(error){
             updateActivity(id,"context",mediaLabels[name],"Operação interrompida","failed","execution");throw error;
           }

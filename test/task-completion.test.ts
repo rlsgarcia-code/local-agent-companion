@@ -1,3 +1,4 @@
+import { reviewExcerpt } from "../packages/agent-core/src/task-completion";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -572,4 +573,17 @@ test("a Deep Agent can recover from read-only completion and write a real tempor
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("review of large structured evidence keeps bounded whole references and reports omissions", () => {
+  const rows = Array.from({length: 90}, (_, i) => ({path: "docs/" + i, title: "a".repeat(100), text: "sensitive-value"}));
+  const excerpt = reviewExcerpt(JSON.stringify({results:rows}), ["sensitive-value"]);
+  assert.ok(excerpt.length <= 3500);
+  const projected = JSON.parse(excerpt);
+  assert.ok(projected.items.length > 1 && projected.truncated);
+  assert.equal(projected.items.length + projected.omittedItems, rows.length);
+  assert.equal(projected.items.at(-1).path, rows[projected.items.length-1]!.path);
+  assert.doesNotMatch(excerpt, /sensitive-value/);
+  assert.match(reviewExcerpt("plain".repeat(1200)), /truncated/);
 });

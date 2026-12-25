@@ -1874,7 +1874,7 @@ export class AgentService {
               }
             }
             const message = "profile" in spec ? (result as { message?: { outcome?: string } }).message : undefined;
-            const terminal = this.store.updateRun(reg, run.id, message?.outcome === "failed" ? "failed" : "completed", {
+            const terminal = this.store.updateRun(reg, run.id, message?.outcome === "failed" || message?.outcome === "blocked" ? "failed" : "completed", {
               result: Buffer.byteLength(JSON.stringify(result)) > 512 * 1024
                 ? { kind: "agent-result-transfer", ...this.persistTransfer(reg, `result:${run.id}`, this.protect(reg, result)) }
                 : this.protect(reg, result),

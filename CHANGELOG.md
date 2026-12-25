@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.12
+
+- Reassess inconsistent verification requests once and keep the original user scope in written reviews.
+- Preserve structured references and compare replacement drafts against previously observed answers.
+- Record blocked desktop tasks as failed with their original result. Preserve browser network codes without query data. Engine and SDK 1.1.12.
+
 ## 0.13.11
 
 - Discover public video references with a one-search browser grant and no YouTube API key.
