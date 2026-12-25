@@ -396,8 +396,13 @@ for (const agentRuntime of ["standard", "deep"])
             if (action === "create" && name === "delivery_intent_review") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect file owner/);
               assert.match(JSON.stringify(messages), /media_collection.create/);
-              return { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect",
-                requiredEffects: ["media_collection.create"] };
+              return { outcome: "answer", objective: "wrong text scope", requiredEvidence: "media_read" };
+            }
+            if (name === "continuation_destination") {
+              assert.match(JSON.stringify(messages), new RegExp(itemId));
+              assert.doesNotMatch(JSON.stringify(messages), /wrong text scope/);
+              return searching ? { goal: "Procurar", primary: "information" }
+                : { goal: "Criar coleção", primary: "media_collection.create" };
             }
             if (audio && name === "task_contract") {
               return { outcome: agentRuntime === "deep" ? "plan" : "answer", objective: "incorrect written hypothesis", requiredEvidence: "none" };
@@ -482,7 +487,10 @@ for (const agentRuntime of ["standard", "deep"])
           sessionId: session.id,
           key: "test",
           spec: {
-            thread: { id: "test", title: "test", messages: [], createdAt: 0, updatedAt: 0 },
+            thread: { id: "test", title: "test", messages: action === "create" || action === "search" ? [
+              { id: "result", createdAt: 0, role: "assistant", outcome: "verified", text: "Objeto salvo",
+                outputs: { report: { references: [{ operation: "media_collection.create", id: itemId }] } } }
+            ] : [], createdAt: 0, updatedAt: 0 },
             ...(audio ? { authorizedAudio: true } : {}),
             request:
               (audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
