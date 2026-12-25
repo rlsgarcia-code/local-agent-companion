@@ -43,7 +43,7 @@ import {
 import { completionReviewChanges } from "./completion-review";
 import { ArtifactReview, criterionList, validationPlan } from "./artifact-validation";
 import { ArtifactLedger, survey, version } from "./desktop-artifacts";
-import type { DesktopReport } from "../../contracts/src/desktop";
+import { resultReferences, type DesktopReport } from "../../contracts/src/desktop";
 import { ChangeTracker } from "../../adapter-workspace/src/change-tracker";
 import { isSensitiveWorkspacePath } from "../../adapter-workspace/src/sensitive-files";
 import { evaluateCommandPolicy } from "../../adapter-workspace/src/command-policy";
@@ -421,8 +421,13 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 name === "media_player" && data?.playing ? data.ids?.[data.index ?? 0] : undefined;
               const confirmed = !(name === "media_acquire" || (name === "media_player" && action === "play")) ||
                 (typeof itemId === "string" && /^[a-f0-9]{64}$/.test(itemId));
+              const effect = read ? undefined : action ? name+"."+action : name;
+              if (confirmed && effect && (itemId || collection)) {
+                const entry = resultReferences.safeParse([{ operation: effect, id: itemId ?? collection }]);
+                if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
+              }
               if (confirmed) executionEvidence.push({kind:read?"media_read":"media_effect",
-                effect:read ? undefined : action ? name+"."+action : name,
+                effect,
                 itemId, detail:JSON.stringify({name,input,itemId,detail}).slice(0,1600)});
             }
             return result.ok ? result : failure(result);
@@ -520,6 +525,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
         reviewWrittenScope: provider.kind === "ollama",
         deliveryContext: {
           request: options.userQuestion ?? options.request,
+          references: options.thread.messages.slice(-8).flatMap(message => {
+            if (message.role !== "assistant" || message.outcome !== "verified") return [];
+            const parsed = resultReferences.safeParse(message.outputs?.report?.references);
+            return parsed.success ? parsed.data : [];
+          }).slice(-12),
           effects: media.flatMap(({ name, description }) => {
             const tool = name as MediaTool;
             const fields = mediaTools[tool].shape;

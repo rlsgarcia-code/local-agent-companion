@@ -123,7 +123,13 @@ export const validationProof = z.object({
   method: z.string().max(800), expected: z.string().max(300), limits: z.string().max(500),
   justification: z.string().max(500), accepted: z.boolean().optional(),
 });
+// Opaque pointers returned to this conversation. They confer no permission or current evidence.
+export const resultReferences = z.array(z.object({
+  operation: z.string().regex(/^[a-z_]+(?:\.[a-z_]+)?$/).max(128),
+  id: z.string().regex(/^[a-f0-9-]{32,64}$/),
+}).strict()).max(12);
 export const desktopReport = z.object({
+  references: resultReferences.optional(),
   objective: z.string().max(2000),
   criteria: z.array(z.string().max(1000)).max(20),
   capabilities: z.array(z.string().max(128)).max(200),

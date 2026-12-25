@@ -219,3 +219,10 @@ O aceite abrange descoberta sem alteração, continuação com dependência entr
 ferramentas, conferência do resultado no destino e um pedido de edição de
 arquivo após conversa explicativa. As descrições de parâmetros no SDK são
 aditivas. Os clientes sem contexto de entrega mantêm a interface anterior.
+
+Para continuações, outputs.report.references guarda até 12 pares de operação
+e identificador devolvidos por ferramentas da Home. O executor recebe até 12
+referências das últimas oito mensagens da conversa atual, somente de respostas
+verificadas e da família de operações pertinente. São pistas para consultar o
+estado atual. Não substituem aprovação, revisão de concorrência ou recibos
+desta rodada. O campo é opcional para históricos e clientes anteriores.

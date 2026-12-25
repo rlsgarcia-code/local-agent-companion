@@ -557,7 +557,11 @@ for (const agentRuntime of ["standard", "deep"])
         assert.equal(approvals, audio ? 2 : searching ? 0 : 1);
         assert.equal(hosts, audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
-        const message = (final.result as {message:{text:string;outcome:string}}).message;
+        const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
+        if (audio) assert.deepEqual(message.outputs?.report?.references, [
+          { operation: "media_acquire", id: itemId }, { operation: "media_player.play", id: itemId }
+        ]);
+        if (searching || action === "decline") assert.equal(message.outputs?.report?.references, undefined);
         if (action === "decline" || blocked) {
           assert.equal(final.state, "failed");
           assert.equal(message.outcome, "blocked");

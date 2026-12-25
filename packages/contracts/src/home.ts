@@ -105,10 +105,11 @@ export const mediaTools = {
   media_player: z
     .object({
       action: z.enum(["state", "play", "pause", "next", "enqueue"]),
-      itemIds: ids.optional().describe("Local library itemId values to play or enqueue. Omit for state and to resume an existing queue."),
+      itemIds: z.array(z.string().regex(/^[a-f0-9]{64}$/, "Look up local item IDs before playback.")).max(100).optional()
+        .describe("Copy the exact 64-character local item IDs from the library or collection members, never an external or collection ID. Omit for state and to resume the existing queue."),
       expectedRevision: z.number().int().nonnegative().optional().describe("Required for every action except state. Read revision from state immediately before the action."),
     })
-    .strict().describe("Call state first. Wait for the result, then pass data.revision as expectedRevision and local itemIds to play. Never issue state and play together."),
+    .strict().describe("For a collection use media_collection list and get to look up its members before playback. Call state and wait for data.revision. Use it as expectedRevision and copy the member IDs into itemIds to play."),
 };
 export type MediaTool = keyof typeof mediaTools;
 export type MediaInput<K extends MediaTool> = z.infer<(typeof mediaTools)[K]>;
