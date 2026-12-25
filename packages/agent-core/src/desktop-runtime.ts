@@ -247,14 +247,19 @@ export class OllamaDesktopRuntime extends OllamaModels {
         }
         options.callbacks.activity(value);
       };
+      // A host activity owns its call's terminal status. Stream completion
+      // means the invocation returned, including when the host refused it.
+      const reportedCalls = new Set<string>();
       const activity = (
         kind: DesktopActivity["kind"],
         title: string,
         detail?: string,
         status: DesktopActivity["status"] = "complete",
         phase?: DesktopActivity["phase"],
+        callId?: string,
       ) => {
-        const id = randomUUID();
+        const id = callId || randomUUID();
+        if (callId) reportedCalls.add(callId);
         publishActivity({
           id,
           kind,
@@ -396,17 +401,20 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const media = home ? (Object.keys(mediaTools) as MediaTool[]).filter(name => name !== "media_acquire" || home.authorizedAudio).map(name=>{
         const invoke=async (input:unknown, runtime:ToolRunnableConfig)=>{
           // Use the native tool status so receipts, telemetry and the verifier agree.
-          const failure = (reply: unknown) => rejectedDesktopTool(runtime, JSON.stringify(reply));
+          const failure = (reply: unknown, reason?: string) => {
+            if (reason) activity("context", mediaLabels[name], reason, "failed", "execution", runtime.toolCall?.id);
+            return rejectedDesktopTool(runtime, JSON.stringify(reply));
+          };
           const read=mediaRead(name,input);
           if(mediaBlocker && (!read || (name==="media_search" && (input as {source?:string}).source==="youtube")))
-            return failure({ok:false,error:mediaBlocker});
-          if(!read && options.mode==="plan")return failure({ok:false,error:"Modo plano."});
+            return failure({ok:false,error:mediaBlocker}, mediaBlocker);
+          if(!read && options.mode==="plan")return failure({ok:false,error:"Modo plano."}, "Modo plano.");
           if(!read && options.mode==="review"){
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
               title:mediaLabels[name],detail:JSON.stringify(input).slice(0,600),confirmLabel:"Permitir"});
-            if(decision!==true)return failure({ok:false,decision});
+            if(decision!==true)return failure({ok:false,decision}, "Ação não autorizada.");
           }
-          const id=activity("context",mediaLabels[name],undefined,"active");
+          const id=activity("context",mediaLabels[name],undefined,"active","execution",runtime.toolCall?.id);
           try {
             const result=await home.invoke(name,input);
             const detail=result.detail??result.error??name;
@@ -886,7 +894,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
         resume: Boolean(options.execution),
         requireCheckpoint: options.execution?.requireCheckpoint,
         delta: publishDelta, turn: finishTurn,
-        tools: (calls) => consumeToolCallActivities(calls, publishActivity),
+        tools: (calls) => consumeToolCallActivities(calls, event => {
+          if (!reportedCalls.has(event.id)) publishActivity(event);
+        }),
       }).catch(error => {
         const failure = modelFailures.terminalError(error, signal);
         if (!interpreted && interpretationActivity && failure instanceof ModelTransportError)

@@ -12,6 +12,11 @@ export const sourceURL = (id: string) => {
   return "https://www.youtube.com/watch?v=" + id.slice(3);
 };
 
+export function requireAudioConsent(answer: { response: number; checkboxChecked: boolean }): void {
+  if (answer.response !== 0) throw Error("Download cancelado. Nenhuma cópia foi feita.");
+  if (answer.checkboxChecked !== true) throw Error("O direito de guardar o áudio não foi confirmado. Nenhuma cópia foi feita.");
+}
+
 // Only the host chooses programs and arguments. Never inherit a project PATH,
 // browser session, proxy credentials, plugin, config or shell command.
 function programs() {

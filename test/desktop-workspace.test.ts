@@ -715,7 +715,8 @@ test("desktop keeps streaming stable and projects LangChain tool progress", asyn
   assert.match(renderer, /updateMessageElement\(article, message, appState.snapshot.running\)/);
   assert.match(renderer, /1 nova atualização ↓/);
   assert.match(renderer, /existing >= 0.*splice\(existing, 1/s);
-  assert.match(runtime, /tools: \(calls\) => consumeToolCallActivities\(calls, publishActivity\)/);
+  assert.match(runtime, /tools: \(calls\) => consumeToolCallActivities\(calls, event =>/);
+  assert.match(runtime, /if \(!reportedCalls\.has\(event\.id\)\) publishActivity\(event\)/);
   assert.match(runtime, /Promise.allSettled\(\[call\.output, call\.status, call\.error\]/);
   assert.match(runtime, /isToolMessage\(value\)/);
   assert.match(runtime, /status: "active"/);

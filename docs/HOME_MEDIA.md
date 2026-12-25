@@ -69,11 +69,11 @@ não instala ferramentas nem executa um comando sugerido pelo agente.
 ### Abrir links da conversa
 
 O botão **Web** controla a pesquisa. O navegador tem permissão própria.
-Ao clicar em um link HTTPS externo com a Internet desativada, o Companion
-mostra o endereço no painel Web. Selecione **Ativar Internet**, confira o
-endereço, clique em **＋** e decida se quer permitir o domínio. Ativar a Internet
-por si só não abre a página nem concede controle ao agente. Se cancelar, o
-endereço fica disponível na conversa atual e é limpo ao trocar de conversa.
+Clique em um link da conversa ou digite um endereço e pressione Enter ou **＋**.
+Se a navegação estiver desligada, o diálogo **Ativar e abrir** pede permissão
+para a sessão e para o domínio indicado. Cancelar preserva o endereço sem abrir
+uma aba. Trocar de conversa descarta o endereço e as aprovações de domínio.
+Ativar a navegação pelo botão não abre a página nem concede controle ao agente.
 A referência externa não entra na fila de reprodução local.
 
 ## Revisão e pesquisa por navegador

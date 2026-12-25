@@ -45,6 +45,7 @@ export class DesktopContextBrowser {
   private managedBrowserPage?: Page;
   private managedBrowserStarting?: Promise<void>;
   private conversationGeneration = 0;
+  private accessRevision = 0;
   private readonly clickTokens = new Map<string, ClickToken>();
 
   public constructor(
@@ -102,6 +103,7 @@ export class DesktopContextBrowser {
   }
 
   public setExternalAccess(enabled: boolean): DesktopContextSnapshot {
+    this.accessRevision += 1;
     this.externalAccess = enabled;
     if (!enabled) {
       this.approvedDomains.clear();
@@ -145,7 +147,7 @@ export class DesktopContextBrowser {
       await this.closeManagedBrowser();
       return this.snapshot();
     }
-    if (!this.externalAccess) throw new Error("Ative Internet antes de abrir o navegador separado.");
+    if (!this.externalAccess) throw new Error("Ative a navegação no painel Web antes de abrir o navegador separado.");
     if (!this.agentControl) throw new Error("Ative ‘Controle do agente’ antes de usar o navegador separado.");
     if (!this.managedBrowserProfileDirectory) throw new Error("O perfil separado do navegador não está disponível nesta instalação.");
     const host = this.getWindow();
@@ -203,12 +205,16 @@ export class DesktopContextBrowser {
     }
   }
 
-  public async open(value: string): Promise<DesktopContextSnapshot> {
+  public async open(value: string, initiator: "user" | "runtime" = "runtime"): Promise<DesktopContextSnapshot> {
     if (this.tabs.size >= MAX_TABS) throw new Error(`Feche uma aba antes de abrir outra. O limite é ${MAX_TABS}.`);
     const target = resolveDesktopContextTarget(value);
     if (target.kind !== "local") {
-      if (!this.externalAccess) throw new Error("Ative Internet na visão Contexto antes de abrir páginas externas ou pesquisar.");
-      if (!await this.ensureExternalDomain(target.url)) throw new Error("A navegação externa foi cancelada.");
+      const generation = this.conversationGeneration;
+      if (!this.externalAccess && initiator !== "user") throw new Error("Ative a navegação no painel Web antes de abrir páginas externas.");
+      if (!await this.ensureExternalDomain(target.url, initiator === "user") ||
+          generation !== this.conversationGeneration || !this.isNavigationAllowed(target.url))
+        throw new Error("A navegação externa foi cancelada.");
+      if (this.tabs.size >= MAX_TABS) throw new Error("Feche uma aba antes de abrir outra.");
     }
     const id = randomUUID();
     const view = new WebContentsView({
@@ -393,23 +399,29 @@ export class DesktopContextBrowser {
     }
   }
 
-  private async ensureExternalDomain(value: string): Promise<boolean> {
+  private async ensureExternalDomain(value: string, userInitiated = false): Promise<boolean> {
+    const enable = !this.externalAccess;
+    if (enable && !userInitiated) return false;
+    const generation = this.conversationGeneration;
+    const revision = this.accessRevision;
     const url = new URL(value);
-    if (isApprovedBrowserHost(url.hostname, this.approvedDomains)) return true;
+    if (!enable && isApprovedBrowserHost(url.hostname, this.approvedDomains)) return true;
     const domain = browserApprovalDomain(url.hostname);
     const host = this.getWindow();
     if (!host) return false;
     const result = await dialog.showMessageBox(host, {
       type: "warning",
       title: "Navegação externa",
-      message: `Permitir acesso visual a ${domain}?`,
-      detail: "A autorização vale apenas nesta sessão. Outros domínios e redirects continuam bloqueados até nova aprovação.",
-      buttons: ["Permitir este domínio", "Cancelar"],
+      message: enable ? `Ativar a navegação e abrir ${url.host}?` : `Permitir acesso visual a ${domain}?`,
+      detail: `A autorização vale apenas nesta sessão para ${domain} e seus subdomínios. Outros domínios exigem nova aprovação. O controle do agente permanece ${this.agentControl ? "ligado" : "desligado"}.`,
+      buttons: [enable ? "Ativar e abrir" : "Permitir este domínio", "Cancelar"],
       defaultId: 1,
       cancelId: 1,
       noLink: true
     });
-    if (result.response !== 0) return false;
+    if (result.response !== 0 || generation !== this.conversationGeneration || revision !== this.accessRevision ||
+        host.isDestroyed() || host !== this.getWindow()) return false;
+    if (enable) this.setExternalAccess(true);
     this.approvedDomains.add(domain);
     return true;
   }
@@ -514,7 +526,7 @@ export class DesktopContextBrowser {
   private async openManaged(value: string): Promise<void> {
     const target = resolveDesktopContextTarget(value);
     if (target.kind !== "local") {
-      if (!this.externalAccess) throw new Error("Ative Internet na visão Contexto antes de abrir páginas externas ou pesquisar.");
+      if (!this.externalAccess) throw new Error("Ative a navegação no painel Web antes de abrir páginas externas.");
       if (!await this.ensureExternalDomain(target.url)) throw new Error("A navegação externa foi cancelada.");
     }
     await this.ensureManagedBrowser();

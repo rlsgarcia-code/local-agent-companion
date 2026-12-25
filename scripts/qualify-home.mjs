@@ -7,6 +7,7 @@ import path from "node:path";
 import { _electron } from "playwright-core";
 import electron from "electron";
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "companion-home-")));
+console.log("QUALIFICATION_ROOT",root);
 const user = path.join(root, "user");
 await mkdir(user);
 const project = path.join(root, "project");
@@ -39,7 +40,19 @@ try {
   assert.notEqual(state.threads[0].id, "legacy");
   // Reproduce clicking a rendered answer without contacting an external site.
   const link = "https://example.org/docs?item=1&key=2";
-  await page.evaluate((href) => {
+  await app.evaluate(({ dialog, session }) => {
+    const browser = session.fromPartition("local-companion-visual-context");
+    browser.protocol.handle("https", () => new Response("<title>Offline fixture</title>", {
+      headers: { "Content-Type": "text/html" },
+    }));
+    const prompts = [];
+    dialog.navigationPrompts = prompts;
+    dialog.showMessageBox = async (_owner, options) => {
+      prompts.push([options.buttons?.[0], options.defaultId, options.cancelId]);
+      return { response: prompts.length === 2 ? 0 : 1, checkboxChecked: false };
+    };
+  });
+  const clickAnswer = () => page.evaluate((href) => {
     const button = document.createElement("button");
     button.className = "message-link";
     button.dataset.linkKind = "web";
@@ -47,26 +60,53 @@ try {
     document.querySelector("#conversation").append(button);
     button.click();
   }, link);
+  await clickAnswer();
   await page.waitForSelector("#context-view");
-  assert.equal(await page.inputValue("#context-input"), link);
-  assert.equal(await page.getAttribute("#context-external-toggle", "aria-pressed"), "false");
-  await page.click("#context-external-toggle");
-  await page.waitForSelector('#context-external-toggle[aria-pressed="true"]');
-  const browser = await page.evaluate(async () => (await window.companion.snapshot()).context);
-  assert.equal(browser.tabs.length, 0);
-  assert.equal(browser.agentControl, false);
-  await app.evaluate(({dialog}) => {
-    dialog.showMessageBox = async (_owner, options) => {
-      if (options.buttons?.[0] !== "Permitir este domínio") throw Error("Unexpected prompt");
-      return {response:1,checkboxChecked:false};
-    };
-  });
-  await page.click("#context-open-form button");
   await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("navegação externa foi cancelada"));
   assert.equal(await page.inputValue("#context-input"), link);
+  assert.equal(await page.getAttribute("#context-external-toggle", "aria-pressed"), "false");
+  assert.deepEqual(await app.evaluate(({dialog}) => dialog.navigationPrompts), [["Ativar e abrir", 1, 1]]);
   assert.equal(await page.evaluate(async () => (await window.companion.snapshot()).context.tabs.length), 0);
+  // Same path for a pasted URL and a staged link. Only the requested page opens.
+  await page.click("#context-open-form button");
+  await page.waitForFunction(() => document.querySelector("#context-input").value === "");
+  const browser = await page.evaluate(async () => window.companion.snapshot());
+  assert.equal(browser.context.externalAccess, true);
+  assert.equal(browser.context.agentControl, false);
+  assert.equal(browser.webResearch?.enabled, state.webResearch?.enabled);
+  assert.equal(browser.context.tabs.length, 1);
+  assert.equal(browser.context.tabs[0].url, link);
+  assert.equal(browser.context.tabs[0].included, false);
+  assert.equal(browser.context.tabs[0].status, "ready");
+  await clickAnswer();
+  assert.equal(await page.evaluate(async () => (await window.companion.snapshot()).context.tabs.length), 1);
+  await page.fill("#context-input", "https://example.net/");
+  await page.press("#context-input", "Enter");
+  await page.waitForFunction(() => !document.querySelector("#context-open-form button").disabled);
+  assert.deepEqual(await app.evaluate(({dialog}) => dialog.navigationPrompts), [
+    ["Ativar e abrir", 1, 1], ["Ativar e abrir", 1, 1], ["Permitir este domínio", 1, 1],
+  ]);
+  assert.equal(await page.inputValue("#context-input"), "https://example.net/");
+  assert.equal(await page.evaluate(async () => (await window.companion.snapshot()).context.tabs.length), 1);
   await page.click("#context-external-toggle");
   await page.waitForSelector('#context-external-toggle[aria-pressed="false"]');
+  assert.equal(await page.evaluate(async () => (await window.companion.snapshot()).context.tabs.length), 0);
+  // An approval answered after a revocation must not re-enable navigation.
+  await app.evaluate(({dialog}) => {
+    dialog.showMessageBox = () => new Promise(resolve => { dialog.replyLater = resolve; });
+  });
+  const late = page.evaluate(href => window.companion.openContext(href).then(() => "opened", e => e.message), link);
+  await app.evaluate(async ({dialog}) => {
+    for (let i = 0; i < 100 && !dialog.replyLater; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    if (!dialog.replyLater) throw Error("Missing navigation confirmation");
+  });
+  await page.evaluate(() => window.companion.setContextExternalAccess(false));
+  await app.evaluate(({dialog}) => dialog.replyLater({response:0, checkboxChecked:false}));
+  assert.match(await late, /navegação externa foi cancelada/);
+  const revoked = await page.evaluate(async () => (await window.companion.snapshot()).context);
+  assert.equal(revoked.externalAccess, false);
+  assert.equal(revoked.tabs.length, 0);
+  await app.evaluate(({session}) => session.fromPartition("local-companion-visual-context").protocol.unhandle("https"));
   await page.click("#context-close");
   await page.click("#context-button");
   await page.click('[data-context-destination="library"]');

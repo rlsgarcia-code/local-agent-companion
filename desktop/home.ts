@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { MediaLibrary, overlaps, type Queue } from "./media-library";
-import { downloadAudio, sourceURL } from "./audio-acquisition";
+import { downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
 import { MediaBrowser } from "./media-browser";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
@@ -78,7 +78,8 @@ export async function initHome(
           checkboxLabel:"Tenho direito de baixar e guardar este áudio", checkboxChecked:false,
           buttons:["Baixar áudio","Cancelar"], cancelId:1, defaultId:1, noLink:true, signal,
         });
-        if (answer.response !== 0 || !answer.checkboxChecked) throw Error("Download sem autorização. Nenhuma cópia foi feita.");
+        signal.throwIfAborted();
+        requireAudioConsent(answer);
         if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
         await downloadAudio(source.id,directory,signal,progress);
         if (!permitted()) throw Error("O acesso mudou. Download cancelado.");

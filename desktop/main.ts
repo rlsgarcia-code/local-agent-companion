@@ -762,9 +762,11 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
     pending.resolve(parsed);
     return publishSnapshot();
   });
-  ipcMain.handle("companion:context-open", async (_event, value: unknown) => {
+  ipcMain.handle("companion:context-open", async (event, value: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("Janela não autorizada.");
     if (typeof value !== "string") throw new Error("Informe uma URL, localhost ou pesquisa.");
-    return contextBrowser.open(value);
+    return contextBrowser.open(value, "user");
   });
   ipcMain.handle("companion:context-select", async (_event, id: unknown) => {
     if (typeof id !== "string") throw new Error("Aba de contexto inválida.");

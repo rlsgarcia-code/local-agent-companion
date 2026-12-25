@@ -1,4 +1,4 @@
-import { downloadArgs, sourceURL } from "../desktop/audio-acquisition";
+import { downloadArgs, requireAudioConsent, sourceURL } from "../desktop/audio-acquisition";
 import { navigationFailure, references, resultsURL, searchResource } from "../desktop/youtube-results";
 import assert from "node:assert/strict";
 import {
@@ -27,6 +27,13 @@ import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { Run, Registration } from "../packages/contracts/src/index";
+
+test("cancel and missing consent are distinct and neither authorizes a transfer", () => {
+  for (const checkboxChecked of [true, false])
+    assert.throws(() => requireAudioConsent({ response: 1, checkboxChecked }), /Download cancelado/);
+  assert.throws(() => requireAudioConsent({ response: 0, checkboxChecked: false }), /não foi confirmado/);
+  assert.doesNotThrow(() => requireAudioConsent({ response: 0, checkboxChecked: true }));
+});
 
 async function fixture(t: test.TestContext) {
   const dir = await mkdtemp(path.join(tmpdir(), "home-media-"));
@@ -312,9 +319,10 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["search", "discovery", "regression", "blocked", "create", "decline", "audio"])
+  for (const action of ["search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
-      const audio = action === "audio";
+      const cancelled = action === "cancel-download";
+      const audio = action === "audio" || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
       const steps = [
@@ -355,7 +363,7 @@ for (const agentRuntime of ["standard", "deep"])
         }
         async _generate(_messages: BaseMessage[]) {
           if (audio) {
-            const step = steps[calls++];
+            const step = cancelled && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
               content: "",
               tool_calls: [{ name: step.name, args: step.args, id: "audio" + calls, type: "tool_call" }],
@@ -523,7 +531,10 @@ for (const agentRuntime of ["standard", "deep"])
               assert.ok(step, "Unexpected media operation");
               assert.equal(w.payload.tool, step.name);
               assert.deepEqual(w.payload.input, step.args);
-              await api("host.respond", { id: w.id, value: { ok: true, data: step.data, detail: step.name } });
+              const value = cancelled && step.name === "media_acquire"
+                ? { ok: false, error: "Download cancelado. Nenhuma cópia foi feita." }
+                : { ok: true, data: step.data, detail: step.name };
+              await api("host.respond", { id: w.id, value });
               continue;
             }
             assert.equal(w.payload.tool, searching ? "media_search" : "media_collection");
@@ -551,7 +562,7 @@ for (const agentRuntime of ["standard", "deep"])
             });
           }
           const state = store.run(reg, run.id);
-          if ((blocked || action === "decline") && state.state === "failed") break;
+          if ((blocked || cancelled || action === "decline") && state.state === "failed") break;
           assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
             state.state === "completed" &&
@@ -562,10 +573,32 @@ for (const agentRuntime of ["standard", "deep"])
           await new Promise((r) => setTimeout(r, 10));
         }
         assert.equal(reviewed, discovery);
-        assert.equal(approvals, audio ? 2 : searching ? 0 : 1);
-        assert.equal(hosts, audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(approvals, cancelled ? 1 : audio ? 2 : searching ? 0 : 1);
+        assert.equal(hosts, cancelled ? 2 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
+        // One activity per host call, even when the stream says "finished"
+        // after the application reports a failure.
+        const events = store.events(reg, session.id).filter(e => e.type === "desktop.activity")
+          .map(e => e.data as { id: string; status: string; title: string; detail?: string });
+        if (blocked || searching || audio) {
+          const search = events.filter(a => a.title === "Pesquisar na biblioteca ou no YouTube");
+          assert.deepEqual(search.map(a => a.status), ["active", blocked ? "failed" : "complete"]);
+          assert.equal(search[0]!.id, search[1]!.id);
+          assert.ok(!events.some(a => a.title === "Media search" && a.status === "complete"));
+          if (blocked) assert.match(search[1]!.detail!, /ERR_CONNECTION_RESET/);
+        }
+        if (cancelled) {
+          assert.equal(final.state, "failed");
+          assert.equal(message.outcome, "blocked");
+          assert.equal(message.outputs?.report?.references, undefined);
+          assert.match(message.text, /Download cancelado/);
+          const transfer = events.filter(a => a.id === "audio2");
+          assert.equal(transfer.at(-1)?.status, "failed");
+          assert.ok(!transfer.some(a => a.status === "complete"));
+          assert.ok(!events.some(a => a.title === "Media acquire" && a.status === "complete"));
+          return;
+        }
         if (audio) assert.deepEqual(message.outputs?.report?.references, [
           { operation: "media_acquire", id: itemId }, { operation: "media_player.play", id: itemId }
         ]);

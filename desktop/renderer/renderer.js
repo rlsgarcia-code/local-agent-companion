@@ -435,7 +435,7 @@ function renderWebResearchToggle(snapshot) {
   const state = enabled ? "ativada" : "desativada";
   const action = enabled ? "desativar" : "ativar";
   const blockedDetail = blocked ? " Conclua ou retome a execução atual para mudar." : ` Clique para ${action}.`;
-  button.title = `Pesquisa web ${state}.${blockedDetail}`;
+  button.title = `Pesquisa web do agente ${state}.${blockedDetail} A navegação em páginas é autorizada separadamente.`;
   button.setAttribute("aria-label", `Pesquisa web ${state}. ${blocked ? "Indisponível durante uma execução." : `Clique para ${action}.`}`);
 }
 
@@ -1458,10 +1458,10 @@ function renderContext() {
   el["context-count"].textContent = String(context.tabs.length);
   el["context-external-toggle"].classList.toggle("active", context.externalAccess);
   el["context-external-toggle"].setAttribute("aria-pressed", String(context.externalAccess));
-  el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Ativar Internet";
+  el["context-external-toggle"].querySelector("span").textContent = context.externalAccess ? "Internet permitida nesta sessão" : "Ativar navegação";
   document.getElementById("context-access-help").textContent = context.externalAccess
     ? "Clique em ＋ para abrir. Novos domínios e envios exigem aprovação."
-    : "Web permite pesquisar. Para abrir um link, ative a Internet e clique em ＋.";
+    : "A pesquisa do agente é independente. Clique no link ou em ＋ para autorizar a navegação.";
   el["context-agent-toggle"].classList.toggle("active", context.agentControl);
   el["context-agent-toggle"].querySelector("span").textContent = context.agentControl ? "Controle do agente ligado" : "Controle do agente desligado";
   el["context-agent-toggle"].setAttribute("aria-pressed", String(context.agentControl));
@@ -1548,13 +1548,12 @@ function setInspectorMode(mode, outputs = null) {
 async function openInspectorSurface(mode, url, outputs) {
   if (url) {
     const tab = appState.snapshot.context?.tabs.find((candidate) => candidate.url === url);
-    // Research and visual browsing have separate grants. Stage a user-clicked
-    // external link, never grant access or navigate on a later settings change.
     if (!tab && mode === "context" && !appState.snapshot.context?.externalAccess &&
         resolveDesktopContextTarget(url).kind === "web") {
+      if (el["context-open-form"].querySelector("button").disabled) return;
       setInspectorMode(mode, outputs);
       el["context-input"].value = url;
-      el["context-external-toggle"].focus();
+      await openContextInput();
       return;
     }
     appState.snapshot.context = tab
@@ -2077,15 +2076,23 @@ function openMessageLink(link) {
     showError("Selecione o workspace desta conversa para abrir o arquivo.");
   }
 }
+async function openContextInput() {
+  const input = el["context-input"];
+  const submit = el["context-open-form"].querySelector("button");
+  const value = input.value.trim();
+  if (!value || submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const snapshot = await window.companion.openContext(value);
+    if (input.value.trim() === value) input.value = "";
+    updateContext(snapshot);
+  } finally {
+    submit.disabled = false;
+  }
+}
 el["context-open-form"].addEventListener("submit", (event) => {
   event.preventDefault();
-  const value = el["context-input"].value.trim();
-  if (!value) return;
-  void performContextAction(async () => {
-    const snapshot = await window.companion.openContext(value);
-    if (el["context-input"].value.trim() === value) el["context-input"].value = "";
-    return snapshot;
-  });
+  void openContextInput().catch(showError);
 });
 el["context-external-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextExternalAccess(!appState.snapshot.context.externalAccess)));
 el["context-agent-toggle"].addEventListener("click", () => performContextAction(() => window.companion.setContextAgentControl(!appState.snapshot.context.agentControl)));
