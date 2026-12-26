@@ -39,6 +39,7 @@ export function operationMiddleware(execute: OperationExecutor) {
           }));
           return new ToolMessage({
             name:request.toolCall.name, tool_call_id:request.toolCall.id!, status:"error",
+            additional_kwargs:{companionInvalidFields:fields},
             content:"Invalid arguments. No operation was started. Correct the arguments using the declared schema. " + JSON.stringify(fields)
           });
         }

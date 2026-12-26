@@ -368,6 +368,12 @@ for (const agentRuntime of ["standard", "deep"])
           return this;
         }
         async _generate(_messages: BaseMessage[]) {
+          if (continuation) {
+            const context = _messages.filter(m => m.getType() === "system").map(m => m.text).join(" ");
+            assert.match(context,/consultar identificadores/);
+            assert.match(context,/usar dados já salvos/);
+            assert.match(context,/Criar coleção/);
+          }
           if (lookupOnly && !_messages.some(m => m.text.includes("No successful lookup"))) {
             const message = new AIMessage("Uma resposta sem consultar a fonte.");
             return {generations:[{message,text:message.text}]};
@@ -433,16 +439,16 @@ for (const agentRuntime of ["standard", "deep"])
             if (lookupOnly && name === "continuation_destination") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect import/);
               resolved=true;
-              return {goal:"Encontrar aula", delivery:"written",lookup:"media_read",operations:[]};
+              return {goal:"Encontrar aula", primary:"information",lookup:"media_read",additional:[],inputs:[]};
             }
-            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",delivery:"change",lookup:"media_read",operations:[{result:"baixar",role:"requested_change",operation:"media_acquire"},{result:"ouvir",role:"requested_change",operation:"media_player.play"}]};
-            if ((action === "invalid-arguments" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",delivery:"change",lookup:"media_read",operations:[{result:"criar",role:"requested_change",operation:"media_collection.create"}]};
+            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",primary:"media_acquire",lookup:"media_read",inputs:[],additional:[{result:"ouvir",operation:"media_player.play"}]};
+            if ((action === "invalid-arguments" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[]};
             if (choice && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
             if (choice && name === "continuation_destination") {
               assert.match(JSON.parse(messages.at(-1)!.text).userDirection,/Aulas/);
               resolved=true;
-              return {goal:"Criar coleção Aulas",delivery:"change",lookup:"media_read",operations:[{result:"criar",role:"requested_change",operation:"media_collection.create"}]};
+              return {goal:"Criar coleção Aulas",primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[]};
             }
             if (choice && name === "completion_verdict")
               assert.match(JSON.stringify(JSON.parse(messages.at(-1)!.text).directions),/Aulas/);
@@ -457,10 +463,9 @@ for (const agentRuntime of ["standard", "deep"])
               const context=JSON.parse(messages.at(-2)!.text);
               assert.deepEqual(context.previousResults,[]);
               assert.match(context.history[0].content,/Crie a coleção/);
-              return {goal:"Criar coleção",delivery:"change",lookup:"media_read",operations:[
-                {result:"usar dados já salvos",role:"existing_input",operation:"media_collection.replace"},
-                {result:"consultar identificadores",role:"prerequisite",operation:"none"},
-                {result:"criar",role:"requested_change",operation:"media_collection.create"}
+              return {goal:"Criar coleção",primary:"media_collection.create",lookup:"media_read",additional:[],inputs:[
+                {result:"usar dados já salvos",role:"existing_input"},
+                {result:"consultar identificadores",role:"prerequisite"}
               ]};
             }
             if (action === "create" && name === "task_contract")
@@ -471,12 +476,12 @@ for (const agentRuntime of ["standard", "deep"])
               return { outcome: "answer", objective: "wrong text scope", requiredEvidence: "media_read" };
             }
             if (name === "continuation_destination" && discovery)
-              return {goal:"Procurar",delivery:"written",lookup:"media_read",operations:[]};
+              return {goal:"Procurar",primary:"information",lookup:"media_read",additional:[],inputs:[]};
             if (name === "continuation_destination") {
               assert.match(JSON.stringify(messages), new RegExp(itemId));
               assert.doesNotMatch(JSON.stringify(messages), /wrong text scope/);
-              return searching ? { goal: "Procurar", delivery:"written",lookup:"media_read",operations:[] }
-                : { goal: "Criar coleção", delivery:"change",lookup:"media_read",operations:[{result:"criar",role:"requested_change",operation:"media_collection.create"}] };
+              return searching ? { goal: "Procurar", primary:"information",lookup:"media_read",additional:[],inputs:[] }
+                : { goal: "Criar coleção", primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[] };
             }
             if (audio && name === "task_contract") {
               return { outcome: agentRuntime === "deep" ? "plan" : "answer", objective: "incorrect written hypothesis", requiredEvidence: "none" };
@@ -527,15 +532,16 @@ for (const agentRuntime of ["standard", "deep"])
               summary: "Consulta",
               records: [],
               personal: [
+                { scope:"this_task", kind:"interest", topic:"Som", title:"Só nesta rodada", summary:"Preferência temporária", evidence:"Gosto de jazz moderno" },
                 {
-                  kind: "interest",
+                  scope:"lasting", kind: "interest",
                   topic: "Som",
                   title: "Jazz",
                   summary: "Jazz moderno",
                   evidence: "Gosto de jazz moderno",
                 },
                 {
-                  kind: "interest",
+                  scope:"lasting", kind: "interest",
                   topic: "Arte",
                   title: "Pintura",
                   summary: "Pintura",
@@ -716,7 +722,7 @@ for (const agentRuntime of ["standard", "deep"])
         }
         const profile = JSON.stringify(await api("desktop.home.query", { mode: "overview" }));
         assert.match(profile, /Jazz moderno/);
-        assert.doesNotMatch(profile, /Pintura/);
+        assert.doesNotMatch(profile, /Pintura|Só nesta rodada|Preferência temporária/);
         const projectB = { ...reg, workspace: path.join(directory, "second") };
         await service.dispatch(projectB, "desktop.home.bind", { secret }, "second");
         const otherProject = await service.dispatch(

@@ -656,3 +656,71 @@ test("a direct text edit still needs an observed change, while execution checks 
     assert.equal(completionGateResult(result).completionOutcome,"incomplete");
   }
 });
+
+test("independent outputs require distinct receipts and unresolved batch items remain pending", () => {
+  const op = "record.create";
+  const required = [op, op];
+  const receipt = {kind: "command_success" as const, effect:op, detail:"created", receiptId:"one", resultIds:["A"]};
+  assert.deepEqual(missingEffects(required, [receipt]), [op]);
+  assert.deepEqual(missingEffects(required, [receipt, {...receipt, resultIds:["B"]}]), [op]);
+  assert.deepEqual(missingEffects(required, [receipt, {...receipt, receiptId:"two"}]), [op]);
+  assert.deepEqual(missingEffects(required, [{...receipt, resultIds:["A","B"]}]), []);
+  const partial = {...receipt, pendingIds:["B"]};
+  assert.deepEqual(missingEffects([op], [partial]), [op]);
+  assert.deepEqual(missingEffects(required, [partial, {...receipt, receiptId:"two", resultIds:["B"]}]), []);
+});
+
+test("an independent service retains two deliverables and rejects a positive verdict for only one", async () => {
+  const request = "Crie os registros A e B.";
+  const op = "record.create";
+  let reviewed = 0;
+  const model = {invoke: async (messages:BaseMessage[]) => {
+    const input = JSON.parse(messages.at(-1)!.text);
+    if ("draftAnswer" in input) {
+      reviewed++;
+      assert.deepEqual(input.contract.requiredEffects, [op, op]);
+      assert.deepEqual(input.contract.acceptanceCriteria, ["A existe", "B existe"]);
+      return {text: JSON.stringify({verdict:"satisfied", reason:"fixture"})};
+    }
+    return {text: JSON.stringify(typeof input.currentRequest === "string"
+      ? {goal:request, primary:op, inputs:[], additional:[{result:"B",operation:op}], lookup:"none"}
+      : {outcome:"execution",objective:request,requiredEffects:[op,op],requiredEvidence:"command_success",
+        acceptanceCriteria:["A existe","B existe"]})};
+  }} as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model, mode:"execute", availableTools:["record"],
+    conversation:[{role:"user",content:request}], signal:new AbortController().signal,
+    deliveryContext:{request,effects:[{name:op, evidence:"command_success", description:"create a record"}]},
+    beforeReview:async()=>{}, onRetry:async()=>{},
+    executionEvidence:()=>[{kind:"command_success", effect:op, resultIds:["A"], detail:"created A"}],
+  });
+  const agent = createAgent({model:new FakeToolCallingModel(), tools:[], middleware:[middleware]});
+  const result = await agent.invoke({messages:[{role:"user",content:request}]});
+  assert.equal(reviewed, 1);
+  assert.equal(completionGateResult(result).completionBlocked,true);
+  assert.match(completionGateResult(result).completionReason!,/record\.create/);
+});
+
+test("a reviewer cannot silently replace a registered action with an incompatible action", async () => {
+  const request = "Use o registro anterior.";
+  const model = {invoke:async (messages:BaseMessage[]) => {
+    const input = JSON.parse(messages.at(-1)!.text);
+    return {text: JSON.stringify(typeof input.currentRequest === "string"
+      ? {goal:request,primary:"record.replace",inputs:[],additional:[],lookup:"none"}
+      : {outcome:"execution",objective:request,requiredEffects:["record.use"],requiredEvidence:"command_success"})};
+  }} as unknown as BaseChatModel;
+  const transitions:string[] = [];
+  const middleware = createTaskCompletionMiddleware({
+    model,mode:"execute",availableTools:["record"],conversation:[{role:"user",content:request}],
+    deliveryContext:{request,effects:["record.use","record.replace"].map(name =>
+      ({name,description:name,evidence:"command_success" as const}))},
+    onScopeChange:(stage,from,to) => transitions.push([stage,from,to].join(" ")),
+    signal:new AbortController().signal,onRetry:async()=>{},
+  });
+  const executor = new FakeToolCallingModel();
+  const result = await createAgent({model:executor,tools:[],middleware:[middleware]})
+    .invoke({messages:[{role:"user",content:request}]});
+  assert.equal(executor.index,0);
+  assert.match(transitions.join(" "), /destination execution .*record.use uncertain/);
+  assert.equal(completionGateResult(result).completionOutcome,"incomplete");
+});

@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "engine": "1.1.16",
+  "engine": "1.1.17",
   "protocol": "1.0",
   "applicationProduct": "companion-app",
-  "sdkArtifact": "companion-sdks-1.1.16.tar.gz",
+  "sdkArtifact": "companion-sdks-1.1.17.tar.gz",
   "publicSdkExports": [
     ".",
     "./bootstrap",

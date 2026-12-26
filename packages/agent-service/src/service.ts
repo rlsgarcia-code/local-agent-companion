@@ -1420,7 +1420,8 @@ export class AgentService {
           });
           const applied=this.workMemory.apply(reg, round.id, round.revision, synthesis, fronts.map(front => front.id), [...evidence, ...offered].map(entry => entry.id));
           if (applied && home && projection?.success) {
-            const supported = projection.data.personal.flatMap(({ evidence, ...fact }) => {
+            const supported = projection.data.personal.flatMap(({ scope, evidence, ...fact }) => {
+              if (scope !== "lasting") return [];
               const source = fact.kind === "knowledge" ? clean(answer).slice(0, 6500) : current.request;
               return evidence.trim().length >= 4 && source?.includes(evidence) ? [fact] : [];
             });

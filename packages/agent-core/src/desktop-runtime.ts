@@ -431,7 +431,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
             updateActivity(id,"context",mediaLabels[name],detail,result.ok?"complete":"failed","execution",collection);
             if(result.ok) {
               const action = (input as {action?:string}).action;
-              const data = result.data as {itemId?:string; playing?:boolean; ids?:string[]; index?:number} | undefined;
+              const data = result.data as {id?:string; added?:string[]; duplicates?:string[]; failed?:string[]; itemId?:string; playing?:boolean; ids?:string[]; index?:number} | undefined;
               const itemId = name === "media_acquire" ? data?.itemId :
                 name === "media_player" && data?.playing ? data.ids?.[data.index ?? 0] : undefined;
               const confirmed = !(name === "media_acquire" || (name === "media_player" && action === "play")) ||
@@ -442,7 +442,10 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
               }
               if (confirmed) executionEvidence.push({kind:read?"media_read":"media_effect",
-                effect,
+                effect, receiptId:runtime.toolCall?.id,
+                resultIds:name === "media_import" ? [...(data?.added ?? []), ...(data?.duplicates ?? [])]
+                  : data?.id ? [data.id] : undefined,
+                pendingIds:name === "media_import" ? data?.failed : undefined,
                 itemId, detail:JSON.stringify({name,input,itemId,detail}).slice(0,1600)});
             }
             return result.ok ? result : failure(result);
@@ -602,6 +605,10 @@ export class OllamaDesktopRuntime extends OllamaModels {
             updateActivity(interpretationActivity, "thinking", "Tentando interpretar o pedido novamente", evaluatorModel.model, "active", "interpretation");
           return true;
         } : undefined,
+        onScopeChange: (stage, from, to) => {
+          const label = { review:"Revisão", destination:"Entrega", clarification:"Esclarecimento" }[stage];
+          activity("verification", "Escopo ajustado · " + label, from + " → " + to, "complete", "interpretation");
+        },
         onContract: async (contract) => {
           taskObjective = contract.objective;
           personalContext=home?.context(contract.objective)??"";

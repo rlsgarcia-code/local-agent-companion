@@ -277,3 +277,25 @@ campos que precisam de correção. Exceções depois do despacho continuam
 sujeitas à reconciliação. O revisor separa resultados pedidos, recursos
 preexistentes e pré-requisitos. Apenas mudanças pedidas precisam de recibo
 como resultado final. Usar um objeto salvo não exige substituí-lo.
+
+## Continuidade de ações registradas em 1.1.17
+
+Objetivo do bloco engine em `feat/home-media`, base `fb0a1fa` — preservar a
+entrega entre etapas em ReAct e Deep no desktop. A revisão de destino volta
+a selecionar a operação principal diretamente no catálogo. Insumos, demais
+resultados e pesquisas são campos separados. A troca de uma ação coerente
+por outra incompatível pede esclarecimento. As mudanças de escopo aparecem
+na execução. A decisão do modelo nunca substitui a autorização do host.
+
+O estado interno do grafo leva objetivo, critérios compatíveis e etapas ao
+executor. O verificador exige resultados distintos para entregas repetidas e
+mantém falhas parciais do lote até a confirmação dos itens. A identidade e a
+ordem semântica continuam sob revisão do modelo. Um erro de esquema antes
+do despacho informa campos para correção dentro do orçamento de tentativas.
+Recusas, efeitos incertos e reconciliação mantêm as regras anteriores.
+A projeção para memória pessoal exige escopo duradouro e evidência textual.
+Não há migração dos registros antigos nem mudança no protocolo 1.0.
+
+Aceite em perfis isolados de Mac e Linux com os testes de serviço e evidência
+de múltiplos resultados, continuidade e recusa. Validar também com os modelos
+reais antes de ativar. Reversão pelo pacote anterior com o estado preservado.
