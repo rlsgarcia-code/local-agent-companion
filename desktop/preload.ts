@@ -15,6 +15,7 @@ import type {
 import type { DesktopWorkspaceDirectory } from "./workspace-browser";
 
 const api = {
+  setEnvironment: (threadId:string,environment:string):Promise<DesktopSnapshot>=>ipcRenderer.invoke("companion:set-environment",threadId,environment),
   selectHome:()=>ipcRenderer.invoke("companion:select-home"),
   home:(action:string,args:unknown={})=>ipcRenderer.invoke("home:request",action,args),
   onDeck:(fn:(data:unknown)=>void)=>{ipcRenderer.on("home:deck",(_,data)=>fn(data))},

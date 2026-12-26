@@ -190,6 +190,13 @@ export class DesktopStateStore {
     await this.save();
   }
 
+  public async setEnvironment(id: string, environment: import("./contracts").EnvironmentId) {
+    const thread=this.workspaceThread(id);
+    if(thread.archived || this.state.activeThreadId!==id) throw Error("A conversa ativa mudou.");
+    thread.environment=environment;
+    await this.save();
+  }
+
   public async toggleThreadPinned(threadId: string): Promise<void> {
     const thread = this.workspaceThread(threadId);
     thread.pinned = !thread.pinned;
@@ -294,6 +301,7 @@ function normalizeThreads(value: unknown): DesktopThread[] {
     if (typeof record.id !== "string" || !Array.isArray(record.messages)) return [];
     return [{
       id: record.id,
+      ...(["assistant","game-design","media"].includes(record.environment??"") ? { environment: record.environment } : {}),
       title: typeof record.title === "string" ? record.title : "Conversa",
       messages: record.messages.flatMap(normalizeMessage),
       createdAt: typeof record.createdAt === "number" ? record.createdAt : Date.now(),
@@ -334,6 +342,7 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
   return [{
     id: typeof message.id === "string" ? message.id : randomUUID(),
     role: message.role,
+      ...(["assistant","game-design","media"].includes(message.environment??"") ? { environment: message.environment } : {}),
     text: message.text,
     createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
     ...(message.status === "complete" || message.status === "streaming" || message.status === "failed" ? { status: message.status } : {}),

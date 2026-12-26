@@ -123,7 +123,7 @@ export async function renderPersonal(tree, query, valid, reload) {
   await page(tree, { mode: query.trim() ? "search" : "overview", query });
 }
 
-export function libraryPanel(open, report) {
+export function libraryPanel(open, report, discuss) {
   const panel = $("home-library"),
     results = $("home-results"),
     status = $("home-status"),
@@ -515,6 +515,7 @@ export function libraryPanel(open, report) {
       result.failed.length +
       " pendentes";
   });
+  click("home-discuss",()=>discuss([...selected.values()].map(item=>({id:item.id,title:item.title}))));
   click("home-new", () =>
     form(
       "Nova coleção",

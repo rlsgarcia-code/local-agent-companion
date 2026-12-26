@@ -11,7 +11,8 @@ import { prepareGameProduction } from "../../game-design/src/index";
 import { graphOperationId } from "./operations";
 import type { GameCompletionEvidence, GameToolInputRejection, GameTaskProjectContext } from "../../contracts/src/game-agent";
 import { gameArgumentValidation } from "./game-argument-validation";
-import { taskContractSchema } from "./task-completion";
+import { gameDocument } from "../../contracts/src/games";
+import { executionContract } from "./task-completion";
 export type { GameCompletionEvidence } from "../../contracts/src/game-agent";
 
 /** Supplied only by the service owner. Never deserialized from client/model input. */
@@ -27,6 +28,7 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
   mode: "plan" | "review" | "execute"; signal: AbortSignal;
   modelForRole: (role: "executor" | "planner" | "evaluator") => BaseChatModel;
   imageModel?:()=>{model:BaseChatModel;alias:string};
+  compact?: boolean;
   readTools: readonly StructuredTool[];
   onToolRejected?: (value: GameToolInputRejection) => void;
 }) {
@@ -60,13 +62,13 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
       if (error instanceof AgentError && error.code === errors.reconciliation) interrupt({ kind: "game_tool_reconciliation", callId });
       throw error;
     }
-  }, { name: definition.name, description: definition.description, schema: definition.schema as { type: "object" } }));
+  }, { name: definition.name, description: definition.description, schema: (options.compact && definition.name==="game_create" ? z.toJSONSchema(z.object({document:z.object({title:gameDocument.shape.title,brief:gameDocument.shape.brief,engine:gameDocument.shape.engine}).strict()}).strict(),{io:"input"}) : definition.schema) as { type: "object" } }));
   const readTools = [...options.readTools, ...tools.filter((tool) => definitions.find((entry) => entry.name === tool.name)!.effect === "read")];
   const profile = prepareGameProduction(readTools.map((tool) => ({ name: tool.name, effect: "read" })));
   // The root must know how to produce, not only how to delegate or ask for a
   // guide. Use the existing semantic contract when present; never classify by
   // user keywords or append this content to persisted conversation messages.
-  const guidance = createMiddleware({ name: "GameProductionGuidance", stateSchema: z.object({ taskContract: taskContractSchema.optional() }), wrapModelCall: (request, handler) => {
+  const guidance = createMiddleware({ name: "GameProductionGuidance", stateSchema: z.object({ taskContract: executionContract.optional() }), wrapModelCall: (request, handler) => {
     const outcome = request.state.taskContract?.outcome;
     if (outcome !== undefined && outcome !== "game_delivery" && outcome !== "game_project_change") return handler(request);
     return handler({ ...request, systemMessage: request.systemMessage.concat(

@@ -273,7 +273,16 @@ function registerIpc(): void {
     const snapshot=store.snapshot(),thread=store.thread(snapshot.activeThreadId);
     if (thread.archived) throw new Error("Restaure a conversa antes de abrir o Game Studio.");
     if (!thread.workspacePath || thread.workspacePath !== snapshot.workspacePath) throw new Error("Vincule esta conversa ao projeto antes de abrir o Game Studio.");
-    await openDesktopGameStudio({runtime,workspace:snapshot.workspacePath,thread,canWrite:()=>store.snapshot().mode!=="plan"});
+    await openDesktopGameStudio({runtime,workspace:snapshot.workspacePath,thread,canWrite:()=>store.snapshot().mode!=="plan",onCompose:async(create:boolean)=>{
+      if(store.snapshot().activeThreadId!==thread.id || store.snapshot().workspacePath!==snapshot.workspacePath)
+        throw Error("Volte à conversa de origem deste Studio.");
+      if(acceptingRequest||runtime.running)throw Error("Aguarde a execução em andamento.");
+      const target=create ? await store.createThread() : thread;
+      if(create)contextBrowser.clearConversationContext();
+      await store.setEnvironment(target.id,"game-design");
+      await publishSnapshot();
+      window?.show();window?.focus();
+    }});
   });
   ipcMain.handle("companion:snapshot", async () => withEngineUpdateRecovery(() => snapshot(true)));
   ipcMain.handle("companion:pending-approvals", (event) => {
@@ -484,6 +493,14 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
     const catalog = await loadProviderCatalog(state.modelProvider, state.modelRoles);
     if (store.snapshot().modelProvider === state.modelProvider && revision === openAiCredentialRevision)
       cachedProviderCatalog = catalog;
+    return publishSnapshot();
+  });
+  ipcMain.handle("companion:set-environment", async (event, threadId:unknown, value:unknown)=>{
+    if(event.sender!==window?.webContents || event.senderFrame!==event.sender.mainFrame || typeof threadId!=="string" ||
+       (value!=="assistant" && value!=="media" && value!=="game-design"))throw Error("Ambiente inválido.");
+    if(value==="media"&&!personal)throw Error("Home indisponível.");
+    if(value==="game-design"&&!store.snapshot().workspacePath)throw Error("Escolha uma pasta para o jogo.");
+    await store.setEnvironment(threadId,value);
     return publishSnapshot();
   });
   ipcMain.handle("companion:set-mode", async (_event, mode: unknown) => {
@@ -1067,8 +1084,10 @@ async function send(request: SendRequest): Promise<void> {
     await runtime.leaseCredential(OPENAI_CREDENTIAL_REFERENCE, key, state.workspacePath);
   }
   const priorThread = structuredClone(store.thread(request.threadId));
+  const environment=state.threads.find(t=>t.id===request.threadId)?.environment??"assistant";
+  priorThread.environment=environment;
   const sentText = sources.length ? `${text}\n\nFontes anexadas: ${sources.map(source => source.name).join(", ")}` : text;
-  const userMessage: DesktopMessage = { id: randomUUID(), role: "user", text: sentText, createdAt: Date.now(), status: "complete" };
+  const userMessage: DesktopMessage = { environment, id: randomUUID(), role: "user", text: sentText, createdAt: Date.now(), status: "complete" };
   const assistantMessageId = randomUUID();
   let partialAssistantText = "";
   const executionSteps: DesktopExecutionStep[] = [];
@@ -1105,7 +1124,8 @@ async function send(request: SendRequest): Promise<void> {
       if (state.dockerSandboxEnabled) runApprovedScopes.add("docker-sandbox");
     }
     const result = await runtime.run({
-      capabilityProfile: "workspace",
+      environment,
+      ...(environment==="game-design" ? { capabilityProfile: "game-production" as const } : { capabilityProfile: "workspace" as const }),
       thread: priorThread,
       userQuestion: text,
       request: sources.length
@@ -1356,6 +1376,7 @@ async function snapshot(refreshOllama = false): Promise<DesktopSnapshot> {
     : undefined;
   return {
     ...current,
+    environmentsEnabled:engine.environmentsEnabled,
     homeWorkspace: personal?.home,
     modelContextWindows,
     engine: { version: engine.version, state: engine.ready ? "ready" : "busy", blockers: engine.blockers },

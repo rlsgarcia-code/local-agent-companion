@@ -1,6 +1,13 @@
 (() => {
   "use strict";
   const el=(id)=>document.getElementById(id),pending=new Map();
+  if(window.gameStudioHost){
+    el("agent-actions").hidden=false;
+    for(const id of ["compose-new","compose-current"])el(id).onclick=async()=>{
+      try{await window.gameStudioHost.request(id);}
+      catch(e){el("notice").textContent=e.message;}
+    };
+  }
   const vscode=typeof acquireVsCodeApi==="function"?acquireVsCodeApi():null;
   let snapshot=null,busy=false,tab="overview",assetLimit=30,projectCursor=0,editing=false,editRevision=0,captureKey="",editDesign=null,editProjectId="",refreshError="";
   let candidate=null,candidateEpoch=0,mediaProjectId="",imageEdit=null;
@@ -192,6 +199,7 @@
   function render(){
     if(!snapshot)return;
     renderImageEditState();
+    el("compose-current").hidden=!snapshot.project;
     const project=snapshot.project,doc=snapshot.revision?.document,build=newestBuild();
     if(libraryProjectId&&libraryProjectId!==project?.id){libraryPage=null;libraryProjectId="";el("library-list").replaceChildren();el("more-library").hidden=true;el("library-status").textContent="A seleção mudou. Consulte os recursos deste projeto novamente.";}
     if(candidate&&candidate.projectId!==project?.id)clearCandidate();

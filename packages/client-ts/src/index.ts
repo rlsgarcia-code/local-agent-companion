@@ -179,6 +179,11 @@ export class AgentClient {
   workMemoryRemove(input: WorkMemoryRemove): Promise<{ deleted: number }> {
     return this.call("workspace.workMemory.remove", input);
   }
+  async desktopEnvironments(): Promise<readonly string[]> {
+    const info = await this.engineInfo();
+    return new Set<string>(info.capabilities).has("environments-v1")
+      ? info.environments?.filter(entry=>entry.available).map(entry=>entry.id) ?? [] : [];
+  }
   engineInfo(): Promise<EngineInfo> {
     return this.call("engine.info");
   }

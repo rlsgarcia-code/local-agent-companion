@@ -80,7 +80,23 @@ const el = Object.fromEntries([
   "approval-modal", "approval-title", "approval-detail", "approval-guidance", "approval-auto-note", "deny-approval", "approve-for-me", "allow-approval", "toast"
 ].map((id) => [id, document.getElementById(id)]));
 
-const library=libraryPanel(()=>setInspectorMode("library"),showError);
+const environmentNames={"assistant":"Assistente","game-design":"Game Design",media:"Músicas e Vídeos"};
+const environmentControl=document.getElementById("environment");
+async function chooseEnvironment(value,items){
+  const threadId=appState.snapshot.activeThreadId;
+  const next=await window.companion.setEnvironment(threadId,value);
+  if(next.activeThreadId!==threadId)return;
+  appState.snapshot=next;
+  render();
+  if(items){
+    el.prompt.value+=[el.prompt.value?"\n":"","Seleção da biblioteca (dados de referência) ",JSON.stringify(items)].join("");
+    resizePrompt();
+  }
+  if(value==="media")setInspectorMode("library");
+  el.prompt.focus();
+}
+environmentControl.onchange=()=>chooseEnvironment(environmentControl.value).catch(e=>{render();showError(e);});
+const library=libraryPanel(()=>setInspectorMode("library"),showError,items=>chooseEnvironment("media",items));
 const memoryPanel = workspaceMemoryPanel(openMessageLink, selectMemoryThread);
 
 async function selectMemoryThread(id, valid) {
@@ -325,6 +341,17 @@ function render(conversationEffect = null) {
     resizePrompt();
   }
   const archived = Boolean(active?.archived);
+  const chosen=active?.environment||"assistant";
+  environmentControl.value=chosen;
+  environmentControl.disabled=archived||!snapshot.environmentsEnabled;
+  environmentControl.options[1].disabled=!snapshot.workspacePath;
+  environmentControl.options[2].disabled=!snapshot.homeWorkspace;
+  document.getElementById("home-discuss").hidden=!snapshot.environmentsEnabled||archived;
+  const last=active?.messages.findLast(m=>m.role==="user");
+  const current=last?.environment||"assistant";
+  const changing=(snapshot.running||snapshot.workspaceRun?.busy)&&last&&current!==chosen;
+  document.getElementById("environment-run").textContent=!snapshot.environmentsEnabled?"Motor legado":changing?"Próxima rodada · em curso " + environmentNames[current]:"";
+  el.prompt.placeholder=chosen==="game-design"?"Descreva o jogo ou a alteração desejada…":chosen==="media"?"Pesquise, organize ou reproduza sua mídia…":"Peça uma análise, alteração ou investigação…";
   const needsBinding = Boolean(active?.messages.length && !active.workspacePath && !archived);
   el.composer.classList.toggle("hidden", archived);
   el["thread-archived"].classList.toggle("hidden", !archived);
@@ -918,7 +945,7 @@ function updateMessageElement(article, message, running = true) {
   article.className = `message ${message.role}${streaming ? " streaming" : ""}${message.status === "failed" ? " failed" : ""}`;
   const label = article.querySelector(".message-label");
   const content = article.querySelector(".message-content");
-  const nextLabel = message.role === "user" ? "VOCÊ" : streaming ? "COMPANION · RESPONDENDO" : "COMPANION";
+  const nextLabel = message.role === "user" ? (message.environment?"VOCÊ  ·  "+environmentNames[message.environment]:"VOCÊ") : streaming ? "COMPANION · RESPONDENDO" : "COMPANION";
   const nextText = message.text || (streaming ? "Pensando…" : message.status === "streaming" ? "Resposta pausada." : "");
   if (label.textContent !== nextLabel) label.textContent = nextLabel;
   const formatted = message.role === "assistant" && Boolean(message.text);

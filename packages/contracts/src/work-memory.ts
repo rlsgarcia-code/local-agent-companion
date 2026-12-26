@@ -42,6 +42,7 @@ export type WorkMemoryNode = {
   revision: number;
   updatedAt: number;
   runId?: string;
+  environment?: import("./desktop").EnvironmentId;
   threadId?: string;
   request?: string;
   outcome?: string;

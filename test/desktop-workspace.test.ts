@@ -415,7 +415,7 @@ test("desktop adaptive setup keeps model roles editable and uses planner/evaluat
   assert.doesNotMatch(main, /new OllamaRecommendationEngine/);
   assert.match(runtime, /providerModels\.model\("executor", true, \{\s*webSearch:/);
   assert.match(runtime, /providerModels\.model\("evaluator", false\)/);
-  assert.match(runtime, /availableTools: report\.capabilities = \[\s*[\s\S]+?\.\.\.webResearchNames/);
+  assert.match(runtime, /report\.capabilities = \[\s*[\s\S]+?\.\.\.webResearchNames[\s\S]+?availableTools: report\.capabilities/);
   assert.match(runtime, /options\.agentRuntime === "deep" && options\.modelRoles\.planner/);
   assert.doesNotMatch(runtime, /AbortSignal\.timeout\(90_000\)/);
   const models = await readFile(path.join(process.cwd(), "packages", "agent-core", "src", "ollama-models.ts"), "utf8");

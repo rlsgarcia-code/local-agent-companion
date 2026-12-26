@@ -27,8 +27,12 @@ export const desktopBrowserAction = z.discriminatedUnion("action", [
 export type DesktopBrowserConfiguration = z.infer<typeof desktopBrowserConfiguration>;
 export type DesktopBrowserAction = z.infer<typeof desktopBrowserAction>;
 
+export const environmentCapability = "environments-v1";
+export const environmentId = z.enum(["assistant", "game-design", "media"]);
+export type EnvironmentId = z.infer<typeof environmentId>;
 export const desktopRunSpec = z
   .object({
+    environment: environmentId.optional(),
     authorizedAudio: z.literal(true).optional(),
     capabilityProfile: z.enum(["workspace", "game-production"]).default("workspace"),
     thread: z
@@ -75,7 +79,9 @@ export const desktopRunSpec = z
       .max(30),
     browser: desktopBrowserConfiguration.optional(),
   })
-  .strict();
+  .strict().refine(value => !value.environment ||
+    (value.environment === "game-design") === (value.capabilityProfile === "game-production"),
+    "Environment does not match its capability profile");
 
 export type DesktopRunMode = "review" | "execute" | "plan";
 export type DesktopAgentRuntime = "standard" | "deep";
@@ -129,6 +135,10 @@ export const resultReferences = z.array(z.object({
   id: z.string().regex(/^[a-f0-9-]{32,64}$/),
 }).strict()).max(12);
 export const desktopReport = z.object({
+  environment: environmentId.optional(),
+  activeTools: z.array(z.string().max(128)).max(200).optional(),
+  exposed: z.array(z.string().max(128)).max(200).optional(),
+  invoked: z.array(z.string().max(128)).max(200).optional(),
   references: resultReferences.optional(),
   objective: z.string().max(2000),
   criteria: z.array(z.string().max(1000)).max(20),
@@ -190,6 +200,7 @@ export type DesktopActivityOutput = {
 };
 
 export type DesktopMessage = {
+  environment?: EnvironmentId;
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -208,6 +219,7 @@ export type DesktopMessage = {
 };
 
 export type DesktopThread = {
+  environment?: EnvironmentId;
   id: string;
   title: string;
   /** Local Mac binding. Absent on legacy conversations until confirmed. */
@@ -333,6 +345,7 @@ export type DesktopContextPage = {
 };
 
 export type DesktopSnapshot = DesktopState & {
+  environmentsEnabled?: boolean;
   homeWorkspace?: string;
   hasUnboundHistory?: boolean;
   modelContextWindows?:ModelContextWindows;
@@ -497,6 +510,7 @@ export type DesktopWorkspaceProcessPort = {
 };
 
 export type DesktopRuntimeRunOptions = {
+  environment?: EnvironmentId;
   capabilityProfile?: DesktopCapabilityProfile;
   thread: DesktopThread;
   request: string;

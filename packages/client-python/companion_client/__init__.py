@@ -54,6 +54,13 @@ class AgentClient:
             self.close()
             raise
 
+    def desktop_environments(self):
+        """Report negotiated desktop support without granting host access."""
+        info = self.call("engine.info")
+        if "environments-v1" not in info.get("capabilities", []):
+            return ()
+        return tuple(item["id"] for item in info.get("environments", []) if item.get("available"))
+
     def call(self, method: str, params: dict | None = None):
         with self.lock:
             if self.socket is None:

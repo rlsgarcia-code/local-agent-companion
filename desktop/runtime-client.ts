@@ -88,6 +88,7 @@ export class OllamaDesktopRuntime {
     },
   ) {}
   private homeSecret?:string;
+  private environmentClients = new WeakSet<AgentClient>();
   private audioClients = new WeakSet<AgentClient>();
   mediaHost?: (payload:unknown, id:string)=>Promise<MediaReply>;
   async initializeHome(secret:string) {
@@ -170,6 +171,7 @@ export class OllamaDesktopRuntime {
   }
   private async assertSdkCompatibility(client: AgentClient): Promise<EngineInfo> {
     const info = await client.engineInfo();
+    if (new Set<string>(info.capabilities).has("environments-v1")) this.environmentClients.add(client);
     if (new Set<string>(info.capabilities).has(audioCapability)) this.audioClients.add(client);
     if (this.homeSecret && new Set<string>(info.capabilities).has(homeCapability)) await client.bindDesktopHome(this.homeSecret);
     const missing = engineCapabilities.filter((capability) => !info.capabilities.includes(capability));
@@ -211,13 +213,13 @@ export class OllamaDesktopRuntime {
       throw error;
     }
   }
-  async engineStatus(): Promise<EngineUpdateStatus & { version: string }> {
+  async engineStatus(): Promise<EngineUpdateStatus & { version: string; environmentsEnabled:boolean }> {
     const client = await this.connect();
     const [info, status] = await Promise.all([
       client.engineInfo(),
       client.call<EngineUpdateStatus>("engine.updateStatus"),
     ]);
-    return { ...status, version: info.version };
+    return { ...status, version: info.version, environmentsEnabled:new Set<string>(info.capabilities).has("environments-v1") };
   }
   async workspaceMemory(workspace: string, method: "list" | "get" | "delete" | "clear", input: unknown) {
     return (await this.connect(workspace)).call(`workspace.memory.${method}`, input);
@@ -443,6 +445,11 @@ export class OllamaDesktopRuntime {
         existing ??
         (await client.importSession(key, { thread: options.thread }));
       const { callbacks, openPreview, browserAction, browserHost: _browserHost, execution: _execution, ...provided } = options;
+      if(!this.environmentClients.has(client)){
+        if(provided.environment && provided.environment!=="assistant")
+          throw Error("Atualize o motor para continuar neste ambiente.");
+        delete provided.environment;
+      }
       const spec = { ...provided, ...(this.mediaHost && this.audioClients.has(client) ? { authorizedAudio: true as const } : {}), workspacePath: client.options.credential.registration.workspace };
       if (this.cancelRequested) throw new Error("Run cancelled before admission.");
       let run: Run | undefined;

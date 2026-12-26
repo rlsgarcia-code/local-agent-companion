@@ -1,3 +1,4 @@
+import {environmentCapability} from "../../contracts/src/desktop";
 import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingPlanner } from "../../agent-core/src/workspace-memory";
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
 import { withStrictStructuredOutput } from "../../agent-core/src/structured-output";
@@ -719,6 +720,8 @@ export class AgentService {
           .parse(p);
         if (Boolean(v.spec) === Boolean(v.specTransferId)) throw new AgentError(errors.invalid, "Provide exactly one run specification.");
         const desktopSpec = v.spec ?? desktopRunSpec.parse(this.transfers.json(reg, v.specTransferId!));
+        if (desktopSpec.environment && reg.product !== "companion-mac")
+          throw new AgentError(errors.forbidden, "Unsupported desktop environment.");
         if (desktopSpec.workspacePath !== reg.workspace)
           throw new AgentError(
             errors.forbidden,
@@ -730,11 +733,13 @@ export class AgentService {
         const spec: DesktopSpec = { profile: "desktop", spec: this.protect(reg, desktopSpec) };
         const created = this.store.db.transaction(()=>{
           const admitted=this.store.start(reg,v.sessionId,v.key,spec);
-          if (admitted.created && reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production") {
+          if (admitted.created && spec.spec.environment === "media" && !this.homes.has(connection))
+            throw new AgentError(errors.unavailable, "Conecte a Home desta instalação antes de usar Músicas e Vídeos.");
+          if (admitted.created && reg.product === "companion-mac" && reg.workspace && (spec.spec.environment || spec.spec.capabilityProfile !== "game-production")) {
             const request = spec.spec.userQuestion ?? spec.spec.request.split("\n\nUser-selected sources.", 1)[0]!;
             const home=this.homes.get(connection);
             if(home)this.store.saveReceipt(reg,admitted.run.id,"private:"+admitted.run.id+":home","configuration",home);
-            this.workMemory.admit(reg, admitted.run, spec.spec.thread.id, redactSensitiveText(request, this.secrets(reg)).slice(0, 8000));
+            this.workMemory.admit(reg, admitted.run, spec.spec.thread.id, redactSensitiveText(request, this.secrets(reg)).slice(0, 8000), spec.spec.environment);
           }
           if(admitted.created){const windows=this.models.configuration(reg)?.contextWindows;if(windows&&Object.keys(windows).length)this.store.saveReceipt(reg,admitted.run.id,`private:${admitted.run.id}:model-context-windows`,"configuration",windows);this.captureContextWorkingBudget(reg,admitted.run);}
           return admitted;
@@ -752,6 +757,11 @@ export class AgentService {
           product: reg.product,
           quiescing:this.quiescing,
           build: this.buildInfo,
+          ...(reg.product === "companion-mac" ? { environments: [
+            {id:"assistant",available:true},
+            {id:"game-design",available:Boolean(reg.workspace),...(!reg.workspace?{reason:"Escolha uma pasta."}:{})},
+            {id:"media",available:this.homes.has(connection),...(!this.homes.has(connection)?{reason:"Vincule a Home."}:{})},
+          ] } : {}),
           capabilities: [
             ...engineCapabilities,
             "sessions",
@@ -764,7 +774,7 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
-            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1",homeCapability,audioCapability] : []),
+            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1",homeCapability,audioCapability,environmentCapability] : []),
             "installed-tool-invocation-v1",
             "installed-tool-inspection-v1",
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
@@ -1573,6 +1583,9 @@ export class AgentService {
     const sourceReferences = new Map<string, string>();
     const reportKey = "private:" + run.id + ":delivery-report";
     const priorReport = desktopReport.safeParse(this.store.receipt(reg, reportKey)?.value);
+    // The active set belongs to this run and model boundary only. Never trust
+    // a list supplied in chat history or the union of previously exposed tools.
+    let activeTools = new Set(priorReport.data?.activeTools);
     const memoryReadActivities = new Map<string, { path: string; callId?: string }>();
     const memoryActivity = (memoryId: string | undefined, title: string, kind: "read" | "search", detail: string, toolCallId?: string) => {
       if (!memoryId) return;
@@ -1588,9 +1601,10 @@ export class AgentService {
           runId: run.id,
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
-          ...(reg.product === "companion-mac" && reg.workspace && spec.spec.capabilityProfile !== "game-production" ? {
+          ...(reg.product === "companion-mac" && reg.workspace && (spec.spec.environment || spec.spec.capabilityProfile !== "game-production") ? {
             restoreReport: priorReport.success ? priorReport.data : undefined,
             saveReport: report => {
+              activeTools = new Set(report.activeTools);
               if (!controller.signal.aborted && !this.closed) this.store.saveReceipt(reg, run.id, reportKey,
                 "configuration", this.protect(reg, report));
             },
@@ -1602,7 +1616,7 @@ export class AgentService {
             overview: () => this.workMemory.overview(reg, { limit: 8 }),
             list: (query: Parameters<WorkMemory["list"]>[1]) => this.workMemory.list(reg, { ...query, limit: Math.min(query.limit ?? 8, 10) }),
             get: (id: string) => this.workMemory.get(reg,id),
-            context: (query: string) => this.workMemory.context(reg, spec.spec.thread.id, cleanMemoryText(query)),
+            context: (query: string) => this.workMemory.context(reg, spec.spec.thread.id, cleanMemoryText(query),spec.spec.environment),
           } } : {}),
           ...(reg.workspace ? { workspaceMemory: {
             list: (query: Parameters<WorkspaceMemory["list"]>[1]) => this.workspaceMemory.list(reg, query),
@@ -1645,7 +1659,12 @@ export class AgentService {
             resumes,
             requireCheckpoint,
             operation: async (id, tool, args, perform) => {
-              if (gameAgentDefinition(tool)) return perform();
+              if (spec.spec.environment && !activeTools.has(tool))
+                throw new AgentError(errors.forbidden,"Inactive tool for this model turn.");
+              if (gameAgentDefinition(tool)) {
+                if (spec.spec.capabilityProfile !== "game-production") throw new AgentError(errors.forbidden,"Inactive production profile.");
+                return perform();
+              }
               const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; readingQuestion?: unknown; start?: unknown; offset?: unknown };
               const deep = spec.spec.agentRuntime === "deep";
               const deepPath = input?.file_path ?? input?.path;

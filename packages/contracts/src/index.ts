@@ -65,6 +65,7 @@ export type EngineInfo = {
   product: Product;
   quiescing: boolean;
   build?: Record<string, unknown>;
+  environments?: { id: import("./desktop").EnvironmentId; available: boolean; reason?: string }[];
   capabilities: EngineCapability[];
 };
 export const runStates = [

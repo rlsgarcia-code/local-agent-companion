@@ -108,7 +108,7 @@ export class WorkMemory {
     }).slice(0, 10);
   }
 
-  admit(reg: Registration, run: Run, threadId: string, request: string) {
+  admit(reg: Registration, run: Run, threadId: string, request: string, environment?: import("../../contracts/src/desktop").EnvironmentId) {
     const scope = namespace(reg);
     const id = contentHash({ scope, run: run.id, kind: "round" });
     if (this.store.db.prepare("SELECT 1 FROM work_memory_nodes WHERE id=?").get(id)) return;
@@ -119,12 +119,12 @@ export class WorkMemory {
       this.put(scope, { id: inbox, parentId: null, kind: "front", title: "Sem frente definida", inbox: true,
         summary: "Rodadas que aguardam organização ou ficaram sem síntese.", revision: 1, updatedAt: run.createdAt });
     }
-    this.addRound(scope, inbox, id, run, threadId, request);
+    this.addRound(scope, inbox, id, run, threadId, request, environment);
   }
 
-  private addRound(scope: string, parentId: string, id: string, run: Run, threadId: string, request: string) {
+  private addRound(scope: string, parentId: string, id: string, run: Run, threadId: string, request: string, environment?: WorkMemoryNode["environment"]) {
     this.put(scope, { id, parentId, kind: "round", title: request.trim().slice(0, 160) || "Rodada",
-      summary: "Rodada em andamento.", revision: 1, updatedAt: run.createdAt, runId: run.id, threadId, request, status: "active" });
+      summary: "Rodada em andamento.", revision: 1, updatedAt: run.createdAt, runId: run.id, threadId, request, ...(environment ? { environment } : {}), status: "active" });
   }
 
   forRun(reg: Registration, run: string): StoredNode | undefined {
@@ -219,7 +219,7 @@ export class WorkMemory {
           ...(matched.length ? { proofIds: matched.map(proof => proof.id) } : {}),
           title: record.kind === "direction" ? record.userQuote!.slice(0, 160) : record.title,
           summary: record.kind === "direction" ? record.userQuote! : record.summary,
-          updatedAt: round.updatedAt, revision: 1, threadId: round.threadId, runId: round.runId };
+          updatedAt: round.updatedAt, revision: 1, threadId: round.threadId, runId: round.runId, environment: round.environment };
         this.put(scope, entry);
         for (const source of validSources) this.addLink(scope, entry.id, source);
       });
@@ -248,7 +248,7 @@ export class WorkMemory {
         };
         this.put(scope, { id: contentHash({ id, proofId }), parentId: id, kind: "procedure", procedure,
           title: proposal?.title ?? criteria.join(" · ").slice(0, 160), summary: proposal?.summary ?? p.method,
-          proofIds: [proofId], revision: 1, updatedAt: p.at, threadId: round.threadId, runId: round.runId });
+          proofIds: [proofId], revision: 1, updatedAt: p.at, threadId: round.threadId, runId: round.runId, environment: round.environment });
       }
       return true;
     })();
@@ -299,7 +299,7 @@ export class WorkMemory {
       openQuestions: recent("question", 5) };
   }
 
-  context(reg: Registration, thread: string, query: string) {
+  context(reg: Registration, thread: string, query: string, environment?: WorkMemoryNode["environment"]) {
     const scope = namespace(reg);
     const { purpose, direction, items } = this.overview(reg, { limit: 3 });
     const linked = this.store.db.prepare(`SELECT parent FROM work_memory_nodes WHERE namespace=? AND thread=? AND kind='round'
@@ -312,8 +312,9 @@ export class WorkMemory {
     const relevant = terms.length ? (this.store.db.prepare(`SELECT n.value FROM work_memory_search
       JOIN work_memory_nodes n ON n.rowid=work_memory_search.rowid WHERE n.namespace=? AND n.deleted=0
       AND n.kind<>'procedure' AND work_memory_search MATCH ? AND (n.kind<>'round' OR json_extract(n.value,'$.status')='ready' OR json_extract(n.value,'$.report') IS NOT NULL)
-      ORDER BY bm25(work_memory_search, 3.0, 2.0, 1.0),n.rowid DESC LIMIT 4`).all(scope,
-        terms.map(term => `"${term}"`).join(" OR ")) as NodeRow[])
+      ORDER BY CASE WHEN json_extract(n.value,'$.environment')=? THEN 0 ELSE 1 END,
+        bm25(work_memory_search, 3.0, 2.0, 1.0),n.rowid DESC LIMIT 4`).all(scope,
+        terms.map(term => `"${term}"`).join(" OR "), environment ?? null) as NodeRow[])
       .map(row => compact(this.project(scope, JSON.parse(row.value) as StoredNode))) : [];
     const candidates = this.list(reg, { procedures: "active", query, limit: 24 }).items;
     const recent = this.list(reg, { procedures: "active", limit: 8 }).items;

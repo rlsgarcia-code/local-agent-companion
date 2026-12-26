@@ -63,7 +63,14 @@
           <div class="workspace-title">
             <button class="sidebar-reveal" id="sidebar-reveal" aria-label="Abrir navegação" title="Abrir navegação">☰</button>
             <span>
-            <p class="eyebrow">CONVERSA ATIVA</p>
+            <div class="environment-row">
+              <select id="environment" aria-label="Ambiente da conversa" title="Ambiente desta conversa">
+                <option value="assistant">Assistente</option>
+                <option value="game-design">Game Design</option>
+                <option value="media">Músicas e Vídeos</option>
+              </select>
+              <small id="environment-run"></small>
+            </div>
             <h1 id="thread-title">Nova conversa</h1>
             </span>
           </div>
@@ -212,7 +219,7 @@
             </details>
             <form id="home-search" class="home-row"><select id="home-source" aria-label="Fonte"><option value="library">Acervo</option><option value="youtube">YouTube</option></select><input id="home-query" type="search" placeholder="Buscar mídia" maxlength="240" aria-label="Buscar mídia"><button>Buscar</button></form>
             <div class="home-row"><select id="home-list" aria-label="Coleção"><option value="">Todas as mídias</option></select><button id="home-queue">Fila</button></div>
-            <div id="home-selected" class="home-row hidden"><button id="home-save">Guardar</button><button id="home-add">Adicionar à coleção</button><button id="home-enqueue">＋ Fila</button></div>
+            <div id="home-selected" class="home-row hidden"><button id="home-discuss">Conversar sobre a seleção</button><button id="home-save">Guardar</button><button id="home-add">Adicionar à coleção</button><button id="home-enqueue">＋ Fila</button></div>
             <p role="status" id="home-status"></p><button id="home-cancel" hidden>Cancelar importação</button>
           </div>
           <div id="home-results"></div>

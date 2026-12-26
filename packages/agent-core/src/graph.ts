@@ -1,3 +1,4 @@
+import {delegatePolicy} from "./environment-profiles";
 import {declaredModelContextWindow} from './model-context';
 import type { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
@@ -19,6 +20,7 @@ export type ProductGraphOptions = {
   backend?: AnyBackendProtocol;
   permissions?: FilesystemPermission[];
   subagents?: SubAgent[];
+  delegateScope?: ReadonlySet<string>;
   /** Captured by the service owner, never a model context-window declaration. */
   contextWorkingBudget?:ContextWorkingBudget;
 };
@@ -76,7 +78,7 @@ function deepHostTools(entries: Array<ClientTool | ServerTool>): Array<ClientToo
 
 /** All products construct the official graph here. Profiles supply adapters and middleware. */
 export function createProductGraph(runtime: "standard" | "deep", options: ProductGraphOptions): ProductGraph {
-  const { backend, permissions, contextWorkingBudget:workingInput, ...common } = options;
+  const { delegateScope, backend, permissions, contextWorkingBudget:workingInput, ...common } = options;
   if (runtime === "deep") common.tools = deepHostTools(common.tools);
   const working=workingInput===undefined?undefined:contextWorkingBudget.parse(workingInput);
   const window=declaredModelContextWindow(options.model);
@@ -98,7 +100,7 @@ export function createProductGraph(runtime: "standard" | "deep", options: Produc
     subagents.unshift({ ...GENERAL_PURPOSE_SUBAGENT, tools: common.tools.filter((entry) => entry.name !== "ask_user") as StructuredTool[] });
   common.subagents = subagents.map(agent => ({ ...agent,
     ...(runtime === "deep" && agent.tools ? { tools: deepHostTools(agent.tools) } : {}),
-    middleware: [modelMessageIdentity(), ...(agent.middleware ?? [])] }));
+    middleware: [modelMessageIdentity(), ...(delegateScope ? [delegatePolicy(delegateScope)] : []), ...(agent.middleware ?? [])] }));
   const effectiveBackend=backend??((config:ConstructorParameters<typeof StateBackend>[0])=>new StateBackend(config));
   if(runtime==='deep'){
     // The pinned Deep middleware uses request.model even when options.model is

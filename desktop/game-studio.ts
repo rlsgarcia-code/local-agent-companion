@@ -11,7 +11,7 @@ import { desktopGameStudioDraftStore } from "./game-studio-drafts";
 
 const windows=new Map<string,BrowserWindow>(),handlers=new Map<number,(command:unknown)=>Promise<unknown>>();
 let registered=false;
-export async function openDesktopGameStudio(options:{runtime:OllamaDesktopRuntime;workspace:string;thread:{id:string;title:string;messages:unknown[]};canWrite():boolean}){
+export async function openDesktopGameStudio(options:{runtime:OllamaDesktopRuntime;workspace:string;thread:{id:string;title:string;messages:unknown[]};onCompose?:(create:boolean)=>Promise<void>;canWrite():boolean}){
   const key=JSON.stringify([options.workspace,options.thread.id]),existing=windows.get(key);if(existing&&!existing.isDestroyed()){existing.show();existing.focus();return;}
   const connection=await options.runtime.gameStudioConnection(options.thread,options.workspace);
   const drafts=desktopGameStudioDraftStore(app.getPath("userData"),gameStudioDraftKey(connection.client.options.credential.registration,connection.session.id));
@@ -40,7 +40,12 @@ export async function openDesktopGameStudio(options:{runtime:OllamaDesktopRuntim
       const target=await exportGameDirectory({client,parent:chosen.filePaths[0],artifact});await dialog.showMessageBox(window,{message:"Build exportado",detail:target});return true;
     }};
   controller=new GameStudioController(client,connection.session.id,host);
-  handlers.set(window.webContents.id,async(command)=>{if(drafts.handles(command))return drafts.dispatch(command);const current=await connection.reconnect();if(current!==client){client=current;controller=new GameStudioController(client,connection.session.id,host);}return controller.dispatch(command);});
+  handlers.set(window.webContents.id,async(command)=>{
+    if(options.onCompose && (command==="compose-new"||command==="compose-current")){
+      if(!(await options.runtime.engineStatus()).environmentsEnabled)throw Error("Atualize o motor para usar ambientes.");
+      return options.onCompose(command==="compose-new");
+    }
+    if(drafts.handles(command))return drafts.dispatch(command);const current=await connection.reconnect();if(current!==client){client=current;controller=new GameStudioController(client,connection.session.id,host);}return controller.dispatch(command);});
   windows.set(key,window);window.webContents.setWindowOpenHandler(()=>({action:"deny"}));window.webContents.on("will-navigate",(event)=>event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   const senderId=window.webContents.id;
