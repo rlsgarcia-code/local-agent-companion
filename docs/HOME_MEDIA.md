@@ -250,3 +250,11 @@ A conferência determinística usa todas as evidências desta execução.
 O aceite inclui dez consultas concorrentes nos dois agentes, recuperação de
 ocupação temporária, interrupção da fila, autorização, continuação curta,
 paginação intercalada e confirmação de estado no destino.
+
+Ao retomar ask_user, o grafo reavalia o destino com a escolha do usuário se
+o escopo anterior era escrito ou incerto. A operação é selecionada entre as
+capacidades declaradas e continua sujeita às políticas e aprovações do host.
+Uma pausa para escolha reserva a credencial em memória para o mesmo cliente,
+escopo e execução por até cinco minutos. A reserva é descartada em cancelamento,
+rotação, expiração ou encerramento do serviço. Após expiração ou reinício o
+cliente precisa conceder a credencial novamente.

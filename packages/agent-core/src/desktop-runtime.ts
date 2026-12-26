@@ -539,6 +539,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         },
         reviewWrittenScope: provider.kind === "ollama",
         deliveryContext: {
+          reads: home ? ["media_read"] : [],
           request: options.userQuestion ?? options.request,
           references: options.thread.messages.slice(-8).flatMap(message => {
             if (message.role !== "assistant" || message.outcome !== "verified") return [];

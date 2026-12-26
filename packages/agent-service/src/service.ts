@@ -1037,6 +1037,7 @@ export class AgentService {
             this.pending.delete(key);
           }
         if (!this.running.has(id)) {
+          this.credentials.release(id);
           const unknown = this.store.db.prepare("SELECT id FROM receipts WHERE run=? AND status='started' LIMIT 1").get(id)||this.hasPendingInference(reg,run);
           this.store.db.transaction(() => {
             const updated = this.store.updateRun(reg, id, unknown ? "awaiting_reconciliation" : "cancelled");
@@ -1985,7 +1986,9 @@ export class AgentService {
         }
         this.running.delete(run.id);
         this.runningTasks.delete(run.id);
-        this.credentials.release(run.id);
+        if (!this.closed && this.store.run(reg, run.id).state === "awaiting_input")
+          this.credentials.pause(run.id);
+        else this.credentials.release(run.id);
         this.pumpMemoryAnswers();
       });
     this.runningTasks.set(run.id, task);

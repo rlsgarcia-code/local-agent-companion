@@ -319,7 +319,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["continuation", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
+  for (const action of ["choice", "continuation", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const cancelled = action === "cancel-download";
       const audio = action === "audio" || cancelled;
@@ -334,6 +334,8 @@ for (const agentRuntime of ["standard", "deep"])
       ];
       const regression = action === "regression";
       const blocked = action === "blocked";
+      const choice = action === "choice";
+      let decisions = 0, resolved = false;
       const batch = action === "batch";
       const continuation = action === "continuation";
       const queries: string[] = [];
@@ -365,6 +367,11 @@ for (const agentRuntime of ["standard", "deep"])
           return this;
         }
         async _generate(_messages: BaseMessage[]) {
+          if (choice && !decisions) {
+            const message = new AIMessage({content:"",tool_calls:[{name:"ask_user",id:"choice",type:"tool_call",
+              args:{prompt:"Qual título?", options:[{label:"Aulas",description:"Material de estudo"},{label:"Outro",description:"Outro título"}]}}]});
+            return {generations:[{message,text:""}]};
+          }
           if (audio) {
             const step = cancelled && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
@@ -394,7 +401,7 @@ for (const agentRuntime of ["standard", "deep"])
               : new AIMessage(
                   searching
                     ? regression ? (calls === 2 ? initial : "Confira a lista.") : blocked ? "Acesso indisponível" : "Uma aula encontrada."
-                    : action === "create" || continuation
+                    : action === "create" || continuation || choice
                       ? "Coleção Aulas criada."
                       : "Criação recusada.",
                 );
@@ -404,8 +411,17 @@ for (const agentRuntime of ["standard", "deep"])
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
+            if (choice && ["task_contract","delivery_intent_review"].includes(name))
+              return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
+            if (choice && name === "continuation_destination") {
+              assert.match(JSON.parse(messages.at(-1)!.text).userDirection,/Aulas/);
+              resolved=true;
+              return {goal:"Criar coleção Aulas",primary:"media_collection.create"};
+            }
+            if (choice && name === "completion_verdict")
+              assert.match(JSON.stringify(JSON.parse(messages.at(-1)!.text).directions),/Aulas/);
             if (continuation && ["task_contract","delivery_intent_review"].includes(name))
-              return {outcome:"execution", objective:"Consultar", requiredEvidence:"media_read"};
+              return {outcome:agentRuntime === "deep" ? "plan" : "execution", objective:"Consultar", requiredEvidence:"media_read"};
             if (continuation && name === "continuation_destination") {
               const context=JSON.parse(messages.at(-2)!.text);
               assert.deepEqual(context.previousResults,[]);
@@ -419,6 +435,8 @@ for (const agentRuntime of ["standard", "deep"])
               assert.match(JSON.stringify(messages), /media_collection.create/);
               return { outcome: "answer", objective: "wrong text scope", requiredEvidence: "media_read" };
             }
+            if (name === "continuation_destination" && discovery)
+              return {goal:"Procurar",primary:"information"};
             if (name === "continuation_destination") {
               assert.match(JSON.stringify(messages), new RegExp(itemId));
               assert.doesNotMatch(JSON.stringify(messages), /wrong text scope/);
@@ -536,6 +554,11 @@ for (const agentRuntime of ["standard", "deep"])
         let hosts = 0,
           approvals = 0;
         for (let i = 0; i < 350; i++) {
+          if (choice && store.run(reg,run.id).state === "awaiting_input") {
+            const [question] = await api("runs.inputs.list",{runId:run.id}) as {interruptId:string}[];
+            decisions++;
+            await api("runs.inputs.respond",{runId:run.id,interruptId:question!.interruptId,response:{kind:"freeform",text:"Aulas"}});
+          }
           const waiting = (await api("host.poll")) as {
             id: string;
             kind: string;
@@ -601,6 +624,7 @@ for (const agentRuntime of ["standard", "deep"])
             break;
           await new Promise((r) => setTimeout(r, 10));
         }
+        if (choice) { assert.equal(decisions,1); assert.equal(resolved,true); }
         assert.equal(reviewed, discovery);
         assert.equal(approvals, cancelled ? 1 : audio ? 2 : searching ? 0 : 1);
         if (batch) {

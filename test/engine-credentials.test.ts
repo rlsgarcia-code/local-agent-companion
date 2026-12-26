@@ -44,3 +44,30 @@ test("unused grants expire while an active execution retains its grant until com
     assert.deepEqual(vault.secrets(reg), []);
   } finally { vault.clear(); }
 });
+
+test("a paused input keeps a redacted grant only for its run, until release, rotation or timeout", async () => {
+  const vault = new CredentialVault(60);
+  try {
+    vault.grant(reg, "provider", "isolated-fixture");
+    vault.acquire(reg, "provider", "one");
+    vault.pause("one");
+    assert.equal(vault.acquire(reg, "provider", "other"), undefined);
+    assert.equal(vault.forRun(reg, "one"), undefined);
+    assert.throws(() => vault.acquire({...reg,id:"peer"}, "provider", "one"));
+    assert.throws(() => vault.acquire(reg, "wrong", "one"));
+    assert.deepEqual(vault.secrets(reg), ["isolated-fixture"]);
+    assert.equal(vault.acquire(reg, "provider", "one"), "isolated-fixture");
+    vault.pause("one");
+    vault.grant(reg,"provider","rotated-fixture");
+    assert.equal(vault.acquire(reg,"provider","one"),"rotated-fixture");
+    vault.pause("one");
+    vault.release("one");
+    assert.deepEqual(vault.secrets(reg), []);
+    vault.grant(reg,"provider","temporary-fixture");
+    vault.acquire(reg,"provider","two");
+    vault.pause("two");
+    await new Promise(resolve=>setTimeout(resolve,100));
+    assert.equal(vault.acquire(reg,"provider","two"),undefined);
+    assert.deepEqual(vault.secrets(reg), []);
+  } finally { vault.clear(); }
+});
