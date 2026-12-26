@@ -779,6 +779,10 @@ export function createTaskCompletionMiddleware(options: {
           throw Error(english ? "Unknown or incompatible operation." : "A operação solicitada não corresponde às ferramentas disponíveis.");
         if (contract.requiredEffects.length && (contract.outcome !== "execution" || (!delivery && contract.requiredEvidence !== "media_effect")))
           throw Error("A classificação da entrega não permite executar as operações solicitadas.");
+        if (options.environment && options.mode!=="plan" && contract.requiredEvidence==="media_effect" && !capabilities.length) {
+          const reason=english ? "Select Music and Videos to change the library or player." : "Escolha Músicas e Vídeos para alterar a biblioteca ou controlar o player.";
+          return {taskContract:contract,completionAttempts:0,messages:[new AIMessage(reason)],jumpTo:"end" as const};
+        }
         if (["media_read","media_effect"].includes(contract.requiredEvidence) && (!options.availableTools?.includes("media_search") ||
           contract.outcome !== (contract.requiredEvidence==="media_read"?"answer":"execution")))
           throw Error("Escopo da biblioteca incompatível com a tarefa.");

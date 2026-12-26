@@ -26,6 +26,8 @@ Todos têm acesso ao controle de interação, descoberta, planejamento e recuper
 - A Biblioteca oferece **Conversar sobre esta seleção** com referências explícitas. Uma fila em andamento continua tocando ao alternar de ambiente. O acesso manual aos painéis permanece independente do conjunto de ferramentas do modelo.
 - Um pedido fora do foco pode utilizar capacidades complementares autorizadas na mesma rodada. Se exigir outro projeto, outra autoridade ou mudança de ambiente, mostrar a decisão ao usuário. A mudança do ambiente principal é sempre explícita.
 
+**Escopo da primeira versão.** Assistente e Game Design consultam a Biblioteca sob demanda em modo de leitura. Para alterar o acervo ou a fila, selecione Músicas e Vídeos. O mesmo limite se aplica ao catálogo, aos argumentos das ferramentas e ao despacho. O serviço conserva a política anterior quando o cliente não negocia ambientes. O Assistente edita o workspace. Game Design edita as revisões do Studio. A prova de entrega continua independente da confirmação de uma edição.
+
 ## 2. O que aproveitar e corrigir
 
 | Local na base | Situação e ação |

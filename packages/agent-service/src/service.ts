@@ -1808,7 +1808,8 @@ export class AgentService {
             invoke:async (tool,input)=>{
               const effect=!mediaRead(tool,input);
               const operation=this.operationScope.getStore();
-              if(!operation || (effect && spec.spec.mode==="plan"))throw new AgentError(errors.forbidden,"Operação indisponível.");
+              if(!operation || (effect && (spec.spec.mode==="plan" || (spec.spec.environment && spec.spec.environment!=="media"))))
+                throw new AgentError(errors.forbidden,"Operação indisponível.");
               return dispatchHost(!effect, controller.signal, () =>
                 this.wait(reg,run,"tool",{operation:"media",tool,input,
                   ...(effect?{callId:operation.slice(run.id.length+1)}:{})}) as Promise<MediaReply>);
