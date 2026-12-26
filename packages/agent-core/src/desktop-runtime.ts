@@ -392,7 +392,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const home = options.home;
       let mediaBlocker: string | undefined;
       const deferredReads = new Map<string, string>();
-      const mediaGuidance = "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Use a minimal public query without private information. No API key is needed. A search can require user consent. Respect refusals. Report only observed results and their links. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
+      const mediaGuidance = "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Library query matches literal text. To list the local inventory pass query as an empty string with no filters and follow next via cursor. For public searches use a minimal query without private information. No API key is needed. A search can require user consent. Respect refusals. Report only observed results and their links. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
         (home?.authorizedAudio ? " For playback look for a matching local file first. For an authorized audio download or a requested recording only available remotely, use media_acquire on a search result. This requests explicit rights confirmation in the desktop. Never assume consent or retry a refusal. Use the returned local itemId, not the sourceId. When playback was requested, read media_player state then play the local itemIds with expectedRevision. Confirm actual player success. Never download for discovery alone." : " External audio acquisition is unavailable.");
       let personalContext=home?.context(options.userQuestion??options.request) ?? "";
       const mediaLabels = {
@@ -421,6 +421,18 @@ export class OllamaDesktopRuntime extends OllamaModels {
           try {
             const result=await home.invoke(name,input);
             const detail=result.detail??result.error??name;
+            // Expose the adapter's actual search semantics. The model decides whether to broaden.
+            const query = input as {source?:string; query?:string; filters?:unknown; cursor?:string};
+            const page = result.data as {items?:unknown[];next?:string} | undefined;
+            const coverage = result.ok && name === "media_search" && query.source === "library" &&
+              Array.isArray(page?.items) ? {
+                scope:query.query || query.filters ? "literal_filter" : "inventory",
+                returned:page.items.length, partialPage:!!query.cursor || !!page.next,
+                ...(query.query || query.filters ? {
+                  limitation:"Only literal matches. This does not describe the whole catalog. To list available items use the unfiltered request.",
+                  inventoryRequest:{source:"library",query:""},
+                } : {}),
+              } : undefined;
             const key = contentHash({name,input});
             if (read && !result.ok && result.code === "busy_before_dispatch")
               deferredReads.set(key, JSON.stringify({name,input}).slice(0,500));
@@ -446,9 +458,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 resultIds:name === "media_import" ? [...(data?.added ?? []), ...(data?.duplicates ?? [])]
                   : data?.id ? [data.id] : undefined,
                 pendingIds:name === "media_import" ? data?.failed : undefined,
-                itemId, detail:JSON.stringify({name,input,itemId,detail}).slice(0,1600)});
+                itemId, detail:JSON.stringify({name,coverage,input,itemId,detail}).slice(0,1600)});
             }
-            return result.ok ? result : failure(result);
+            return result.ok ? (coverage ? {...result,coverage} : result) : failure(result);
           }catch(error){
             updateActivity(id,"context",mediaLabels[name],"Operação interrompida","failed","execution");throw error;
           }

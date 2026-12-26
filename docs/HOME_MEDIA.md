@@ -299,3 +299,7 @@ Não há migração dos registros antigos nem mudança no protocolo 1.0.
 Aceite em perfis isolados de Mac e Linux com os testes de serviço e evidência
 de múltiplos resultados, continuidade e recusa. Validar também com os modelos
 reais antes de ativar. Reversão pelo pacote anterior com o estado preservado.
+
+Uma consulta com filtro só sustenta afirmações sobre aquele recorte. Para
+inventariar uma fonte o executor precisa observar a abrangência e a paginação.
+O adaptador descreve a busca literal e como listar o catálogo local sem filtro.

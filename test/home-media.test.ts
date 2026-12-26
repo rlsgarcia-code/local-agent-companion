@@ -368,11 +368,19 @@ for (const agentRuntime of ["standard", "deep"])
           return this;
         }
         async _generate(_messages: BaseMessage[]) {
+          if (lookupOnly) {
+            assert.match(_messages.filter(m => m.getType() === "system").map(m => m.text).join(" "), /filtered lookup/);
+          }
           if (continuation) {
             const context = _messages.filter(m => m.getType() === "system").map(m => m.text).join(" ");
             assert.match(context,/consultar identificadores/);
             assert.match(context,/usar dados já salvos/);
             assert.match(context,/Criar coleção/);
+          }
+          if (lookupOnly && _messages.some(m => m.name === "media_search")) {
+            const result = JSON.parse(_messages.find(m => m.name === "media_search")!.text);
+            assert.equal(result.coverage.scope, "literal_filter");
+            assert.deepEqual(result.coverage.inventoryRequest, {source:"library",query:""});
           }
           if (lookupOnly && !_messages.some(m => m.text.includes("No successful lookup"))) {
             const message = new AIMessage("Uma resposta sem consultar a fonte.");
@@ -434,6 +442,7 @@ for (const agentRuntime of ["standard", "deep"])
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
+            if (lookupOnly && name === "completion_verdict") assert.match(JSON.stringify(messages), /filtered or paginated/);
             if (lookupOnly && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"execution",objective:"incorrect import",requiredEvidence:"media_effect",requiredEffects:["media_import"]};
             if (lookupOnly && name === "continuation_destination") {
