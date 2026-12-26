@@ -421,26 +421,31 @@ for (const agentRuntime of ["standard", "deep"])
             if (lookupOnly && name === "continuation_destination") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect import/);
               resolved=true;
-              return {goal:"Encontrar aula", primary:"media_read"};
+              return {goal:"Encontrar aula", delivery:"written",lookup:"media_read",requiredOperations:[]};
             }
-            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",primary:"media_player.play"};
-            if (action === "decline" && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create"};
+            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",delivery:"change",lookup:"media_read",requiredOperations:["media_acquire","media_player.play"]};
+            if (action === "decline" && name === "continuation_destination") return {goal:"Criar coleção",delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"]};
             if (choice && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
             if (choice && name === "continuation_destination") {
               assert.match(JSON.parse(messages.at(-1)!.text).userDirection,/Aulas/);
               resolved=true;
-              return {goal:"Criar coleção Aulas",primary:"media_collection.create"};
+              return {goal:"Criar coleção Aulas",delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"]};
             }
             if (choice && name === "completion_verdict")
               assert.match(JSON.stringify(JSON.parse(messages.at(-1)!.text).directions),/Aulas/);
             if (continuation && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:agentRuntime === "deep" ? "plan" : "execution", objective:"Consultar", requiredEvidence:"media_read"};
+            if (continuation && name === "completion_verdict") {
+              const contract = JSON.parse(messages.at(-1)!.text).contract;
+              assert.equal(contract.outcome,"execution");
+              assert.deepEqual(contract.requiredEffects,["media_collection.create"]);
+            }
             if (continuation && name === "continuation_destination") {
               const context=JSON.parse(messages.at(-2)!.text);
               assert.deepEqual(context.previousResults,[]);
               assert.match(context.history[0].content,/Crie a coleção/);
-              return {goal:"Criar coleção",primary:"media_collection.create"};
+              return {goal:"Criar coleção",delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"]};
             }
             if (action === "create" && name === "task_contract")
               return { outcome: "workspace_change", objective: "incorrect file owner", requiredEvidence: "none" };
@@ -450,12 +455,12 @@ for (const agentRuntime of ["standard", "deep"])
               return { outcome: "answer", objective: "wrong text scope", requiredEvidence: "media_read" };
             }
             if (name === "continuation_destination" && discovery)
-              return {goal:"Procurar",primary:"information"};
+              return {goal:"Procurar",delivery:"written",lookup:"media_read",requiredOperations:[]};
             if (name === "continuation_destination") {
               assert.match(JSON.stringify(messages), new RegExp(itemId));
               assert.doesNotMatch(JSON.stringify(messages), /wrong text scope/);
-              return searching ? { goal: "Procurar", primary: "information" }
-                : { goal: "Criar coleção", primary: "media_collection.create" };
+              return searching ? { goal: "Procurar", delivery:"written",lookup:"media_read",requiredOperations:[] }
+                : { goal: "Criar coleção", delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"] };
             }
             if (audio && name === "task_contract") {
               return { outcome: agentRuntime === "deep" ? "plan" : "answer", objective: "incorrect written hypothesis", requiredEvidence: "none" };

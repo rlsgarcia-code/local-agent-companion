@@ -264,3 +264,9 @@ alteração de um serviço registrado. A decisão inclui os tipos de leitura
 declarados pelo cliente. Quando o resultado solicitado é uma consulta, o
 contrato de leitura substitui a hipótese de gravação antes de expor ferramentas.
 O teste lookup-only cobre essa divergência em ReAct e Deep.
+
+A decisão descreve separadamente o objetivo, a natureza da entrega, as
+operações finais obrigatórias e a leitura de apoio. Uma busca pode ser
+pré-requisito de uma alteração. Nesse caso, o recibo da busca não comprova a
+alteração. Para uma consulta isolada, a avaliação exige evidência da leitura
+mesmo se o identificador original permitir deduzir o resultado.
