@@ -319,7 +319,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["choice", "continuation", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
+  for (const action of ["choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const cancelled = action === "cancel-download";
       const audio = action === "audio" || cancelled;
@@ -344,7 +344,8 @@ for (const agentRuntime of ["standard", "deep"])
       const items = Array.from({ length: 10 }, (_, i) => ({ id: "id" + i, title: "Aula " + i,
         url: "https://example.org/lesson/" + i, extra: "x".repeat(400) }));
       const initial = "Aulas " + items.map(item => item.url).join(" ");
-      const searching = discovery || action === "search";
+      const lookupOnly = action === "lookup-only";
+      const searching = discovery || lookupOnly || action === "search";
       let reviewed = false;
       const directory = await fixture(t),
         store = new Store(":memory:"),
@@ -367,6 +368,10 @@ for (const agentRuntime of ["standard", "deep"])
           return this;
         }
         async _generate(_messages: BaseMessage[]) {
+          if (lookupOnly && !_messages.some(m => m.text.includes("No successful lookup"))) {
+            const message = new AIMessage("Uma resposta sem consultar a fonte.");
+            return {generations:[{message,text:message.text}]};
+          }
           if (choice && !decisions) {
             const message = new AIMessage({content:"",tool_calls:[{name:"ask_user",id:"choice",type:"tool_call",
               args:{prompt:"Qual título?", options:[{label:"Aulas",description:"Material de estudo"},{label:"Outro",description:"Outro título"}]}}]});
@@ -411,6 +416,15 @@ for (const agentRuntime of ["standard", "deep"])
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
+            if (lookupOnly && ["task_contract","delivery_intent_review"].includes(name))
+              return {outcome:"execution",objective:"incorrect import",requiredEvidence:"media_effect",requiredEffects:["media_import"]};
+            if (lookupOnly && name === "continuation_destination") {
+              assert.doesNotMatch(JSON.stringify(messages), /incorrect import/);
+              resolved=true;
+              return {goal:"Encontrar aula", primary:"media_read"};
+            }
+            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",primary:"media_player.play"};
+            if (action === "decline" && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create"};
             if (choice && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
             if (choice && name === "continuation_destination") {
@@ -624,6 +638,7 @@ for (const agentRuntime of ["standard", "deep"])
             break;
           await new Promise((r) => setTimeout(r, 10));
         }
+        if (lookupOnly) assert.ok(resolved);
         if (choice) { assert.equal(decisions,1); assert.equal(resolved,true); }
         assert.equal(reviewed, discovery);
         assert.equal(approvals, cancelled ? 1 : audio ? 2 : searching ? 0 : 1);

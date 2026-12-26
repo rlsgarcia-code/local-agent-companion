@@ -258,3 +258,9 @@ Uma pausa para escolha reserva a credencial em memória para o mesmo cliente,
 escopo e execução por até cinco minutos. A reserva é descartada em cancelamento,
 rotação, expiração ou encerramento do serviço. Após expiração ou reinício o
 cliente precisa conceder a credencial novamente.
+
+A revisão independente de destino também examina a primeira solicitação de
+alteração de um serviço registrado. A decisão inclui os tipos de leitura
+declarados pelo cliente. Quando o resultado solicitado é uma consulta, o
+contrato de leitura substitui a hipótese de gravação antes de expor ferramentas.
+O teste lookup-only cobre essa divergência em ReAct e Deep.
