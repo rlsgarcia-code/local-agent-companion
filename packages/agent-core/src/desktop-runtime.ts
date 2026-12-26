@@ -1,3 +1,4 @@
+import { contentHash } from "../../contracts/src/identity";
 import { createWorkspaceMemoryTool, fileReadingQuestionMessages, projectMemoryCandidate,
   readingQuestionSchema, type FileReadingPlanner, type WorkspaceMemoryPort } from "./workspace-memory";
 import { type HomePort, homeQuery, mediaTools, mediaRead, type MediaTool } from "../../contracts/src/home";
@@ -390,6 +391,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         : tools;
       const home = options.home;
       let mediaBlocker: string | undefined;
+      const deferredReads = new Map<string, string>();
       const mediaGuidance = "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Use a minimal public query without private information. No API key is needed. A search can require user consent. Respect refusals. Report only observed results and their links. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
         (home?.authorizedAudio ? " For playback look for a matching local file first. For an authorized audio download or a requested recording only available remotely, use media_acquire on a search result. This requests explicit rights confirmation in the desktop. Never assume consent or retry a refusal. Use the returned local itemId, not the sourceId. When playback was requested, read media_player state then play the local itemIds with expectedRevision. Confirm actual player success. Never download for discovery alone." : " External audio acquisition is unavailable.");
       let personalContext=home?.context(options.userQuestion??options.request) ?? "";
@@ -409,6 +411,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           if(mediaBlocker && (!read || (name==="media_search" && (input as {source?:string}).source==="youtube")))
             return failure({ok:false,error:mediaBlocker}, mediaBlocker);
           if(!read && options.mode==="plan")return failure({ok:false,error:"Modo plano."}, "Modo plano.");
+          if(!read && approvalDenied) return failure({ok:false,error:"Ação não autorizada."});
           if(!read && options.mode==="review"){
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
               title:mediaLabels[name],detail:JSON.stringify(input).slice(0,600),confirmLabel:"Permitir"});
@@ -418,7 +421,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           try {
             const result=await home.invoke(name,input);
             const detail=result.detail??result.error??name;
-            if (!result.ok && (name==="media_acquire" || (name==="media_search" && (input as {source?:string}).source==="youtube")))
+            const key = contentHash({name,input});
+            if (read && !result.ok && result.code === "busy_before_dispatch")
+              deferredReads.set(key, JSON.stringify({name,input}).slice(0,500));
+            else deferredReads.delete(key);
+            if (!result.ok && !deferredReads.has(key) && (name==="media_acquire" || (name==="media_search" && (input as {source?:string}).source==="youtube")))
               mediaBlocker=redactSensitiveText(detail).slice(0,500);
             const collection = name === "media_collection" && result.ok ? (result.data as {id?:string})?.id : undefined;
             updateActivity(id,"context",mediaLabels[name],detail,result.ok?"complete":"failed","execution",collection);
@@ -501,7 +508,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ...webResearchNames,
           "browser_inspect", ...memoryToolNames, "media_search","media_get","media_collection","media_player",
         ]),
-        priorWork: workContext, personalContext, mediaBlocker: () => mediaBlocker,
+        priorWork: workContext, personalContext, mediaBlocker: () => mediaBlocker, pendingReads: () => [...deferredReads.values()],
         availableTools: report.capabilities = [
           ...media.map(t=>t.name),
           ...validationTools.map(tool => tool.name),
@@ -938,6 +945,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
       if (browserBlocker && gate.completionOutcome === "incomplete") {
         answer = browserBlocker.capability === "browser_internet" ? "Ative o acesso à internet no painel Web para continuar."
           : "Ative o controle do navegador para continuar.";
+      } else if (gate.completionOutcome === "incomplete" && (mediaBlocker || deferredReads.size)) {
+        const confirmed = executionEvidence.filter(item => item.effect).length;
+        answer = ["A execução foi encerrada com pendências.", report.pending,
+          "Operações confirmadas com alteração de estado — " + confirmed + ".",
+          "Nenhuma operação ficou em andamento nesta rodada."].filter(Boolean).join("\n\n");
       } else if (report.artifacts.length && gate.completionOutcome === "incomplete" && !gate.writtenDeliverable) {
         answer = [
           "## Entrega parcial",

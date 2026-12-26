@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { MediaLibrary, overlaps, type Queue } from "./media-library";
 import { downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
-import { MediaBrowser } from "./media-browser";
+import { BrowserBusyError, MediaBrowser } from "./media-browser";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
@@ -151,7 +151,8 @@ export async function initHome(
     try {
       return await invoke(p.tool, p.input, id, false);
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : "Falha no catálogo." };
+      return { ok: false, ...(e instanceof BrowserBusyError ? { code: "busy_before_dispatch" as const } : {}),
+        error: e instanceof Error ? e.message : "Falha no catálogo." };
     }
   };
   protocol.handle("companion-media", async (request) => {

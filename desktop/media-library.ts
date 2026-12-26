@@ -314,14 +314,16 @@ export class MediaLibrary {
     if (erase && entry.file && path.dirname(entry.file) === path.join(this.root, "media"))
       await unlink(entry.file);
   }
-  private page?: { query: string; token: string; items: Item[] };
+  private readonly pages = new Map<string, { query: string; items: Item[] }>();
   private async youtube(input: MediaInput<"media_search">) {
     if (!this.web.allowed()) throw Error("O YouTube não está nos domínios permitidos da Web.");
     let items: Item[];
     if (input.cursor) {
-      if (!this.page || input.cursor !== this.page.token || input.query !== this.page.query)
+      const page = this.pages.get(input.cursor);
+      if (!page || input.query !== page.query)
         throw Error("Pesquisa expirada. Pesquise novamente.");
-      items = this.page.items;
+      items = page.items;
+      this.pages.delete(input.cursor);
     } else {
       const rows = await this.web.search(input.query);
       if (!this.web.allowed()) throw Error("Acesso Web revogado.");
@@ -332,15 +334,19 @@ export class MediaLibrary {
       }));
     }
     const current = items.slice(0,10);
-    this.page = items.length > 10 ? {query:input.query, items:items.slice(10), token:randomUUID()} : undefined;
+    const next = items.length > 10 ? randomUUID() : undefined;
+    if (next) {
+      this.pages.set(next, {query: input.query, items: items.slice(10)});
+      if (this.pages.size > 30) this.pages.delete(this.pages.keys().next().value!);
+    }
     for (const item of current) {
       this.candidates.set(item.id, item);
       if (this.candidates.size > 300) this.candidates.delete(this.candidates.keys().next().value!);
     }
-    return ok({ items: current, next: this.page?.token }, current.length + " resultados no YouTube");
+    return ok({ items: current, next }, current.length + " resultados no YouTube");
   }
   clearSearch() {
-    this.page = undefined;
+    this.pages.clear();
     this.candidates.clear();
   }
   private saveCollection(c: Collection) {

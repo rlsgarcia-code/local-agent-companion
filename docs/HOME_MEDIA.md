@@ -226,3 +226,27 @@ referências das últimas oito mensagens da conversa atual, somente de respostas
 verificadas e da família de operações pertinente. São pistas para consultar o
 estado atual. Não substituem aprovação, revisão de concorrência ou recibos
 desta rodada. O campo é opcional para históricos e clientes anteriores.
+
+## Continuidade e concorrência por recurso
+
+Base 884e543 em feat/home-media. O serviço admite operações por instalação e
+recurso antes de abrir o recibo durável. O registro de capacidades fica em
+desktop-resources.ts. O escalonador FIFO e o limite de concorrência independem
+do texto do pedido. Leituras locais, outras instalações e recursos independentes
+não esperam pelo navegador público. O cancelamento remove os itens em espera.
+
+O adaptador pode retornar o código opcional busy_before_dispatch somente quando
+nenhum trabalho começou. Apenas leituras admitem até três novas tentativas de
+transporte nesse caso. As etapas de reparo do agente têm orçamento separado e
+recebem as leituras pendentes. Recusas, erros sem confirmação e mutações ficam
+fora da repetição automática. O catálogo mantém até 30 cursores independentes,
+vinculados à consulta, descartados no uso ou na limpeza.
+
+A revisão de continuidade usa o histórico da conversa mesmo antes de existir
+uma referência salva. O modelo identifica o destino entre operações declaradas.
+A revisão da entrega recebe até oito respostas a pedidos de esclarecimento,
+até 40 operações recentes com indicação de omissões e as falhas recentes.
+A conferência determinística usa todas as evidências desta execução.
+O aceite inclui dez consultas concorrentes nos dois agentes, recuperação de
+ocupação temporária, interrupção da fila, autorização, continuação curta,
+paginação intercalada e confirmação de estado no destino.

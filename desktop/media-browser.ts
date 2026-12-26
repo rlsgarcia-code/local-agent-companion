@@ -1,13 +1,15 @@
 import { BrowserWindow, dialog, session } from "electron";
 import { navigationFailure, readResults, references, resultsURL, searchResource, type VideoReference } from "./youtube-results";
 
+export class BrowserBusyError extends Error {}
+
 // Separate from tabs with a login or form control. A grant covers one public search only.
 export class MediaBrowser {
   private pending?: AbortController;
   cancel() { this.pending?.abort(); }
 
   async search(owner: BrowserWindow, query: string, permitted: () => boolean): Promise<VideoReference[]> {
-    if (this.pending) throw Error("Já há uma pesquisa do YouTube em andamento.");
+    if (this.pending) throw new BrowserBusyError("Já há uma pesquisa do YouTube em andamento.");
     const target = resultsURL(query);
     const controller = new AbortController();
     this.pending = controller;

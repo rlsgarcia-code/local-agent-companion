@@ -319,7 +319,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
+  for (const action of ["continuation", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const cancelled = action === "cancel-download";
       const audio = action === "audio" || cancelled;
@@ -334,7 +334,10 @@ for (const agentRuntime of ["standard", "deep"])
       ];
       const regression = action === "regression";
       const blocked = action === "blocked";
-      const discovery = regression || blocked || action === "discovery";
+      const batch = action === "batch";
+      const continuation = action === "continuation";
+      const queries: string[] = [];
+      const discovery = batch || regression || blocked || action === "discovery";
       let scopes = 0, verdicts = 0;
       const items = Array.from({ length: 10 }, (_, i) => ({ id: "id" + i, title: "Aula " + i,
         url: "https://example.org/lesson/" + i, extra: "x".repeat(400) }));
@@ -374,7 +377,9 @@ for (const agentRuntime of ["standard", "deep"])
             ++calls === 1
               ? new AIMessage({
                   content: "",
-                  tool_calls: [
+                  tool_calls: batch ? Array.from({length:10}, (_, i) => ({
+                    name:"media_search", args:{source:"youtube",query:"test"+i}, id:"batch"+i, type:"tool_call" as const,
+                  })) : [
                     {
                       name: searching ? "media_search" : "media_collection",
                       args:
@@ -389,7 +394,7 @@ for (const agentRuntime of ["standard", "deep"])
               : new AIMessage(
                   searching
                     ? regression ? (calls === 2 ? initial : "Confira a lista.") : blocked ? "Acesso indisponível" : "Uma aula encontrada."
-                    : action === "create"
+                    : action === "create" || continuation
                       ? "Coleção Aulas criada."
                       : "Criação recusada.",
                 );
@@ -399,6 +404,14 @@ for (const agentRuntime of ["standard", "deep"])
       const evaluator = {
         withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
           invoke: async (messages: BaseMessage[]) => {
+            if (continuation && ["task_contract","delivery_intent_review"].includes(name))
+              return {outcome:"execution", objective:"Consultar", requiredEvidence:"media_read"};
+            if (continuation && name === "continuation_destination") {
+              const context=JSON.parse(messages.at(-2)!.text);
+              assert.deepEqual(context.previousResults,[]);
+              assert.match(context.history[0].content,/Crie a coleção/);
+              return {goal:"Criar coleção",primary:"media_collection.create"};
+            }
             if (action === "create" && name === "task_contract")
               return { outcome: "workspace_change", objective: "incorrect file owner", requiredEvidence: "none" };
             if (action === "create" && name === "delivery_intent_review") {
@@ -438,6 +451,11 @@ for (const agentRuntime of ["standard", "deep"])
               return searching
                 ? { outcome: "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
                 : { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect" };
+            if (name === "completion_verdict" && batch) {
+              const evidence = JSON.parse(messages.at(-1)!.text);
+              assert.equal(evidence.omittedOperations, 0);
+              assert.deepEqual(evidence.executionEvidence.map((e:{detail:string}) => JSON.parse(e.detail).input.query), queries.slice(1));
+            }
             if (name === "completion_verdict" && regression) {
               const evidence = JSON.parse(messages.at(-1)!.text);
               assert.doesNotMatch(JSON.stringify(evidence), /extraneous biography/);
@@ -495,13 +513,16 @@ for (const agentRuntime of ["standard", "deep"])
           sessionId: session.id,
           key: "test",
           spec: {
-            thread: { id: "test", title: "test", messages: action === "create" || action === "search" ? [
+            thread: { id: "test", title: "test", messages: continuation ? [
+              {id:"u",createdAt:1,role:"user",text:"Crie a coleção Aulas."},
+              {id:"a",createdAt:2,role:"assistant",text:"Posso consultar primeiro?"}
+            ] : action === "create" || action === "search" ? [
               { id: "result", createdAt: 0, role: "assistant", outcome: "verified", text: "Objeto salvo",
                 outputs: { report: { references: [{ operation: "media_collection.create", id: itemId }] } } }
             ] : [], createdAt: 0, updatedAt: 0 },
             ...(audio ? { authorizedAudio: true } : {}),
             request:
-              (audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (continuation ? "Pode." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -520,6 +541,7 @@ for (const agentRuntime of ["standard", "deep"])
             kind: string;
             payload: { tool: string; input: { source?:string } };
           }[];
+          if (batch) assert.ok(waiting.length <= 1);
           for (const w of waiting) {
             if (w.kind === "approval") {
               approvals++;
@@ -540,6 +562,13 @@ for (const agentRuntime of ["standard", "deep"])
             assert.equal(w.payload.tool, searching ? "media_search" : "media_collection");
             if (discovery) assert.equal(w.payload.input.source, "youtube");
             hosts++;
+            if (batch) {
+              queries.push((w.payload.input as {query:string}).query);
+              if (hosts === 1) {
+                await api("host.respond", {id:w.id,value:{ok:false,code:"busy_before_dispatch",error:"occupied"}});
+                continue;
+              }
+            }
             if (action === "create") {
               service.disconnect("mac");
               await service.dispatch(reg, "desktop.home.bind", { secret: randomUUID() }, "other");
@@ -574,7 +603,11 @@ for (const agentRuntime of ["standard", "deep"])
         }
         assert.equal(reviewed, discovery);
         assert.equal(approvals, cancelled ? 1 : audio ? 2 : searching ? 0 : 1);
-        assert.equal(hosts, cancelled ? 2 : audio ? steps.length : action === "decline" ? 0 : 1);
+        if (batch) {
+          assert.equal(queries[0],queries[1]);
+          assert.equal(new Set(queries).size,10);
+        }
+        assert.equal(hosts, batch ? 11 : cancelled ? 2 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -583,7 +616,7 @@ for (const agentRuntime of ["standard", "deep"])
           .map(e => e.data as { id: string; status: string; title: string; detail?: string });
         if (blocked || searching || audio) {
           const search = events.filter(a => a.title === "Pesquisar na biblioteca ou no YouTube");
-          assert.deepEqual(search.map(a => a.status), ["active", blocked ? "failed" : "complete"]);
+          assert.deepEqual(search.map(a => a.status), Array.from({length:batch ? 10 : 1}, () => ["active", blocked ? "failed" : "complete"]).flat());
           assert.equal(search[0]!.id, search[1]!.id);
           assert.ok(!events.some(a => a.title === "Media search" && a.status === "complete"));
           if (blocked) assert.match(search[1]!.detail!, /ERR_CONNECTION_RESET/);
@@ -726,4 +759,24 @@ test("download command is limited to a single anonymous public video", () => {
   assert.ok(!args.some(arg => arg.includes("cookies")));
   for (const bad of ["https://example.org", "yt-12345678901&list=9", "yt-12345678901/../../", "--exec"])
     assert.throws(() => sourceURL(bad));
+});
+
+test("interleaved cursors stay bound to each query until cleared", async t => {
+  const library = new MediaLibrary(await fixture(t), {
+    allowed: () => true,
+    search: async query => references(Array.from({length:12},(_,i) => ({
+      href:"/watch?v="+String(i).padStart(11,"0"),title:query+i,artist:"Canal",duration:"1:00",
+    }))),
+  });
+  const search = async (query:string,cursor?:string) => (await library.invoke("media_search",
+    {source:"youtube",query,cursor},randomUUID())).data as {next:string;items:{title:string}[]};
+  try {
+    const a = await search("alpha"), b = await search("beta");
+    assert.ok(a.next && b.next);
+    await assert.rejects(search("beta",a.next),/expirada/);
+    assert.equal((await search("alpha",a.next)).items[0]?.title,"alpha10");
+    await assert.rejects(search("alpha",a.next),/expirada/);
+    library.clearSearch();
+    await assert.rejects(search("beta",b.next),/expirada/);
+  } finally { library.close(); }
 });

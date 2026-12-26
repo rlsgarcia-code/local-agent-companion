@@ -122,7 +122,7 @@ export function mediaRead(name: MediaTool, input: unknown) {
     (name === "media_player" && action === "state")
   );
 }
-export type MediaReply = { ok: boolean; error?: string; data?: unknown; detail?: string };
+export type MediaReply = { ok: boolean; code?: "busy_before_dispatch"; error?: string; data?: unknown; detail?: string };
 export type HomePort = {
   authorizedAudio?: boolean;
   context: (query: string) => string;

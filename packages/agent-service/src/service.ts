@@ -2,6 +2,8 @@ import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingP
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
 import { withStrictStructuredOutput } from "../../agent-core/src/structured-output";
 import { WorkspaceMemory } from "./workspace-memory";
+import { ResourceScheduler, dispatchHost } from "./resource-scheduler";
+import { desktopResource } from "./desktop-resources";
 import { desktopReport } from "../../contracts/src/desktop";
 import { WorkMemory, roundProofs } from "./work-memory";
 import { PersonalMemory } from "./personal-memory";
@@ -123,6 +125,7 @@ export class AgentService {
   private readonly workspaceProcesses=new WorkspaceProcesses();
   private readonly credentials = new CredentialVault();
   private readonly checkpointers = new Map<string, SqliteSaver>();
+  private readonly scheduler = new ResourceScheduler();
   private readonly operationScope = new AsyncLocalStorage<string>();
   private closed = false;
   private closing?: Promise<void>;
@@ -1666,7 +1669,9 @@ export class AgentService {
               let sourceQuestion: string | null = null;
               const fileVersionKey = `private:${run.id}:file-version:${id}`;
               const started = performance.now();
-              const result = await this.operation(reg, run, id, tool, args, async () => {
+              const resource = desktopResource(tool, args);
+              const result = await this.scheduler.run(this.homeScope(reg, run.id) ?? namespace(reg), resource, controller.signal,
+                () => this.operation(reg, run, id, tool, args, async () => {
                 const focus = relative && !sensitive ? focusReading(relative, suggested) : undefined;
                 controller.signal.throwIfAborted();
                 if (!verifiedTarget || !relative || sensitive) return perform();
@@ -1679,7 +1684,7 @@ export class AgentService {
                 if (before && before === after)
                   this.store.saveReceipt(reg, run.id, fileVersionKey, "configuration", before);
                 return result;
-              }, "note", isDesktopWorkspaceRead(reg, spec, tool));
+              }, "note", isDesktopWorkspaceRead(reg, spec, tool)));
               const data = (result as { kind?: string; value?: { data?: { content?: unknown; status?: string; tool_call_id?: string; artifact?: WorkspaceMemoryRange } } });
               const reply = data?.value?.data;
               const metric = "private:" + run.id + ":tool-time:" + id;
@@ -1783,8 +1788,9 @@ export class AgentService {
               const effect=!mediaRead(tool,input);
               const operation=this.operationScope.getStore();
               if(!operation || (effect && spec.spec.mode==="plan"))throw new AgentError(errors.forbidden,"Operação indisponível.");
-              return await this.wait(reg,run,"tool",{operation:"media",tool,input,
-                ...(effect?{callId:operation.slice(run.id.length+1)}:{})}) as MediaReply;
+              return dispatchHost(!effect, controller.signal, () =>
+                this.wait(reg,run,"tool",{operation:"media",tool,input,
+                  ...(effect?{callId:operation.slice(run.id.length+1)}:{})}) as Promise<MediaReply>);
             }
           }}:{}),
           browserHost: spec.spec.browser?.enabled
