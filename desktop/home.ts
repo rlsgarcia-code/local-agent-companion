@@ -1,8 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile, realpath, lstat, chmod } from "node:fs/promises";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { MediaLibrary, overlaps, type Queue } from "./media-library";
 import { downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
@@ -159,13 +158,7 @@ export async function initHome(
     try {
       const url = new URL(request.url);
       if (url.hostname !== "local" || !/^\/[a-f0-9]{64}$/.test(url.pathname)) throw Error();
-      const entry = await library.resolve(url.pathname.slice(1));
-      const headers = new Headers();
-      if (request.headers.has("range")) headers.set("range", request.headers.get("range")!);
-      const res = await net.fetch(pathToFileURL(entry.file).href, { headers, signal: request.signal });
-      const out = new Headers(res.headers);
-      out.set("Content-Type", entry.mime);
-      return new Response(res.body, { status: res.status, headers: out });
+      return await library.stream(url.pathname.slice(1), request);
     } catch {
       return new Response(null, { status: 404 });
     }

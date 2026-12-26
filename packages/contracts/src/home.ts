@@ -73,8 +73,8 @@ export const mediaTools = {
   media_get: z.object({ ids: ids.min(1) }).strict(),
   media_acquire: z.object({
     sourceId: z.string().regex(/^yt-[A-Za-z0-9_-]{11}$/).describe("One opaque ID from media_search or a saved reference. Never a URL."),
-  }).strict(),
-  media_import: z.object({ sourceIds: ids.min(1), mode: z.literal("reference") }).strict(),
+  }).strict().describe("Acquire one authorized audio copy directly from a public search result. This alone saves the local audio in the library and returns its playable itemId. No bookmark or separate import is needed."),
+  media_import: z.object({ sourceIds: ids.min(1), mode: z.literal("reference") }).strict().describe("Create a separate link-only bookmark when explicitly requested. Never required for acquisition, library storage of a local copy or playback. Produces no local file."),
   media_update: z
     .object({
       itemId: id,

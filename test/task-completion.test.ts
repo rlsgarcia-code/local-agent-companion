@@ -778,3 +778,32 @@ test("a disputed second action cannot ride on a confirmed first action", async (
   assert.equal(executor.index,0);
   assert.equal(completionGateResult(result).completionOutcome,"incomplete");
 });
+
+test("a review cannot add a redundant operation to a complete independent sequence", async () => {
+  const request = "Create and inspect the new record. Keep it private.";
+  const original = ["record.create","record.inspect"];
+  const extra = "record.publish";
+  let calls = 0;
+  const model = {invoke:async (messages:BaseMessage[]) => {
+    const input = JSON.parse(messages.at(-1)!.text);
+    if(input.proposals) {
+      assert.equal(input.proposals.step_2.name,extra);
+      return {text:JSON.stringify({goal:request,checks:{step_0:"requested",step_1:"requested",step_2:"not_requested"},complete:true})};
+    }
+    return {text:JSON.stringify({outcome:"execution",objective:request,requiredEffects:++calls===1?original:[extra,...original],requiredEvidence:"command_success"})};
+  }} as unknown as BaseChatModel;
+  let accepted:string[]=[];
+  const middleware=createTaskCompletionMiddleware({
+    model,mode:"execute",availableTools:["record"],conversation:[{role:"user",content:request}],
+    deliveryContext:{request,effects:[...original,extra].map(name=>({name,description:name,evidence:"command_success" as const}))},
+    signal:new AbortController().signal,onRetry:async()=>{},onContract:c=>{accepted=c.requiredEffects;},
+    declinedOperations:()=>[original[1]!],
+  });
+  const executor=new FakeToolCallingModel({toolCalls:[[{name:"record",id:"extra",args:{action:"publish"}}],[]]});
+  let writes=0;
+  await createAgent({model:executor,tools:[tool(async()=>{writes++;return "changed";},
+    {name:"record",description:"Record",schema:z.object({action:z.string()})})],middleware:[middleware]})
+    .invoke({messages:[{role:"user",content:request}]});
+  assert.deepEqual(accepted,original);
+  assert.equal(writes,0);
+});

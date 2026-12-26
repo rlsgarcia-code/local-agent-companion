@@ -299,6 +299,67 @@ export class MediaLibrary {
       throw Error("Arquivo indisponível. Localize novamente.");
     return { file: e.file, mime: e.mime };
   }
+  // Chromium probes byte ranges before it knows a local track's duration.
+  // Keep the validated descriptor open for exactly one bounded stream.
+  async stream(id: string, request: Request): Promise<Response> {
+    if (!["GET","HEAD"].includes(request.method)) return new Response(null, {status:405});
+    const entry = this.get(id);
+    if (!entry?.file || !entry.mime || entry.item.mode === "reference" ||
+        await realpath(entry.file) !== entry.file) throw Error("Arquivo indisponível.");
+    const file = await open(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let streaming = false;
+    const close = () => {
+      request.signal.removeEventListener("abort", close);
+      return file.close();
+    };
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || identity(info) !== entry.identity) throw Error("Arquivo alterado.");
+      const size = info.size;
+      const headers = new Headers({
+        "Accept-Ranges":"bytes", "Content-Type":entry.mime, "Cache-Control":"no-store",
+      });
+      const range = request.method === "GET" ? request.headers.get("range") : null;
+      let start = 0, end = size - 1;
+      if (range !== null) {
+        const match = /^bytes=(\d*)-(\d*)$/i.exec(range);
+        if (match?.[1]) {
+          start = Number(match[1]);
+          if (match[2]) end = Math.min(end, Number(match[2]));
+        } else if (match?.[2]) start = Math.max(0, size - Number(match[2]));
+        else start = size;
+        if (start > end) {
+          headers.set("Content-Range", "bytes */" + size);
+          return new Response(null, {status:416, headers});
+        }
+        headers.set("Content-Range", "bytes " + start + "-" + end + "/" + size);
+      }
+      headers.set("Content-Length", String(end - start + 1));
+      if (request.method === "HEAD" || !size) return new Response(null,{headers});
+      request.signal.throwIfAborted();
+      request.signal.addEventListener("abort", close, {once:true});
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            request.signal.throwIfAborted();
+            const buffer = new Uint8Array(Math.min(65536, end - start + 1));
+            const { bytesRead } = await file.read(buffer,0,buffer.length,start);
+            if (!bytesRead) throw Error("Fim de arquivo inesperado.");
+            start += bytesRead;
+            controller.enqueue(buffer.subarray(0,bytesRead));
+            if (start > end) { controller.close(); await close(); }
+          } catch (error) { controller.error(error); await close(); }
+        },
+        cancel:close,
+      });
+      const response = new Response(body, {status:range === null ? 200 : 206, headers});
+      streaming = true;
+      return response;
+    } finally {
+      if (!streaming) await close();
+    }
+  }
+
   async remove(id: string, erase: boolean) {
     const entry = this.get(id);
     if (!entry) return;

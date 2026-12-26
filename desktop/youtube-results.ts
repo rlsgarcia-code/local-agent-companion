@@ -30,9 +30,10 @@ export function references(rows: unknown): VideoReference[] {
     const id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/shorts\/([\w-]{11})$/.exec(url.pathname)?.[1];
     const title = clean(row.title);
     if (!id || !/^[\w-]{11}$/.test(id) || !title || byId.has(id)) continue;
-    const duration = clean(row.duration);
+    // Some cards repeat the same visible and accessibility label.
+    const duration = clean(row.duration).replace(/^(.+?:[0-5]\d)\s*\1$/, "$1");
     byId.set(id, {id, title, artist: clean(row.artist) || undefined,
-      duration: /^(?:\d+:)?\d{1,3}:\d\d$/.test(duration) ? duration : undefined });
+      duration: /^(?:\d+:[0-5]\d|\d{1,3}):[0-5]\d$/.test(duration) ? duration : undefined });
   }
   return [...byId.values()];
 }

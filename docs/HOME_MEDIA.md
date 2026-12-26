@@ -325,3 +325,25 @@ Quando a revisão requer uma leitura prévia, o engine devolve ao agente
 uma tentativa prematura antes de solicitar aprovação ou despachar a ação.
 A evidência de leitura vale para a fonte declarada. A validação dos IDs e
 das permissões continua a cargo do serviço responsável pela operação.
+
+## Escopo e reprodução na versão 0.13.19
+
+Base da alteração da suíte em da7cd1d, branch fix/verified-effects-player.
+O motor 1.1.19 mantém o protocolo 1.0. O catálogo descreve o efeito de cada
+operação. Uma cópia adquirida já está na biblioteca. Guardar um link cria
+um registro distinto e só deve ocorrer se o usuário pedir esse resultado.
+
+O motor compara as operações propostas, inclusive as quantidades, e pede
+uma avaliação por etapa quando há várias mudanças. Uma sequência aceita
+precisa estar completa e corresponder a uma hipótese existente. Substituições
+conflitantes continuam exigindo esclarecimento. Operações registradas fora do
+escopo são barradas antes da autorização. Uma recusa preserva os recibos
+obtidos e impede nova tentativa da operação recusada na rodada. As permissões
+do host continuam obrigatórias.
+
+No Mac e no Linux, o player lê o arquivo validado em blocos com tamanho e
+intervalos explícitos. A barra usa o tempo do decodificador. Os metadados
+de busca continuam informativos. O aceite inclui medir duração, avanço,
+posição, reprodução local e persistência após reabrir um perfil descartável.
+Não há migração de catálogo. Reversão com o aplicativo e motor anteriores,
+preservando as pastas de dados. Outros clientes mantêm seus contratos.

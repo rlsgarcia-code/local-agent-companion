@@ -134,6 +134,28 @@ test("offline catalog streams data, preserves originals, distinguishes duplicate
   assert.equal(imported.filter((r) => r.duplicate).length, 1);
   const id = imported[0]!.item.id;
   assert.notEqual((await lib.resolve(id)).file, file);
+  const stream = (range?:string, method="GET") => lib.stream(id,new Request("companion-media://local/"+id,{method, headers:range?{range}:{}}));
+  const bytes = await readFile(file);
+  const head = await stream(undefined,"HEAD");
+  assert.equal(head.headers.get("content-length"),String(bytes.length));
+  assert.equal(head.body,null);
+  for(const [range,start,end] of [["bytes=0-",0,bytes.length-1],["bytes=2-5",2,5],["bytes=-4",bytes.length-4,bytes.length-1],["bytes=7-999",7,bytes.length-1]] as const) {
+    const response=await stream(range);
+    assert.equal(response.status,206);
+    assert.equal(response.headers.get("accept-ranges"),"bytes");
+    assert.equal(response.headers.get("content-range"),"bytes "+start+"-"+end+"/"+bytes.length);
+    assert.equal(response.headers.get("content-length"),String(end-start+1));
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes.subarray(start,end+1));
+  }
+  for(const range of ["bytes=5-3","bytes=-0","bytes=1000-","bytes=0-1,5-6","bytes=-"]) {
+    const response=await stream(range);
+    assert.equal(response.status,416);
+    assert.equal(response.headers.get("content-range"),"bytes */"+bytes.length);
+  }
+  const full=await stream();
+  assert.equal(full.status,200);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()),bytes);
+  await (await stream()).body!.cancel();
   const linked = await lib.importLocal(file, "link");
   const moved = path.join(dir, "moved.mp4");
   await rename(file, moved);
@@ -318,14 +340,19 @@ test("public browser confines requests and returns unique canonical video IDs", 
     {href:"/shorts/2123456789a",title:"Curto"},
     {href:"/watch?v=1",title:"inválido"},
   ]);
+  const duration = (duration:string) => references([{href:"/watch?v=0123456789a",title:"signal",duration}])[0]?.duration;
+  assert.equal(duration("0:310:31"),"0:31");
+  assert.equal(duration("2:14:07"),"2:14:07");
+  assert.equal(duration("0:91"),undefined);
   assert.deepEqual(rows.map(row=>row.title), ["Aula","Curto"]);
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
+  for (const action of ["extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const cancelled = action === "cancel-download";
-      const audio = action === "audio" || cancelled;
+      const refusedPlay = action === "decline-play";
+      const audio = action === "audio" || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
       const steps = [
@@ -395,17 +422,23 @@ for (const agentRuntime of ["standard", "deep"])
               args:{source:"library",query:""}}]});
             return {generations:[{message,text:message.text}]};
           }
+          if (action === "extra-operation" && !resolved) {
+            resolved=true;
+            const message=new AIMessage({content:"",tool_calls:[{name:"media_import",id:"extra",args:{sourceIds:[sourceId],mode:"reference"},type:"tool_call"}]});
+            return {generations:[{message,text:""}]};
+          }
+          if(action==="extra-operation" && !calls) assert.match(_messages.at(-1)!.text,/outside the confirmed scope/);
           if (action === "invalid-arguments" && !resolved) {
             resolved=true;
             const message = new AIMessage({content:"",tool_calls:[1,2,3].map(i => ({
-              name:"media_import", args:{ids:["yt-0123456789a"]}, id:"bad"+i, type:"tool_call" as const
+              name:"media_collection", args:{action:"create",members:42}, id:"bad"+i, type:"tool_call" as const
             }))});
             return {generations:[{message,text:message.text}]};
           }
           if (action === "invalid-arguments" && !calls) {
-            const failures = _messages.filter(m => m.name === "media_import");
+            const failures = _messages.filter(m => m.name === "media_collection");
             assert.equal(failures.length,3);
-            for (const failure of failures) assert.match(failure.text,/sourceIds/);
+            for (const failure of failures) assert.match(failure.text,/members/);
           }
           if (choice && !decisions) {
             const message = new AIMessage({content:"",tool_calls:[{name:"ask_user",id:"choice",type:"tool_call",
@@ -447,7 +480,7 @@ for (const agentRuntime of ["standard", "deep"])
               : new AIMessage(
                   searching
                     ? regression ? (calls === 2 ? initial : "Confira a lista.") : blocked ? "Acesso indisponível" : "Uma aula encontrada."
-                    : action === "create" || action === "invalid-arguments" || continuation || choice
+                    : action === "create" || action === "invalid-arguments" || action === "extra-operation" || continuation || choice
                       ? "Coleção Aulas criada."
                       : "Criação recusada.",
                 );
@@ -471,7 +504,7 @@ for (const agentRuntime of ["standard", "deep"])
               assert.equal(proposals.step_1.name, "media_player.play");
               return {goal:"Baixar e ouvir",lookup:"media_read", checks:{step_0:"requested",step_1:"requested"},complete:true};
             }
-            if ((action === "invalid-arguments" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[]};
+            if ((action === "invalid-arguments" || action === "extra-operation" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[]};
             if (choice && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
             if (choice && name === "continuation_destination") {
@@ -638,7 +671,7 @@ for (const agentRuntime of ["standard", "deep"])
           for (const w of waiting) {
             if (w.kind === "approval") {
               approvals++;
-              await api("approvals.respond", { id: w.id, value: action !== "decline" });
+              await api("approvals.respond", { id: w.id, value: action !== "decline" && !(refusedPlay && approvals===2) });
               continue;
             }
             if (audio) {
@@ -684,7 +717,7 @@ for (const agentRuntime of ["standard", "deep"])
             });
           }
           const state = store.run(reg, run.id);
-          if ((blocked || cancelled || action === "decline") && state.state === "failed") break;
+          if ((blocked || cancelled || refusedPlay || action === "decline") && state.state === "failed") break;
           if (action === "invalid-arguments") assert.notEqual(state.state, "awaiting_reconciliation");
           assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
@@ -703,7 +736,7 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(queries[0],queries[1]);
           assert.equal(new Set(queries).size,10);
         }
-        assert.equal(hosts, batch ? 11 : lookupOnly || cancelled ? 2 : audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(hosts, batch ? 11 : lookupOnly || cancelled ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -716,6 +749,14 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(search[0]!.id, search[1]!.id);
           assert.ok(!events.some(a => a.title === "Media search" && a.status === "complete"));
           if (blocked) assert.match(search[1]!.detail!, /ERR_CONNECTION_RESET/);
+        }
+        if (refusedPlay) {
+          assert.equal(message.outcome,"blocked");
+          assert.match(message.text,/Operação recusada.*media_player.play/);
+          assert.match(message.text,/confirmadas.*media_acquire/);
+          assert.doesNotMatch(message.text,/Nenhuma alteração/);
+          assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
+          return;
         }
         if (cancelled) {
           assert.equal(final.state, "failed");

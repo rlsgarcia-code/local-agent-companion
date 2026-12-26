@@ -25,6 +25,7 @@ export function formatDesktopIncompleteResult(
   reason: string | undefined,
   changedPaths: readonly string[],
   written?: { draft: string },
+  confirmed: readonly string[] = [],
 ): string {
   const safeReason = redactSensitiveText(
     reason || "O resultado pretendido não foi verificado.",
@@ -33,10 +34,12 @@ export function formatDesktopIncompleteResult(
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, MAX_FAILURE_REASON_LENGTH);
+  const operations = [...new Set(confirmed)].filter(name => /^[a-z_]+(?:\.[a-z_]+)?$/.test(name)).slice(0,12);
+  const receipts = operations.length ? "\n\nOperações confirmadas nesta rodada — " + operations.join(", ") + "." : "";
   const preserved = changedPaths.length
     ? `\n\nTrabalho parcial preservado em ${changedPaths.length} arquivo(s): ${changedPaths.slice(0, 8).join(", ")}${changedPaths.length > 8 ? ", …" : ""}.`
-    : written ? "" : "\n\nNenhuma alteração verificável foi registrada.";
+    : written || receipts ? "" : "\n\nNenhuma alteração verificável foi registrada.";
   const draft = written?.draft.trim();
   const summary = written ? "A resposta não pôde ser verificada." : "A tarefa não foi concluída nem verificada.";
-  return `${summary}\n\nMotivo: ${safeReason}${preserved}${draft ? `\n\n---\n\n**Resposta não verificada**\n\n${draft}` : ""}`;
+  return `${summary}\n\nMotivo: ${safeReason}${preserved}${receipts}${draft ? `\n\n---\n\n**Resposta não verificada**\n\n${draft}` : ""}`;
 }
