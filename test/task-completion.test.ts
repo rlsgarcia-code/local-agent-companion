@@ -755,3 +755,26 @@ test("an unresolved operation conflict cannot unlock a replacement after a user 
   assert.equal(changes,0);
   assert.equal(completionGateResult(result).completionOutcome,"incomplete");
 });
+
+test("a disputed second action cannot ride on a confirmed first action", async () => {
+  const request = "Prepare a record without publishing it.";
+  const ops = ["record.create","record.publish"];
+  const model = {invoke:async (messages:BaseMessage[]) => {
+    const input = JSON.parse(messages.at(-1)!.text);
+    if (input.proposals) {
+      assert.equal(input.proposals.step_1.name,ops[1]);
+      return {text:JSON.stringify({goal:request,checks:{step_0:"requested",step_1:"not_requested"}, complete:true})};
+    }
+    return {text:JSON.stringify({outcome:"execution",objective:request,requiredEffects:ops,requiredEvidence:"command_success"})};
+  }} as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model, mode:"execute", availableTools:["record"], conversation:[{role:"user",content:request}],
+    deliveryContext:{request,effects:ops.map(name => ({name,description:name,evidence:"command_success" as const}))},
+    signal:new AbortController().signal,onRetry:async()=>{},
+  });
+  const executor = new FakeToolCallingModel();
+  const result = await createAgent({model:executor,tools:[],middleware:[middleware]})
+    .invoke({messages:[{role:"user",content:request}]});
+  assert.equal(executor.index,0);
+  assert.equal(completionGateResult(result).completionOutcome,"incomplete");
+});

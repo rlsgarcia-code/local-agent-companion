@@ -315,3 +315,13 @@ a resposta à pergunta. No desktop OpenAI, o primeiro passo de esclarecimento
 desse conflito exige a ferramenta de pergunta quando disponível. O usuário
 pode interromper. Persistindo a divergência, a execução termina sem despachar
 a operação. Uma nova intenção pode ser enviada em outra rodada.
+
+Se o classificador propõe operações distintas no mesmo pedido, a revisão
+existente confere cada posição contra o pedido e verifica se a sequência
+está completa. Qualquer etapa contestada ou incerta impede o despacho.
+Uma sequência de entradas para a mesma operação mantém a revisão por alvo.
+A execução deve resolver os identificadores por leitura antes da alteração.
+Quando a revisão requer uma leitura prévia, o engine devolve ao agente
+uma tentativa prematura antes de solicitar aprovação ou despachar a ação.
+A evidência de leitura vale para a fonte declarada. A validação dos IDs e
+das permissões continua a cargo do serviço responsável pela operação.

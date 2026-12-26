@@ -335,7 +335,7 @@ for (const agentRuntime of ["standard", "deep"])
       const regression = action === "regression";
       const blocked = action === "blocked";
       const choice = action === "choice";
-      let decisions = 0, resolved = false;
+      let decisions = 0, resolved = false, premature = false;
       const batch = action === "batch";
       const continuation = action === "continuation";
       const queries: string[] = [];
@@ -409,7 +409,13 @@ for (const agentRuntime of ["standard", "deep"])
               args:{prompt:"Qual título?", options:[{label:"Aulas",description:"Material de estudo"},{label:"Outro",description:"Outro título"}]}}]});
             return {generations:[{message,text:""}]};
           }
+          if (audio && !premature) {
+            premature = true;
+            const message = new AIMessage({content:"",tool_calls:[{name:"media_acquire",id:"premature",args:{sourceId},type:"tool_call"}]});
+            return {generations:[{message,text:""}]};
+          }
           if (audio) {
+            if (!calls) assert.match(_messages.at(-1)!.text,/required lookup first/);
             const step = cancelled && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
               content: "",
@@ -456,7 +462,12 @@ for (const agentRuntime of ["standard", "deep"])
               resolved=true;
               return {goal:"Encontrar aula", coverage:"inventory", primary:"information",lookup:"media_read",additional:[],inputs:[]};
             }
-            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",primary:"media_acquire",lookup:"media_read",inputs:[],additional:[{result:"ouvir",operation:"media_player.play"}]};
+            if (audio && name === "sequence_review") {
+              const { proposals } = JSON.parse(messages.at(-1)!.text);
+              assert.equal(proposals.step_0.name, "media_acquire");
+              assert.equal(proposals.step_1.name, "media_player.play");
+              return {goal:"Baixar e ouvir",lookup:"media_read", checks:{step_0:"requested",step_1:"requested"},complete:true};
+            }
             if ((action === "invalid-arguments" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[]};
             if (choice && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
