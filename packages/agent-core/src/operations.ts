@@ -1,4 +1,5 @@
 import { ToolMessage, isToolMessage, mapStoredMessageToChatMessage, type StoredMessage } from "@langchain/core/messages";
+import { z } from "zod";
 import { Command, interrupt, isCommand } from "@langchain/langgraph";
 import { createMiddleware } from "langchain";
 import { AgentError, errors } from "../../contracts/src/index";
@@ -27,6 +28,21 @@ export function operationMiddleware(execute: OperationExecutor) {
       // external-effect receipt would misclassify its intentional interrupt
       // as an unknown tool result.
       if (request.toolCall.name === "ask_user") return handler(request);
+      // Validate the declared input before opening a durable effect receipt.
+      // Never infer non-dispatch from exceptions thrown by an executing handler.
+      const schema = request.tool && "schema" in request.tool ? request.tool.schema : undefined;
+      if (schema instanceof z.ZodObject) {
+        const checked = await schema.safeParseAsync(request.toolCall.args);
+        if (!checked.success) {
+          const fields = checked.error.issues.slice(0,12).map(issue => ({
+            field:issue.path.join(".").slice(0,100), problem:issue.code
+          }));
+          return new ToolMessage({
+            name:request.toolCall.name, tool_call_id:request.toolCall.id!, status:"error",
+            content:"Invalid arguments. No operation was started. Correct the arguments using the declared schema. " + JSON.stringify(fields)
+          });
+        }
+      }
       const messageId = [...request.state.messages].reverse().find((message) =>
         "tool_calls" in message && Array.isArray(message.tool_calls) && message.tool_calls.length,
       )?.id;

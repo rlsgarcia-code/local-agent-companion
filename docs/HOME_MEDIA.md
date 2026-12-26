@@ -270,3 +270,10 @@ operações finais obrigatórias e a leitura de apoio. Uma busca pode ser
 pré-requisito de uma alteração. Nesse caso, o recibo da busca não comprova a
 alteração. Para uma consulta isolada, a avaliação exige evidência da leitura
 mesmo se o identificador original permitir deduzir o resultado.
+
+Antes de abrir um recibo, o middleware valida os argumentos com o esquema
+Zod do objeto registrado. Uma rejeição nessa etapa retorna ao agente com os
+campos que precisam de correção. Exceções depois do despacho continuam
+sujeitas à reconciliação. O revisor separa resultados pedidos, recursos
+preexistentes e pré-requisitos. Apenas mudanças pedidas precisam de recibo
+como resultado final. Usar um objeto salvo não exige substituí-lo.

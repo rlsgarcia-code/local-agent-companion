@@ -319,7 +319,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
+  for (const action of ["invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const cancelled = action === "cancel-download";
       const audio = action === "audio" || cancelled;
@@ -372,6 +372,18 @@ for (const agentRuntime of ["standard", "deep"])
             const message = new AIMessage("Uma resposta sem consultar a fonte.");
             return {generations:[{message,text:message.text}]};
           }
+          if (action === "invalid-arguments" && !resolved) {
+            resolved=true;
+            const message = new AIMessage({content:"",tool_calls:[1,2,3].map(i => ({
+              name:"media_import", args:{ids:["yt-0123456789a"]}, id:"bad"+i, type:"tool_call" as const
+            }))});
+            return {generations:[{message,text:message.text}]};
+          }
+          if (action === "invalid-arguments" && !calls) {
+            const failures = _messages.filter(m => m.name === "media_import");
+            assert.equal(failures.length,3);
+            for (const failure of failures) assert.match(failure.text,/sourceIds/);
+          }
           if (choice && !decisions) {
             const message = new AIMessage({content:"",tool_calls:[{name:"ask_user",id:"choice",type:"tool_call",
               args:{prompt:"Qual título?", options:[{label:"Aulas",description:"Material de estudo"},{label:"Outro",description:"Outro título"}]}}]});
@@ -406,7 +418,7 @@ for (const agentRuntime of ["standard", "deep"])
               : new AIMessage(
                   searching
                     ? regression ? (calls === 2 ? initial : "Confira a lista.") : blocked ? "Acesso indisponível" : "Uma aula encontrada."
-                    : action === "create" || continuation || choice
+                    : action === "create" || action === "invalid-arguments" || continuation || choice
                       ? "Coleção Aulas criada."
                       : "Criação recusada.",
                 );
@@ -421,16 +433,16 @@ for (const agentRuntime of ["standard", "deep"])
             if (lookupOnly && name === "continuation_destination") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect import/);
               resolved=true;
-              return {goal:"Encontrar aula", delivery:"written",lookup:"media_read",requiredOperations:[]};
+              return {goal:"Encontrar aula", delivery:"written",lookup:"media_read",operations:[]};
             }
-            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",delivery:"change",lookup:"media_read",requiredOperations:["media_acquire","media_player.play"]};
-            if (action === "decline" && name === "continuation_destination") return {goal:"Criar coleção",delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"]};
+            if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",delivery:"change",lookup:"media_read",operations:[{result:"baixar",role:"requested_change",operation:"media_acquire"},{result:"ouvir",role:"requested_change",operation:"media_player.play"}]};
+            if ((action === "invalid-arguments" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",delivery:"change",lookup:"media_read",operations:[{result:"criar",role:"requested_change",operation:"media_collection.create"}]};
             if (choice && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"plan", objective:"Consultar",requiredEvidence:"none"};
             if (choice && name === "continuation_destination") {
               assert.match(JSON.parse(messages.at(-1)!.text).userDirection,/Aulas/);
               resolved=true;
-              return {goal:"Criar coleção Aulas",delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"]};
+              return {goal:"Criar coleção Aulas",delivery:"change",lookup:"media_read",operations:[{result:"criar",role:"requested_change",operation:"media_collection.create"}]};
             }
             if (choice && name === "completion_verdict")
               assert.match(JSON.stringify(JSON.parse(messages.at(-1)!.text).directions),/Aulas/);
@@ -445,7 +457,11 @@ for (const agentRuntime of ["standard", "deep"])
               const context=JSON.parse(messages.at(-2)!.text);
               assert.deepEqual(context.previousResults,[]);
               assert.match(context.history[0].content,/Crie a coleção/);
-              return {goal:"Criar coleção",delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"]};
+              return {goal:"Criar coleção",delivery:"change",lookup:"media_read",operations:[
+                {result:"usar dados já salvos",role:"existing_input",operation:"media_collection.replace"},
+                {result:"consultar identificadores",role:"prerequisite",operation:"none"},
+                {result:"criar",role:"requested_change",operation:"media_collection.create"}
+              ]};
             }
             if (action === "create" && name === "task_contract")
               return { outcome: "workspace_change", objective: "incorrect file owner", requiredEvidence: "none" };
@@ -455,12 +471,12 @@ for (const agentRuntime of ["standard", "deep"])
               return { outcome: "answer", objective: "wrong text scope", requiredEvidence: "media_read" };
             }
             if (name === "continuation_destination" && discovery)
-              return {goal:"Procurar",delivery:"written",lookup:"media_read",requiredOperations:[]};
+              return {goal:"Procurar",delivery:"written",lookup:"media_read",operations:[]};
             if (name === "continuation_destination") {
               assert.match(JSON.stringify(messages), new RegExp(itemId));
               assert.doesNotMatch(JSON.stringify(messages), /wrong text scope/);
-              return searching ? { goal: "Procurar", delivery:"written",lookup:"media_read",requiredOperations:[] }
-                : { goal: "Criar coleção", delivery:"change",lookup:"media_read",requiredOperations:["media_collection.create"] };
+              return searching ? { goal: "Procurar", delivery:"written",lookup:"media_read",operations:[] }
+                : { goal: "Criar coleção", delivery:"change",lookup:"media_read",operations:[{result:"criar",role:"requested_change",operation:"media_collection.create"}] };
             }
             if (audio && name === "task_contract") {
               return { outcome: agentRuntime === "deep" ? "plan" : "answer", objective: "incorrect written hypothesis", requiredEvidence: "none" };
@@ -634,6 +650,7 @@ for (const agentRuntime of ["standard", "deep"])
           }
           const state = store.run(reg, run.id);
           if ((blocked || cancelled || action === "decline") && state.state === "failed") break;
+          if (action === "invalid-arguments") assert.notEqual(state.state, "awaiting_reconciliation");
           assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
             state.state === "completed" &&
