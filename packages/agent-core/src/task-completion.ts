@@ -101,6 +101,7 @@ const answerDeliveryReviewSchema = z.object({
 // Keep the execution breakdown in graph state, outside the classifier wire schema.
 const executionContract = taskContractSchema.extend({
   inventory: z.boolean().optional(),
+  conflictingEffects: requiredEffects.optional(),
   steps: z.array(z.object({
     role: z.enum(["existing_input","prerequisite","requested_change"]),
     result: z.string().min(1).max(500), operation: z.string(),
@@ -180,6 +181,7 @@ export function reviewExcerpt(text: string, secrets: readonly string[] = []): st
 export function createTaskCompletionMiddleware(options: {
   model: BaseChatModel;
   structuredOutput?: boolean;
+  supportsRequiredToolChoice?: boolean;
   mode: RunMode;
   responseLanguage?: ResponseLanguage;
   conversation: readonly { role: "user" | "assistant"; content: string }[];
@@ -291,6 +293,7 @@ export function createTaskCompletionMiddleware(options: {
     });
     return invokeSchema(decision, text => decision.parse(JSON.parse(text)), "continuation_destination", [
       new SystemMessage("Resolve the latest user request against available operations. State the intended end result and pick its primary operation. " +
+        (priorReferences.length ? "Previous results identify existing inputs. Distinguish using an input from editing it. Select the operation for the new action, even if it belongs to a different tool. Never choose a change to an existing input unless the user explicitly requested that change. " : "") +
         "Choose the exact operation for an explicit request to act, including a short instruction referring to a previous object. " +
         "When the user confirms an intermediate step of their own unfinished request, identify the explicit final goal, unless the user limits the scope. " +
         "Do not expand a read-only user request based on an assistant suggestion. Never infer approval or replay a completed effect. " +
@@ -320,8 +323,8 @@ export function createTaskCompletionMiddleware(options: {
       const required = actions.map(step => step.operation);
       // Two independent, incompatible changes cannot silently replace one another.
       // A read-only hypothesis has no effect to conflict with. The user can clarify.
-      const priorEffects = previous.outcome === "execution" && previous.requiredEvidence === primary.evidence
-        ? previous.requiredEffects : [];
+      const priorEffects = previous.conflictingEffects ?? (previous.outcome === "execution" && previous.requiredEvidence === primary.evidence
+        ? previous.requiredEffects : []);
       const conflict = priorEffects.length > 0 && (
         priorEffects.some(op => !required.includes(op)) || required.some(op => !priorEffects.includes(op)));
       if (!conflict && required.every(name => capabilities.some(c => c.name === name && c.evidence === primary.evidence))) {
@@ -335,7 +338,8 @@ export function createTaskCompletionMiddleware(options: {
       }
     }
     // A conflicting decision must not unlock writes or mark a partial read complete.
-    return taskContractSchema.parse({outcome:"uncertain", objective:intent.goal,
+    return executionContract.parse({outcome:"uncertain", objective:intent.goal,
+      conflictingEffects: previous.conflictingEffects ?? previous.requiredEffects,
       reason: english ? "Confirm the intended result." : "Confirme o resultado desejado."});
   };
   return createMiddleware({
@@ -367,10 +371,15 @@ export function createTaskCompletionMiddleware(options: {
       }
       if (contract?.outcome === "uncertain" && clarifyOnly) {
         const clarified = !!lastUserDirection(request.state.messages);
-        return handler({ ...request, tools:clarified ? [] : request.tools.filter(t => researchToolName(t) === "ask_user"),
+        const tools = clarified ? [] : request.tools.filter(t => researchToolName(t) === "ask_user");
+        const conflict = contract.conflictingEffects?.length;
+        const asked = request.state.messages.some(m => isToolMessage(m) && m.name === "ask_user");
+        return handler({ ...request, tools,
+          ...(tools.length && conflict && !asked && options.supportsRequiredToolChoice ? {toolChoice:"required" as const} : {}),
           systemMessage:request.systemMessage.concat(new SystemMessage(clarified
             ? "The clarification did not resolve the scope. Explain the remaining ambiguity and stop."
-            : "The result is ambiguous. Ask one focused question with ask_user before proceeding. Never ask for tool permission.")) });
+            : "The result is ambiguous. Ask one focused question with ask_user before proceeding. Never ask for tool permission. " +
+              "Clarify the action and what must stay unchanged. Offer a way to leave everything unchanged. Do not invent configuration choices.")) });
       }
       if (contract && delivery && !isWrittenDeliverable(contract)) {
         const receipts = options.executionEvidence?.().filter(e => e.kind === contract.requiredEvidence && e.effect) ?? [];

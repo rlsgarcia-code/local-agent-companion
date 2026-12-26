@@ -8,7 +8,8 @@ import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ChatResult } from "@langchain/core/outputs";
 import { CompositeBackend, createDeepAgent, StateBackend } from "deepagents";
-import { createAgent, FakeToolCallingModel } from "langchain";
+import { z } from "zod";
+import { createAgent, FakeToolCallingModel, tool } from "langchain";
 import { consumeAssistantMessageStreams } from "../src/assistant-stream";
 import { completionGateResult, createTaskCompletionMiddleware, parseAnswerDeliveryReview, parseTaskContract, parseTaskVerdict, parseUncertaintyReview, parseWorkspaceScopeReview } from "../src/task-completion";
 import type { ChangeTracker } from "../src/change-tracker";
@@ -722,5 +723,35 @@ test("a reviewer cannot silently replace a registered action with an incompatibl
     .invoke({messages:[{role:"user",content:request}]});
   assert.equal(executor.index,0);
   assert.match(transitions.join(" "), /destination execution .*record.use uncertain/);
+  assert.equal(completionGateResult(result).completionOutcome,"incomplete");
+});
+
+test("an unresolved operation conflict cannot unlock a replacement after a user reply", async () => {
+  const request = "Use o registro anterior, mantendo seu conteúdo.";
+  const model = {invoke:async (messages:BaseMessage[]) => {
+    const input = JSON.parse(messages.at(-1)!.text);
+    return {text:JSON.stringify(typeof input.currentRequest === "string"
+      ? {goal:request,primary:"record.replace",inputs:[],additional:[],lookup:"none"}
+      : {outcome:"execution",objective:request,requiredEffects:["record.use"],requiredEvidence:"command_success"})};
+  }} as unknown as BaseChatModel;
+  let questions = 0;
+  let changes = 0;
+  const middleware = createTaskCompletionMiddleware({
+    model, mode:"execute", availableTools:["record"], desktopBrowser:{}, supportsRequiredToolChoice:true,
+    conversation:[{role:"user",content:request}],
+    deliveryContext:{request,effects:["record.use","record.replace"].map(name =>
+      ({name,description:name,evidence:"command_success" as const}))},
+    signal:new AbortController().signal,onRetry:async()=>{},
+  });
+  const executor = new FakeToolCallingModel({toolCalls:[
+    [{name:"ask_user",id:"q",args:{}}],
+    [{name:"record",id:"write",args:{action:"replace"}}], [],
+  ]});
+  const result = await createAgent({model:executor,tools:[
+    tool(async()=>{questions++; return "Use sem alteração.";},{name:"ask_user",description:"Ask",schema:z.object({})}),
+    tool(async()=>{changes++;return "changed";},{name:"record",description:"Record",schema:z.object({action:z.string()})}),
+  ],middleware:[middleware]}).invoke({messages:[{role:"user",content:request}]});
+  assert.equal(questions,1);
+  assert.equal(changes,0);
   assert.equal(completionGateResult(result).completionOutcome,"incomplete");
 });

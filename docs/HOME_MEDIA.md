@@ -308,3 +308,10 @@ Para fontes que declaram a abrangência das leituras, uma solicitação
 classificada como inventário exige evidência de listagem sem filtro. O modelo
 seleciona o escopo. A conferência usa as tentativas de reparo já existentes e
 não inicia operações. Uma consulta específica pode retornar zero resultados.
+
+Em continuações, o revisor diferencia usar uma entrada existente de alterá-la.
+Se a revisão divergir da ação registrada, o grafo mantém a restrição durante
+a resposta à pergunta. No desktop OpenAI, o primeiro passo de esclarecimento
+desse conflito exige a ferramenta de pergunta quando disponível. O usuário
+pode interromper. Persistindo a divergência, a execução termina sem despachar
+a operação. Uma nova intenção pode ser enviada em outra rodada.

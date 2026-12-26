@@ -509,6 +509,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         model: evaluatorModel,
         callbacks,
         structuredOutput: true,
+        supportsRequiredToolChoice: provider.kind === "openai",
         mode: options.mode,
         responseLanguage: "pt-BR",
         currentGameProject: options.capabilityProfile === "game-production"
