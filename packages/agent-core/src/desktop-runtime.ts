@@ -426,7 +426,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
             const page = result.data as {items?:unknown[];next?:string} | undefined;
             const coverage = result.ok && name === "media_search" && query.source === "library" &&
               Array.isArray(page?.items) ? {
-                scope:query.query || query.filters ? "literal_filter" : "inventory",
+                scope:query.query || query.filters ? "literal_filter" as const : "inventory" as const,
                 returned:page.items.length, partialPage:!!query.cursor || !!page.next,
                 ...(query.query || query.filters ? {
                   limitation:"Only literal matches. This does not describe the whole catalog. To list available items use the unfiltered request.",
@@ -454,11 +454,12 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
               }
               if (confirmed) executionEvidence.push({kind:read?"media_read":"media_effect",
-                effect, receiptId:runtime.toolCall?.id,
+                effect, coverage:coverage && {scope:coverage.scope,returned:coverage.returned,partialPage:coverage.partialPage},
+                receiptId:runtime.toolCall?.id,
                 resultIds:name === "media_import" ? [...(data?.added ?? []), ...(data?.duplicates ?? [])]
                   : data?.id ? [data.id] : undefined,
                 pendingIds:name === "media_import" ? data?.failed : undefined,
-                itemId, detail:JSON.stringify({name,coverage,input,itemId,detail}).slice(0,1600)});
+                itemId, detail:JSON.stringify({name,input,itemId,detail}).slice(0,1600)});
             }
             return result.ok ? (coverage ? {...result,coverage} : result) : failure(result);
           }catch(error){

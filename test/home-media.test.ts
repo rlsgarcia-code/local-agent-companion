@@ -386,6 +386,12 @@ for (const agentRuntime of ["standard", "deep"])
             const message = new AIMessage("Uma resposta sem consultar a fonte.");
             return {generations:[{message,text:message.text}]};
           }
+          if (lookupOnly && _messages.some(m => m.text.includes("Only filtered matches")) &&
+              !_messages.some(m => m.name === "media_search" && JSON.parse(m.text).coverage.scope === "inventory")) {
+            const message = new AIMessage({content:"",tool_calls:[{name:"media_search",id:"list02",type:"tool_call",
+              args:{source:"library",query:""}}]});
+            return {generations:[{message,text:message.text}]};
+          }
           if (action === "invalid-arguments" && !resolved) {
             resolved=true;
             const message = new AIMessage({content:"",tool_calls:[1,2,3].map(i => ({
@@ -448,7 +454,7 @@ for (const agentRuntime of ["standard", "deep"])
             if (lookupOnly && name === "continuation_destination") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect import/);
               resolved=true;
-              return {goal:"Encontrar aula", primary:"information",lookup:"media_read",additional:[],inputs:[]};
+              return {goal:"Encontrar aula", coverage:"inventory", primary:"information",lookup:"media_read",additional:[],inputs:[]};
             }
             if (audio && name === "continuation_destination") return {goal:"Baixar e ouvir",primary:"media_acquire",lookup:"media_read",inputs:[],additional:[{result:"ouvir",operation:"media_player.play"}]};
             if ((action === "invalid-arguments" || action === "decline") && name === "continuation_destination") return {goal:"Criar coleção",primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[]};
@@ -683,7 +689,7 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(queries[0],queries[1]);
           assert.equal(new Set(queries).size,10);
         }
-        assert.equal(hosts, batch ? 11 : cancelled ? 2 : audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(hosts, batch ? 11 : lookupOnly || cancelled ? 2 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -692,7 +698,7 @@ for (const agentRuntime of ["standard", "deep"])
           .map(e => e.data as { id: string; status: string; title: string; detail?: string });
         if (blocked || searching || audio) {
           const search = events.filter(a => a.title === "Pesquisar na biblioteca ou no YouTube");
-          assert.deepEqual(search.map(a => a.status), Array.from({length:batch ? 10 : 1}, () => ["active", blocked ? "failed" : "complete"]).flat());
+          assert.deepEqual(search.map(a => a.status), Array.from({length:batch ? 10 : lookupOnly ? 2 : 1}, () => ["active", blocked ? "failed" : "complete"]).flat());
           assert.equal(search[0]!.id, search[1]!.id);
           assert.ok(!events.some(a => a.title === "Media search" && a.status === "complete"));
           if (blocked) assert.match(search[1]!.detail!, /ERR_CONNECTION_RESET/);

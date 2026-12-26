@@ -303,3 +303,8 @@ reais antes de ativar. Reversão pelo pacote anterior com o estado preservado.
 Uma consulta com filtro só sustenta afirmações sobre aquele recorte. Para
 inventariar uma fonte o executor precisa observar a abrangência e a paginação.
 O adaptador descreve a busca literal e como listar o catálogo local sem filtro.
+
+Para fontes que declaram a abrangência das leituras, uma solicitação
+classificada como inventário exige evidência de listagem sem filtro. O modelo
+seleciona o escopo. A conferência usa as tentativas de reparo já existentes e
+não inicia operações. Uma consulta específica pode retornar zero resultados.
