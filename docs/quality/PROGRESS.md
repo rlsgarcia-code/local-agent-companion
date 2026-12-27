@@ -845,3 +845,71 @@ Não houve atualização de instalação ou envio para o Alien nesta etapa.
 
 A qualidade de portal ainda depende de avaliação humana. Uma execução de
 teste com sucesso técnico parcial permanece registrada como tal.
+
+## B22 · Uma segunda aplicação, persistência e falhas reais de gravação
+
+**Objetivo e base.** Assistente em test/environment-product-quality sobre
+1766bbd. Replicar a perda de dados de Saldo, alterar a orientação de
+verificação do executor e testar a entrega de uma aplicação diferente, do
+zero. Mudanças no desktop-runtime, no teste workspace-usability e no
+protocolo de qualificação. Sem mudanças de contrato, permissões ou clientes.
+O caso de Saldo e os jogos continuam no protocolo v1.
+
+**Reprodução em Saldo B16.** Em 16 perfis temporários offline do Chrome,
+incluir dois registros, filtrar para ver apenas a despesa, confirmar a
+exclusão e recarregar. Com recarga imediata a exclusão persistiu em 0 de 6
+execuções no Companion e 6 de 6 na referência. Esperando a linha desaparecer
+ambos passaram em 2 de 2. O outro registro permaneceu nas 16 tentativas.
+O arquivo do Companion gravava no evento posterior de fechamento do diálogo.
+A orientação do executor agora pede que o estado seja salvo antes de fechar
+ou comunicar sucesso e que se teste a reabertura imediata, o cancelamento e
+as falhas de gravação. O teste de regressão inspeciona a instrução que o
+executor recebe. A entrega B16 permanece inalterada e ainda contém o defeito.
+
+**Caso novo.** [Pedido v2](cases-v2.json), agenda Reserva offline. Modelo
+Deep gpt-6.2-sol com planejamento e avaliação gpt-4.1-mini-2025-04-14, via SDK
+e motor local isolado 1.1.20, em pasta vazia. Run
+96b87435-4571-47a7-b97c-2eb64a568488, 135,43 s, 14 chamadas, 117.274 tokens
+de entrada e 11.087 de saída. Entregou index.html, LEIA-ME.md e
+test-reserva.cjs. Duas verificações em sandbox, uma com DOM simulado e outra
+de conformidade estática. O agente relatou corretamente os limites desse
+teste. A classificação completed / verified não atesta o uso no navegador.
+
+**Comparação externa.** Minha versão foi implementada diretamente, com a
+mesma especificação e sem o orçamento de ferramentas do Companion. As duas
+foram abertas por file:// em perfis temporários do Chrome 159, offline.
+O comparador adapta os seletores e mantém os mesmos dados e verificações.
+Os 20 primeiros testes passaram nas duas. Cobrem inclusão, edição, exclusão
+com recarga imediata, cancelamento, horários invertidos, vazios de duração
+zero, sobreposições, adjacência, outro dia e sala, totais, filtro, CSV com
+fórmula e aspas, largura a 390 e 1200 px e armazenamento recusado. O arquivo
+do Companion desta vez grava antes de fechar. Uma geração bem-sucedida
+não demonstra que o ajuste elimina o erro em todas as tarefas.
+
+| Três provas adicionais | Companion | Codex |
+|---|---|---|
+| Falha ao excluir mantém a confirmação aberta com aviso | Passou | Fechou, mostrou aviso fora do diálogo |
+| Tentar de novo e recarregar | Passou | Passou após reabrir |
+| Salvar edição antiga após inclusão em outra aba | Perdeu a inclusão sem aviso | Pediu recarga e preservou a inclusão |
+
+**22 de 23 para cada, com consequências diferentes.** Ambas recomendam
+uma aba por vez. A perda de dados pesa mais que precisar repetir um clique.
+A comparação entre conteúdo antigo e atual da referência só protege o caso
+sequencial medido. Não é uma transação atômica. Acrescentei depois dessa
+geração a orientação genérica de testar edição desatualizada onde houver
+múltiplos editores. Falta medir uma nova geração com essa última instrução.
+Na tela de 390 px, o Companion privilegia o cadastro e deixa os totais
+abaixo da lista. Minha referência mostra faixas de horário e totais antes
+da lista, além da navegação para dias vizinhos. As capturas não substituem
+uma sessão com recepcionista ou teste de toque em aparelho físico.
+
+**Reprodução.** Executar `node scripts/qualify-reserva.mjs DIRETORIO` com
+Chrome e playwright-core. A pasta de evidências contém Companion/Reserva-B22
+e Codex/Reserva, quatro capturas Reserva-*.png, reserva22-resultado.json,
+Reserva-B22.json e Saldo-corrida22.json. O teste termina com código 1 se
+houver falha. Os dois problemas medidos seguem reproduzíveis nos originais.
+
+Regressão B22 com ambas as instruções presentes. Tipos do motor e desktop,
+build e roteamento LiteLLM aprovados. Passaram 1.051 testes e 42 de
+repositório. O teste com navegador descartável, omitido da execução comum,
+passou executado separadamente. Sem alteração na instalação.

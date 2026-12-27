@@ -34,7 +34,9 @@ class ScriptedModel extends BaseChatModel {
     this.boundTools = tools.map(tool => tool.name);
     return this;
   }
-  async _generate() {
+  instructions: string[] = [];
+  async _generate(messages: BaseMessage[]) {
+    this.instructions.push(...messages.filter(m => m.getType() === "system").map(m => m.text));
     const message = this.script[this.calls++];
     assert.ok(message, "Unexpected model attempt");
     return { generations: [{ message, text: message.text }] };
@@ -405,7 +407,7 @@ test("Mac approval accepts a scoped refusal and guidance across a host reconnect
       assert.equal(rejection?.status, "error");
       assert.match(rejection.text, /Keep the original intact/);
     }
-    return ScriptedModel.prototype._generate.call(executor);
+    return ScriptedModel.prototype._generate.call(executor, messages);
   });
   const evaluator = { withStructuredOutput: (_schema: unknown, options: { name: string }) => ({ invoke: async () => ({
     ...(options.name === "workspace_scope_review" ? { decision: "confirm_workspace_change" } : {}),
@@ -542,6 +544,8 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
         delta: () => {}, step: () => {}, reset: () => {} },
     });
     assert.equal(launchPrompts, decline ? 1 : 0);
+    assert.ok(executor.instructions.some(text => text.includes("Test immediate reopening") &&
+      text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("simulated checks")));
     if (scenario === "required-preview" || scenario === "rejected-proof") {
       assert.equal(result.message.outcome, "blocked");
       assert.equal(reviews, scenario === "required-preview" ? 0 : 1);

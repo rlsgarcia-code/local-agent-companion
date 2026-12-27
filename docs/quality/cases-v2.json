@@ -1,0 +1,3 @@
+{
+  "code": "Crie um aplicativo web completo em português chamado Reserva para a recepção de um coworking, com duas salas chamadas Ipê e Mar. Quero consultar uma agenda diária, filtrar por sala, incluir, alterar e excluir reservas com responsável, data, início e fim. Impeça horários inválidos ou sobrepostos na mesma sala e permita reservas consecutivas. Mostre o tempo ocupado por sala no dia e exporte a lista filtrada em CSV. Tudo precisa funcionar localmente em um computador, sem conta nem internet, persistir ao recarregar e ser confortável de usar no celular. Entregue index.html pronto para abrir no navegador e instruções, teste o resultado e diga o que ficou sem verificar."
+}
