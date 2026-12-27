@@ -348,7 +348,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["partial-play", "partial-denied", "partial-mismatch", "partial-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -357,7 +357,8 @@ for (const agentRuntime of ["standard", "deep"])
       const mismatch = action === "partial-mismatch";
       const playAvailable = action === "partial-play" || action === "partial-denied" || mismatch;
       const playApproved = action === "partial-play";
-      const partial = playAvailable || action === "partial-copies";
+      const onlyCopies = action === "only-copies";
+      const partial = onlyCopies || playAvailable || action === "partial-copies";
       const acquisitionIds: string[] = [];
       const restricted = action === "restricted-copies";
       const redirect = action === "redirect-copies";
@@ -503,7 +504,7 @@ for (const agentRuntime of ["standard", "deep"])
               return {generations:[{message,text:message.text}]};
             }
             if (copies && calls) {
-              const selected = calls===1 ? ids.slice(0,3) : calls===2 ? [ids[1],ids[3]] : [];
+              const selected = calls===1 ? ids.slice(0,3) : calls===2 && !onlyCopies ? [ids[1],ids[3]] : [];
               const message = selected.length ? new AIMessage({content:"",tool_calls:selected.map((sourceId,i) => ({
                 name:"media_acquire", args:{sourceId}, id:"select"+calls+i, type:"tool_call" as const
               }))}) : new AIMessage("Tudo pronto.");
@@ -556,6 +557,9 @@ for (const agentRuntime of ["standard", "deep"])
               resolved=true;
               return {goal:"Encontrar aula", coverage:"inventory", primary:"information",lookup:"media_read",additional:[],inputs:[]};
             }
+            if (onlyCopies && name === "continuation_destination")
+              return {goal:"Baixar",lookup:"media_read",primary:"media_acquire",inputs:[],
+                additional:["segunda", "terceira"].map(result => ({result,operation:"media_acquire"}))};
             if (audio && name === "sequence_review") {
               const { proposals } = JSON.parse(messages.at(-1)!.text);
               assert.equal(proposals.step_0.name, "media_acquire");
@@ -611,6 +615,9 @@ for (const agentRuntime of ["standard", "deep"])
               return searching ? { goal: "Procurar", primary:"information",lookup:"media_read",additional:[],inputs:[] }
                 : { goal: "Criar coleção", primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[] };
             }
+            if (onlyCopies && ["task_contract","delivery_intent_review"].includes(name))
+              return {outcome:"execution",objective:"Baixar",requiredEvidence:"media_effect",
+                requiredEffects:["media_acquire","media_acquire","media_acquire"]};
             if (playAvailable && name === "task_contract")
               return {outcome:"execution",objective:"Baixar e ouvir",requiredEvidence:"media_effect",
                 requiredEffects:["media_acquire","media_player.play"]};
@@ -713,7 +720,7 @@ for (const agentRuntime of ["standard", "deep"])
             ] : [], createdAt: 0, updatedAt: 0 },
             ...(audio ? { authorizedAudio: true } : {}),
             request:
-              (continuation ? "Pode." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -874,6 +881,19 @@ for (const agentRuntime of ["standard", "deep"])
         }
         if (copies) {
           assert.equal(message.outcome,"blocked");
+          const delivery = playApproved || onlyCopies
+            ? { available: 2, skipped: 1, playbackStarted: playApproved } : undefined;
+          assert.deepEqual(message.outputs?.report?.partialBatch, delivery);
+          if (delivery) {
+            assert.match(message.text, /^2 de 3 itens disponíveis/);
+            const file = path.join(directory, "history.json");
+            const state = await DesktopStateStore.open(file);
+            await state.initializeHome(directory, []);
+            await state.appendMessage(state.activeThread().id, message);
+            const restored = (await DesktopStateStore.open(file)).activeThread().messages.at(-1);
+            assert.equal(restored?.status, "failed");
+            assert.deepEqual(restored?.outputs?.report?.partialBatch, delivery);
+          }
           if (lib) {
             assert.equal(prompts,1);
             assert.equal(consent.snapshot().audio,2);
@@ -893,7 +913,7 @@ for (const agentRuntime of ["standard", "deep"])
           assert.deepEqual(message.outputs?.report?.references, expected);
           if (mismatch) assert.match(message.text,/não confirmou a fila/);
           if (playAvailable) assert.deepEqual(lib!.queue().ids,playApproved || mismatch ? acquisitionIds : []);
-          else assert.equal(calls,4);
+          else assert.equal(calls,onlyCopies ? 3 : 4);
           return;
         }
         if (refusedPlay) {
@@ -1041,8 +1061,21 @@ test("download command is limited to a single anonymous public video", () => {
   for (const flag of ["--no-playlist", "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--max-filesize"])
     assert.ok(args.includes(flag));
   assert.ok(!args.some(arg => arg.includes("cookies")));
+  assert.equal(args[args.indexOf("--break-match-filters")+1], "!is_live & duration <= 3600");
+  assert.ok(!args.includes("--match-filters"));
   for (const bad of ["https://example.org", "yt-12345678901&list=9", "yt-12345678901/../../", "--exec"])
     assert.throws(() => sourceURL(bad));
+});
+
+test("only a clean, empty filter rejection can release the transfer lane as a known limit", () => {
+  const filtered = acquisitionFailure("", 101, 0);
+  assert.equal(filtered.code, "limit");
+  assert.match(filtered.message, /até uma hora/);
+  for (const exit of [0,1,null,undefined]) assert.equal(acquisitionFailure("",exit,0).code,"unknown");
+  assert.equal(acquisitionFailure("",101,1).code,"unknown");
+  assert.equal(acquisitionFailure("",101).code,"unknown");
+  assert.equal(acquisitionFailure("unknown diagnostic",101,0).code,"unknown");
+  assert.equal(acquisitionFailure("HTTP Error 403",101,0).code,"restricted");
 });
 
 test("interleaved cursors stay bound to each query until cleared", async t => {

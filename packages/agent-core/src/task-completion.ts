@@ -377,7 +377,7 @@ export function createTaskCompletionMiddleware(options: {
           steps:[...intent.inputs.map(step => ({...step, operation:"none"})),
             ...actions.map(step => ({...step,role:"requested_change"}))],
           requiredEvidence:primary.evidence, requiredEffects:required,
-          ...(read && new Set(required).size > 1 ? {prerequisiteRead:read} : {}),
+          ...(read && required.length > 1 ? {prerequisiteRead:read} : {}),
           acceptanceCriteria:criteria.length ? criteria : actions.map(s => s.result)});
       }
     }

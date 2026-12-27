@@ -1156,3 +1156,81 @@ motor e desktop, build e roteamento local LiteLLM aprovados. Sem instalação,
 publicação ou alteração no Alien. A próxima prova de autonomia precisa
 demonstrar nova geração, diagnóstico, reparo e nova validação dentro de um
 bloco. Mantêm-se os demais critérios pendentes de B24.
+
+## B26 · Três pesquisas reais e uma interrupção no meio do lote
+
+**Escopo e aceite.** Base af200a4, branch test/environment-product-quality.
+Blocos desktop, motor e contratos. A partir de Home vazia, encontrar cada
+sinal pelo nome e canal, persistir apenas as fontes permitidas na ordem
+pedida, explicar a ausência sem substituição, confirmar a fila parcial,
+tocar até o fim e reabrir pausado. Conferir as permissões por tipo, o
+conteúdo físico e o histórico. Usar sinais senoidais de teste sem música.
+A prova B23 usava fontes simuladas.
+
+**Defeito isolado.** A mesma fonte de dez horas saiu com código 0, zero
+bytes e diagnóstico vazio no filtro anterior. A resposta desconhecida
+interrompia o lote. Com o filtro de interrupção e o mesmo teto de uma hora,
+a saída foi 101 sem bytes nem texto. Em desktop/audio-acquisition.ts o
+adaptador distingue essa combinação restrita de uma recusa, queda de rede,
+cancelamento ou corpo parcial. Ver [regras de mídia](../HOME_MEDIA.md).
+
+**Execução observada.** Desktop temporário em perfil separado, Deep com
+gpt-6.2-sol e auxiliares gpt-4.1-mini. Nove chamadas registradas, 28.675
+tokens de entrada e 995 de saída. A resposta chegou em 41,918 s.
+Três buscas reais pelo navegador, yt-dlp 2026.12.12 e FFmpeg. O ensaio
+permitiu apenas as três fontes congeladas, uma tentativa de cada.
+As decisões da interface foram automatizadas. Uma concessão de até cinco
+pesquisas, uma de até cinco aquisições, uma revisão inicial de aquisição
+e uma decisão separada para tocar o subconjunto. Quatro interações ao todo.
+Não houve repetição por item.
+
+| Fonte solicitada | Bytes de entrada | Resultado do Companion | Controle local do Codex |
+|---|---:|---|---|
+| 880 Hz · Hertz Guy | 230.567 | Tocou primeiro por 10,109 s | 10,109 s, sinal medido de 882 Hz |
+| 440 Hz · Dalesnale, dez horas | 0 | Informou o limite, sem cópia | Ausente no disco e na fila |
+| 1.000 Hz · Useful Sounds Japan | 413.782 | Tocou depois por 30,145 s | 30,145 s, sinal medido de 1.000 Hz |
+
+**Comparação independente.** O controle reconstruiu a ordem pelo sinal PCM
+das cópias disponíveis, sem confiar nos títulos nem na ordem do catálogo.
+Conferiu os hashes dos arquivos e a associação entre fonte, ID local e
+eventos. Executou as duas faixas em Chrome offline em velocidade normal.
+O player do Companion registrou dois inícios e dois fins nessa mesma ordem.
+Após reabertura, as duas cópias e a fila estavam presentes, no segundo item,
+pausadas. A área temporária de aquisição estava vazia. Ambas as reproduções
+foram silenciadas. Isso testa a decodificação, sem avaliar saída acústica.
+O controle usa os mesmos arquivos. Ele não mede uma segunda busca na rede.
+
+**Desvio encontrado.** A tolerância de 1 Hz do ensaio falhou no primeiro
+arquivo. A contagem de ciclos em dois segundos registra 882 Hz no sinal
+anunciado como 880 Hz. A medida é da cópia convertida e não localiza a
+origem da diferença. A escolha pelo título e canal foi correta. Para um
+pedido de calibração eu informaria a diferença antes de recomendar o uso.
+O Companion não fez essa medição. A prova de fidelidade fica aberta.
+O script scripts/qualify-media-batch.mjs recebe a pasta isolada da rodada,
+com report.json e profile/personal. Ele registra o resultado de precisão
+à parte do passe de transferência, fila e persistência.
+
+**Mudanças após a rodada.** O serviço preservava as cópias e informava o
+motivo, mas a interface mostrava falha total. O relatório opcional em
+packages/contracts/src/desktop.ts e os recibos de desktop-runtime.ts agora
+permitem ao renderer destacar a entrega parcial sem promover a rodada a
+sucesso integral. O novo teste só de cópias também expôs a perda da leitura
+prévia para operações repetidas. Em task-completion.ts, quando o revisor exige
+consulta em lote, conta-se o total de operações. A condição anterior contava
+os nomes distintos. A correção é comum aos domínios, sem olhar o texto do pedido.
+
+**Limites da prova.** O ensaio real ocorreu após a mudança do filtro e antes
+do ajuste visual e da leitura prévia em lotes homogêneos. Testes de serviço
+com modelos simulados cobrem a geração do campo e sua persistência nos dois
+agentes. O Electron final exibiu uma cópia do histórico com o novo campo e
+o cabeçalho atualizado, sem nova inferência. A captura é dessa reprodução
+do histórico. Falta repetir a prova externa no agente padrão e validar
+aquisição de vídeo. Permanecem os critérios de jogos e código de B24–B25.
+
+**Regressão B26.** 81 testes focados aprovados. Na regressão completa,
+1.061 testes principais, 42 de repositório e uma prova com navegador
+descartável executada separadamente, total de 1.104 sem falhas. Tipos,
+build e roteamento local LiteLLM passaram. O painel abriu 12 entregas,
+conferiu 49 referências a arquivos e 9 imagens, sem erro de página ou
+rolagem horizontal em 390 e 1.130 px. Nenhuma instalação ou publicação
+nesta etapa. O Test 0.13.21.4 mantém o recurso de concessões anterior.

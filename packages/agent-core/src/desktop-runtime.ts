@@ -199,6 +199,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
     const tracker = new ChangeTracker(options.workspacePath);
     const ledger = new ArtifactLedger(options.workspacePath, options.restoreReport?.artifacts);
     const report: DesktopReport = options.restoreReport ?? { objective: "", criteria: [], capabilities: [], artifacts: [], checks: [], limited: false };
+    // Derive partial delivery only from the current host receipts.
+    delete report.partialBatch;
     const environment=options.environment;
     if(environment)report.environment=environment;
     const artifactReview = new ArtifactReview(options.workspacePath, report, options.runId ?? options.assistantMessageId);
@@ -437,10 +439,10 @@ export class OllamaDesktopRuntime extends OllamaModels {
       let partialPlayConfirmed = false;
       let invalidContinuation = false;
       let playerRevision: number | undefined;
-      const partialQueue = () => {
-        if (!playbackRequested || !selectedBatch || !originalMessage || remainingTargets?.size !== 0 ||
-            mediaBlocker || failedChange || invalidContinuation || partialPlayAttempted || approvalDenied || declinedOperations.size ||
-            deferredReads.size || executionEvidence.some(e => e.effect === "media_player.play")) return;
+      const availableBatch = () => {
+        if (!selectedBatch || !originalMessage || !skippedTargets.size || remainingTargets?.size !== 0 ||
+            mediaBlocker || failedChange || invalidContinuation || approvalDenied || declinedOperations.size ||
+            deferredReads.size) return;
         const receipts = batchReceipts.get(originalMessage);
         const ids: string[] = [];
         for (const [call, source] of selectedBatch) {
@@ -449,7 +451,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           if (receipt?.source !== source) return;
           ids.push(receipt.id);
         }
-        if (ids.length) return ids;
+        if (ids.length && ids.length + skippedTargets.size === selectedBatch.size) return ids;
+      };
+      const partialQueue = () => {
+        if (!playbackRequested || partialPlayAttempted || executionEvidence.some(e => e.effect === "media_player.play")) return;
+        return availableBatch();
       };
       const mediaBatch = createMiddleware({
         name: "DesktopMediaProposal",
@@ -1227,7 +1233,14 @@ export class OllamaDesktopRuntime extends OllamaModels {
         const pending = pendingMedia();
         if (pending && skippedTargets.size && report.pending !== pending)
           report.pending = [report.pending, pending].filter(Boolean).join(" · ").slice(0,2400);
-        answer = ["A execução foi encerrada com pendências.", failedInput ? "Item selecionado · " + failedInput.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&") : "", report.pending,
+        const available = availableBatch();
+        if (gate.completionBlocked && available && (!playbackRequested || partialPlayConfirmed)) {
+          report.partialBatch = { available: available.length, skipped: skippedTargets.size, playbackStarted: partialPlayConfirmed };
+        }
+        const heading = report.partialBatch
+          ? report.partialBatch.available + " de " + (report.partialBatch.available + report.partialBatch.skipped) + " itens disponíveis na biblioteca."
+          : "A execução foi encerrada com pendências.";
+        answer = [heading, failedInput ? "Item selecionado · " + failedInput.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&") : "", report.pending,
           confirmedCopies.size ? [
             "Cópias disponíveis na biblioteca (" + confirmedCopies.size + ")",
             ...Array.from(confirmedCopies.values()).slice(0, 12).map(label => "- " + label.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&")),

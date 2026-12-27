@@ -396,6 +396,11 @@ function render(conversationEffect = null) {
   el["run-pulse"].classList.toggle("active", snapshot.running && (!snapshot.runState || snapshot.runState === "running"));
 }
 
+function partialDelivery(message) {
+  if (message?.role === "assistant" && message.status === "failed" && message.outcome === "blocked")
+    return message.outputs?.report?.partialBatch;
+}
+
 function renderComposerStatus() {
   const snapshot = appState.snapshot;
   const active = Boolean(snapshot && (snapshot.running || appState.sending));
@@ -405,7 +410,11 @@ function renderComposerStatus() {
   const report = !active && last?.role === "assistant" ? last.outputs?.report : undefined;
   const objective = active ? appState.activities.find(item => item.phase === "interpretation" && item.status === "complete")?.detail : report?.objective;
   const summary = [objective, ...(report?.criteria || []).map(item => "• " + item)];
-  if (report) summary.push(report.artifacts.length + " arquivo(s) · " + report.checks.length + " comando(s)", report.pending);
+  const batch = !active && partialDelivery(last);
+  if (batch) {
+    summary.push("Entrega parcial · " + batch.available + " de " + (batch.available + batch.skipped) + " itens disponíveis",
+      batch.playbackStarted ? "Reprodução iniciada" : "", report.pending);
+  } else if (report) summary.push(report.artifacts.length + " arquivo(s) · " + report.checks.length + " comando(s)", report.pending);
   if (report?.validations?.length) {
     const confirmed = report.validations.filter(item => item.proof?.accepted).length;
     summary.push(confirmed + " verificação(ões) confirmada(s) · " + report.validations.length + " tentativa(s)");
@@ -955,10 +964,11 @@ function createMessageElement(message) {
 
 function updateMessageElement(article, message, running = true) {
   const streaming = message.status === "streaming" && running;
-  article.className = `message ${message.role}${streaming ? " streaming" : ""}${message.status === "failed" ? " failed" : ""}`;
+  const partial = partialDelivery(message);
+  article.className = `message ${message.role}${streaming ? " streaming" : ""}${partial ? " partial" : message.status === "failed" ? " failed" : ""}`;
   const label = article.querySelector(".message-label");
   const content = article.querySelector(".message-content");
-  const nextLabel = message.role === "user" ? (message.environment?"VOCÊ  ·  "+environmentNames[message.environment]:"VOCÊ") : streaming ? "COMPANION · RESPONDENDO" : "COMPANION";
+  const nextLabel = message.role === "user" ? (message.environment?"VOCÊ  ·  "+environmentNames[message.environment]:"VOCÊ") : streaming ? "COMPANION · RESPONDENDO" : partial ? "COMPANION · ENTREGA PARCIAL" : "COMPANION";
   const nextText = message.text || (streaming ? "Pensando…" : message.status === "streaming" ? "Resposta pausada." : "");
   if (label.textContent !== nextLabel) label.textContent = nextLabel;
   const formatted = message.role === "assistant" && Boolean(message.text);

@@ -270,6 +270,7 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .message.assistant.streaming .message-content:not(:has(> :is(p, h1, h2, h3, h4, h5, h6):last-child))::after,
 .message.assistant.streaming .message-markdown > :is(p, h1, h2, h3, h4, h5, h6):last-child::after { content: ""; display: inline-block; width: 2px; height: .92em; margin-left: 3px; vertical-align: -.12em; border-radius: 1px; background: var(--accent); animation: blink 1s step-end infinite; }
 .message.failed { border-left-color: var(--danger); }
+.message.assistant.partial { border-left-color: var(--warning); }
 .message-outputs { display: flex; flex-wrap: wrap; gap: 7px; max-width: 790px; margin: -18px auto 30px; padding-left: 20px; }
 .message-outputs button { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
 .message-outputs button:hover { border-color: var(--line-strong); background: var(--surface); color: var(--text); transform: translateY(-1px); }

@@ -31,18 +31,20 @@ const restrictions = {
 } as const;
 
 export class AcquisitionError extends Error {
-  constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions) {
+  constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions, limitReason?: "filter") {
     super(code === "restricted" && restriction
       ? restrictions[restriction] + " Nenhuma cópia foi salva."
         + (restriction === "forbidden" ? " Confira a versão em Biblioteca → Diagnóstico de áudio." : "")
         + " Se você já tem o arquivo autorizado, use Biblioteca → Importar."
-      : reasons[code]);
+      : code === "limit" && limitReason === "filter"
+        ? "O filtro exige uma gravação de até uma hora, fora de uma transmissão ao vivo. Nenhuma cópia foi salva."
+        : reasons[code]);
   }
 }
 
 // Map the downloader's technical diagnostics to closed codes. Never return
 // the original text (it may contain private paths, signed URLs or page data).
-export function acquisitionFailure(stderr: string): AcquisitionError {
+export function acquisitionFailure(stderr: string, exitCode?: number | null, bytes?: number): AcquisitionError {
   if (/HTTP Error 429\b/i.test(stderr)) return new AcquisitionError("restricted", "rate");
   if (/DRM.protected/i.test(stderr)) return new AcquisitionError("restricted", "drm");
   if (/private video/i.test(stderr)) return new AcquisitionError("restricted", "private");
@@ -56,6 +58,11 @@ export function acquisitionFailure(stderr: string): AcquisitionError {
   if (/no supported JavaScript runtime|challenge solving failed|signature extraction failed|unsupported option|no such option/i.test(stderr)) return new AcquisitionError("dependency");
   if (/video unavailable|requested format is not available|no video formats|video has been removed/i.test(stderr)) return new AcquisitionError("unavailable");
   if (/timed out|connection (reset|refused|aborted)|temporary failure in name resolution|network is unreachable|HTTP Error 50[0234]/i.test(stderr)) return new AcquisitionError("transport");
+  // The single-video invocation has no other break condition. A match
+  // rejection exits 101 rather than silently succeeding with an empty file.
+  // Never infer a safe skip from stderr, a partial body or a killed process.
+  if (exitCode === 101 && bytes === 0 && !stderr.trim())
+    return new AcquisitionError("limit", undefined, "filter");
   return new AcquisitionError("unknown");
 }
 
@@ -76,7 +83,7 @@ export function downloadArgs(id: string, runtime: string) {
     "--no-remote-components", "--no-js-runtimes", "--js-runtimes", runtime,
     "--use-extractors", "youtube", "--no-progress", "--quiet",
     "--socket-timeout", "15", "--retries", "0", "--extractor-retries", "0",
-    "--match-filters", "!is_live & duration <= " + seconds,
+    "--break-match-filters", "!is_live & duration <= " + seconds,
     "--max-filesize", String(limit), "--format", "bestaudio[protocol=https][ext=webm]/bestaudio[protocol=https][ext=m4a]",
     "--output", "-", "--", sourceURL(id)];
 }
@@ -120,7 +127,7 @@ async function run(bin: string, args: string[], cwd: string, output: string, sig
     const success = await closed;
     signal.throwIfAborted();
     if (launchFailed) throw new AcquisitionError("dependency");
-    if (!success || size < 512) throw fetch ? acquisitionFailure(diagnostic) : new AcquisitionError("conversion");
+    if (!success || size < 512) throw fetch ? acquisitionFailure(diagnostic, proc.exitCode, size) : new AcquisitionError("conversion");
   } catch (error) {
     signal.throwIfAborted();
     if (launchFailed) throw new AcquisitionError("dependency");

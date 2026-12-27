@@ -135,6 +135,11 @@ export const resultReferences = z.array(z.object({
   id: z.string().regex(/^[a-f0-9-]{32,64}$/),
 }).strict()).max(12);
 export const desktopReport = z.object({
+  partialBatch: z.object({
+    available: z.number().int().min(1).max(49),
+    skipped: z.number().int().min(1).max(49),
+    playbackStarted: z.boolean(),
+  }).strict().refine(batch => batch.available + batch.skipped <= 50).optional(),
   environment: environmentId.optional(),
   activeTools: z.array(z.string().max(128)).max(200).optional(),
   exposed: z.array(z.string().max(128)).max(200).optional(),

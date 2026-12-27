@@ -466,3 +466,34 @@ limite, dependência, cancelamento e causa desconhecida não são repetidas.
 O teste de falha no recibo cobre o rollback também no índice de busca.
 Não há migração de dados. Clientes anteriores preservam o protocolo e não
 ganham novas permissões. É preciso o desktop novo para salvar links na criação.
+
+## Lote com uma gravação fora dos limites
+
+As concessões de pesquisa e áudio são independentes. Na primeira solicitação
+de cada tipo, escolha uma vez, **Até 5 nesta execução** ou **Todas nesta execução**.
+O limite de cinco inclui a primeira operação. A revisão inicial da ação e a
+decisão de substituir a fila após uma entrega parcial são separadas.
+Uma concessão de lote vale somente durante a execução observada. É revogável
+e não cobre a próxima rodada, o player ou operações manuais.
+
+O download individual usa o filtro de duração e transmissão ao vivo em modo
+de interrupção. Na invocação controlada de B26 com yt-dlp 2026.12.12, a
+rejeição saiu com código 101, corpo vazio e sem diagnóstico. O código sozinho
+é ambíguo. O adaptador exige as três condições, com processo encerrado e
+sem cancelamento pelo usuário. Se mudar a forma de invocar yt-dlp, confira
+se há outra causa de interrupção com a mesma assinatura. O teste com o filtro
+anterior mostrou saída zero sem arquivo. Essa condição continua desconhecida.
+
+O serviço considera apenas os alvos independentes solicitados juntos e
+identificados antes da falha. O revisor pode exigir uma leitura prévia mesmo
+quando todas as operações do lote são iguais. Para continuar após um limite,
+a concessão precisa estar ativa com saldo. Erros de acesso e falhas ambíguas
+continuam bloqueantes. A reprodução do subconjunto depende de nova decisão
+sobre a fila exata, da revisão do player e de sua confirmação.
+
+O campo opcional `desktopReport.partialBatch` traz quantidades disponíveis e
+omitidas e a confirmação de início da fila. A indicação **Entrega parcial**
+exige os recibos dos alvos, um lote encerrado e, quando solicitada, a
+reprodução confirmada. Recusa, troca de alvo ou fila divergente impedem
+esse destaque. O resultado continua bloqueado para consumidores automáticos.
+O histórico antigo permanece legível sem inferir resultados pelo texto.
