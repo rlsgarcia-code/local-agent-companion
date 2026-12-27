@@ -598,6 +598,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
       };
       setDelegates(report.activeTools ?? []);
       const selection=catalog && discovery(catalog,{
+        readTools: new Set([...gameReads, ...memoryToolNames, "read_file", "list_workspace", "search_text",
+          "ls", "glob", "grep", "media_search", "media_get"]),
         announce: ids=>activity("context","Recursos ativados",ids.join(" · "),"complete"),
         observe:(exposed,invoked)=>{
           if (!invoked) {

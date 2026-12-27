@@ -1115,3 +1115,54 @@ test("agent batches do not authorize manual actions or count redeliveries and ex
     assert.deepEqual(run.snapshot(), { search:3, audio:3 });
   } finally { lib.close(); }
 });
+
+test("a failed transfer counts once in a five-item grant, preserves other receipts and cannot authorize the sixth", async t => {
+  const { RunMediaConsent } = await import("../desktop/media-consent");
+  const dir = await fixture(t);
+  await mkdir(path.join(dir, "media"));
+  const run = new RunMediaConsent(() => true, () => {});
+  const refs = references(Array.from("abcdef", id => ({ href: "/watch?v=0123456789" + id, title: "Signal " + id })));
+  let searches = 0, reviews = 0;
+  const attempts: string[] = [];
+  const lib = new MediaLibrary(dir, {
+    allowed: () => true,
+    search: async (_, grant) => {
+      await grant!.authorize("search", async () => {
+        searches++;
+        return { response: 3, checkboxChecked: false };
+      }, () => true);
+      return refs;
+    },
+    acquire: async (source, folder, _signal, grant) => {
+      await grant!.authorize("audio", async () => ({
+        response: ++reviews === 1 ? 2 : 1, checkboxChecked: true,
+      }), () => true);
+      attempts.push(source.id);
+      await writeFile(path.join(folder, "audio.mp3"), Buffer.concat([Buffer.from("ID3" + source.id), Buffer.alloc(1024)]));
+      if (source.id === "yt-0123456789c") throw new AcquisitionError("restricted");
+    },
+  });
+  try {
+    const ids: string[] = [];
+    for (const suffix of "abcdef") {
+      await lib.invoke("media_search", { source: "youtube", query: "Signal " + suffix }, "q-" + suffix, false, undefined, run);
+      const copy = () => lib.invoke("media_acquire", { sourceId: "yt-0123456789" + suffix }, "copy-" + suffix, false, undefined, run);
+      if (suffix === "c") await assert.rejects(copy(), (e: unknown) => e instanceof AcquisitionError && e.code === "restricted");
+      else if (suffix === "f") await assert.rejects(copy(), /cancelado/);
+      else {
+        const saved = await copy();
+        assert.deepEqual(await copy(), saved);
+        ids.push((saved.data as {itemId: string}).itemId);
+      }
+    }
+    assert.deepEqual([searches, reviews], [1, 2]);
+    assert.deepEqual(attempts, Array.from("abcde", id => "yt-0123456789" + id));
+    assert.deepEqual(run.snapshot(), { search: "all", audio: 0 });
+    assert.deepEqual(await readdir(path.join(dir, "staging")), []);
+    assert.equal((await readdir(path.join(dir, "media"))).length, 4);
+    const reply = await lib.invoke("media_player", { action: "play", itemIds: ids, expectedRevision: 0 },
+      "play", false, async queue => { assert.deepEqual(queue.ids, ids); return true; });
+    assert.ok(reply.ok && lib.queue().playing);
+    assert.equal(lib.queue().ids.length, 4);
+  } finally { run.close(); lib.close(); }
+});

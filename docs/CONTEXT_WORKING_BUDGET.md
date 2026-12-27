@@ -126,3 +126,19 @@ outras plataformas e economia com o provedor exigem suas próprias provas.
 Referências: [middleware Standard oficial](https://reference.langchain.com/javascript/langchain/index/summarizationMiddleware)
 e [fonte oficial Deep](https://github.com/langchain-ai/deepagentsjs/blob/main/libs/deepagents/src/middleware/summarization.ts),
 comparadas à versão `deepagents` 1.15.0 e às dependências resolvidas do lock.
+
+### Repetição de leituras na mesma execução
+
+No desktop com descoberta de ferramentas, o supervisor observa os lotes
+completos compostos apenas por leituras cadastradas. Uma consulta com os
+mesmos argumentos e conteúdo retornado em três lotes gera uma orientação
+ao modelo para aproveitar a evidência atual ou identificar o que falta.
+O aviso não impede uma nova leitura, não substitui ferramentas nem autoriza
+efeitos. Observações pendentes continuam vinculadas ao job original.
+
+A comparação usa até 32 pares de hashes locais à execução, sem inserir dados
+das consultas no aviso. O mecanismo não exige que o histórico completo caiba
+no prompt. Reinicia ao reconstruir o grafo. Não conta chamadas paralelas
+idênticas no mesmo lote nem a repetição do mesmo lote por retry do modelo.
+Uma operação fora da lista de leituras limpa o registro. Uma resposta
+diferente reinicia a contagem da consulta correspondente.

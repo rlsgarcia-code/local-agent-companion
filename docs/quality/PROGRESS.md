@@ -394,3 +394,72 @@ entre chamadas menores e entradas próximas ao limite de compactação. Isso
 é compatível com perda de continuidade, mas uma prova em que também mudou a
 orientação não isola causalidade. Não adotar esse perfil no produto. A próxima
 comparação precisa medir novas ações e arquivos, além do número de leituras.
+
+## B14 · Continuidade, comparação 3D e autorização com falha parcial
+
+**Mudança em avaliação.** A descoberta de capacidades de desktop recebe
+nomes de operações de leitura. Antes da próxima chamada ao modelo, compara
+nome, argumentos e resposta de leituras concluídas. A terceira ocorrência
+idêntica em lotes separados gera uma orientação privada para usar a evidência,
+mudar de pergunta ou acompanhar o mesmo job pendente. O agente decide a ação.
+O registro em memória é limitado a 32 assinaturas por execução. Uma mudança
+de resposta reinicia a contagem daquela consulta. Erro de ferramenta marcado
+como tal, operação fora da lista ou nova execução interrompem a sequência.
+Não há cache de respostas, modificação dos recibos, créditos novos ou mudança
+de permissões. Pode deixar passar leituras equivalentes com argumentos em
+outra ordem ou resultados que variam só por data. A eficácia no modelo de B13
+ainda precisa ser medida. A alteração não refaz a geração.
+
+A primeira prova do aviso atingiu o limite de passos do grafo de teste no
+agente padrão e o modelo simulado do Deep repetiu o prompt na resposta.
+Ajustei a duração apenas do teste e a verificação do histórico para separar
+o que foi gravado pelo host da resposta gerada. Ambos passaram com chamadas
+paralelas iguais, mudança de resposta e operação intermediária. O teste
+confirma que as nove leituras foram entregues e o aviso surgiu nos dois
+momentos esperados. Verificação TypeScript, build, roteamento LiteLLM,
+1.034 testes principais, 42 de repositório e a coleta de navegador que a
+suíte ignora por padrão passaram. Total de 1.077, sem somar repetições.
+
+**Arcos de Névoa, referência independente.** Fiz um jogo com o mesmo pedido
+G3 e Babylon 9.35.0. O controle usa nove posições, com interpolação entre
+elas, e radar com alvo, nave e obstáculo. É diferente da pilotagem contínua
+da primeira entrega. É preciso passar por 3 de 4, 4 de 5 e 5 de 6 arcos,
+com menos tempo por passagem. A mesma rota não pode vencer parada. A
+referência aproveitou os achados dos testes. Esta comparação avalia os
+produtos e não serve de comparação de tempo, custo ou autonomia do agente.
+
+| Prova | Companion B8 | Companion B13 | Referência Codex |
+|---|---|---|---|
+| Fonte e build | Seis arquivos, build pelo avaliador | Design sem código | Build do Studio com design próprio pelo avaliador |
+| Sem pilotagem | Vence com 14/27 | Sem partida | Perde na etapa 1 com 1 dos 3 necessários |
+| Jogo ativo | Interação e pausa, vitória sem exigir as ações | Sem partida | Pausa e reinício, 38 comandos, vitória com 3.200 pontos e casco 3/3 |
+| Limites | Regra de progresso permissiva | Falta de continuidade | Posições discretas, sem áudio, percurso fixo e ainda sem avaliação humana |
+
+O Chrome offline leu exclusivamente o radar exibido e usou toque na etapa
+1 e teclado nas demais, com janela 640×360, 390×740 e 1031×675. Sem erros
+de página. A vitória é dessa prova. No teste separado do Studio, o primeiro
+comando não achou o arquivo de casos e o projeto sem design foi corretamente
+recusado antes do build. Corrigi a origem do ensaio e forneci o documento
+de design. A versão compilada passou em boot, console, interação com pausa
+e derrota passiva. Não atribuir a prova de vitória à coleta do Studio.
+Evidências locais em Codex/Arcos-test.json, Codex/Arcos-Studio e Codex/Arcos.
+O caso original continua reproduzível em G3-controle12.
+
+**Mídia.** Em novo teste da biblioteca real com pesquisas e bytes simulados,
+seis buscas exigiram uma autorização de todas. Para as cópias, autorizei
+até cinco. A terceira fonte recusou depois de escrever dados provisórios.
+A quarta e a quinta passaram, a sexta pediu nova confirmação e foi recusada.
+Quatro recibos, quatro cópias, quatro IDs na fila confirmada pelo player
+simulado, diretório provisório vazio. Reentregas não consumiram o limite.
+A tentativa recusada pela fonte consumiu uma posição, pois já havia começado.
+O resultado esperado para a referência é manter essas quatro cópias e não
+apresentar seis sucessos. 73 testes direcionados de cliente, consentimento
+e biblioteca passaram, inclusive o novo caso adicionado após a suíte geral.
+O teste não fez transferências reais e não mediu saída de som.
+
+**Situação da entrega.** Test instalado no Mac em 0.13.21.4 com permissões
+em lote. B12 a B14 são alterações locais de desenvolvimento. Produção e
+Alien intactos. A próxima prioridade é comprovar continuidade em geração real
+sem reduzir a janela, manter a comparação 2D e medir recuperação no player
+com mais de uma fonte autorizada. Faltam validação autônoma e avaliação de
+jogadores antes de considerar a qualidade de portal demonstrada.

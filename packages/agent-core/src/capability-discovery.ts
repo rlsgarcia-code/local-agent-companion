@@ -1,4 +1,5 @@
-import { SystemMessage, ToolMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
+import { createHash } from "node:crypto";
+import { isAIMessage, SystemMessage, ToolMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { createMiddleware, tool } from "langchain";
 import { executionContract } from "./task-completion";
 import { z } from "zod";
@@ -60,13 +61,63 @@ export function capabilityCatalog(groups: Group[], available: Set<string>) {
   return { index, ids, active, allows, enabled };
 }
 
+// One instance per root execution. Observe completed batches at the next
+// model boundary, never individual concurrent tool handlers. Keep only hashes
+// and registered names, independently of the model's history compaction.
+function readFeedback(reads: ReadonlySet<string>) {
+  const recent = new Map<string, { digest: string; count: number }>();
+  let lastId: string | undefined;
+  let hint = "";
+  return (messages: BaseMessage[]) => {
+    const results: ToolMessage[] = [];
+    let i = messages.length - 1;
+    while (i >= 0 && isToolMessage(messages[i]!)) results.push(messages[i--] as ToolMessage);
+    const model = messages[i];
+    const calls = model && isAIMessage(model) ? model.tool_calls : undefined;
+    if (!calls?.length || calls.length !== results.length || calls.some(c => !reads.has(c.name))) {
+      recent.clear();
+      lastId = undefined;
+      return "";
+    }
+    const id = JSON.stringify(calls.map(c => c.id));
+    if (id === lastId) return hint; // Model retry after the same batch.
+    const batch = new Map<string, string>();
+    for (const call of calls) {
+      const result = results.find(r => r.tool_call_id === call.id);
+      if (!call.id || !result || result.name !== call.name || result.status === "error") {
+        recent.clear();
+        lastId = undefined;
+        return "";
+      }
+      const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+      batch.set(hash([call.name, call.args]), hash(result.content));
+    }
+    lastId = id;
+    let repeated = false;
+    for (const [key, digest] of batch) {
+      const prior = recent.get(key);
+      const count = prior?.digest === digest ? prior.count + 1 : 1;
+      recent.delete(key);
+      recent.set(key, { digest, count });
+      if (recent.size > 32) recent.delete(recent.keys().next().value!);
+      if (count >= 3) repeated = true;
+    }
+    hint = repeated
+      ? "An identical read returned the same result in at least three separate batches. Reuse current evidence and advance the requested work within existing permissions. If information is missing, identify the gap and use a different source or focused query. For pending work keep observing its original ID. This notice proves neither success nor permission."
+      : "";
+    return hint;
+  };
+}
+
 export function discovery(
   catalog: ReturnType<typeof capabilityCatalog>,
   options: {
     observe: (exposed: string[], invoked?: string) => void;
     announce: (ids: string[]) => void;
+    readTools?: ReadonlySet<string>;
   },
 ) {
+  const feedback = options.readTools && readFeedback(options.readTools);
   const describe =
     "Select listed capability group IDs for the NEXT turn. Empty groups lists options. Wait for results before use. No permissions granted.";
   const control = tool(
@@ -120,6 +171,7 @@ export function discovery(
           new SystemMessage(
             [
               guide,
+              feedback?.(request.state.messages),
               extra.length
                 ? "Additional groups via discover_capabilities (replace temporary selection): " +
                   JSON.stringify(extra)

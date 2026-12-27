@@ -145,3 +145,37 @@ test("large asset processing schemas are deferred even when the planner selects 
     assert.equal(catalog.allows(name, catalog.active(task, ["assets"])), false);
   }
 });
+
+for (const runtime of ["standard", "deep"])
+  test(runtime + " flags repeated unchanged reads across batches without blocking a call or leaking results", async () => {
+    const registry = capabilityCatalog([{ ...groups[0]!, initial: true }, { ...groups[1]!, initial: true }], new Set(["dates", "reserve"]));
+    const { control, middleware } = discovery(registry, {
+      observe: () => {}, announce: () => {}, readTools: new Set(["dates"]),
+    });
+    const seen: number[] = [];
+    const calls: string[][] = [["dates", "dates"], ["dates"], ["dates"], ["dates"], ["dates"], ["reserve"], ["dates"], ["dates"], ["dates"], []];
+    let reads = 0;
+    const model = new FakeToolCallingModel({
+      toolCalls: calls.map((names, turn) => names.map((name, i) => ({ name, id: "call-" + turn + "-" + i, args: {} }))),
+    });
+    let round = 0;
+    const inspect = createMiddleware({ name: "InspectReadFeedback", wrapModelCall(request, handler) {
+      assert.ok(!request.systemMessage.text.includes("private-result"));
+      if (request.systemMessage.text.includes("identical read")) seen.push(round);
+      round++;
+      return handler(request);
+    } });
+    const options = { model, tools: [control,
+      tool(async () => ++reads <= 4 ? "private-result" : "changed", { name: "dates", description: "read", schema: z.object({}) }),
+      tool(async () => "reserved", { name: "reserve", description: "write", schema: z.object({}) }),
+    ], middleware: [middleware, inspect] };
+    const graph = runtime === "deep" ? createDeepAgent(options) : createAgent(options);
+    const state = await graph.invoke({ messages: [{ role: "user", content: "Inspect availability" }] }, { recursionLimit: 100 });
+    assert.deepEqual(seen, [3, 9]);
+    assert.equal(reads, 9);
+    // The fake model echoes its entire prompt, including the notice. Only
+    // host messages must stay unchanged, not the model's own output.
+    const host = state.messages.filter(m => m.getType() !== "ai");
+    assert.equal(host.length, 11);
+    assert.ok(!JSON.stringify(host).includes("identical read"));
+  });
