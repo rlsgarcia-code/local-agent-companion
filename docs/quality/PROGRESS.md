@@ -634,3 +634,48 @@ repositório e o navegador descartável aprovado à parte, LiteLLM e builds
 locais do motor e desktop. Após estender a recusa com orientação, 80 testes
 direcionados passaram incluindo o caso novo nos dois grafos. Em B16 os
 42 testes também eram de repositório. LiteLLM é uma prova separada.
+
+## B18 · O jogo exige habilidade até o fim?
+
+**Reprovação de jogabilidade de B16.** A partida sem entrada demonstrou
+que é necessário sair do centro. Faltava demonstrar que o jogo continua
+exigindo decisões. Em 960×540 iniciar com Enter e pressionar ↑ apenas uma
+vez produziu vitória, casco 3/3 e 100 pontos com 1/12 acertos. A regra de
+vitória em src/main.ts exige apenas sobreviver até o último arco. A posição
+superior central fica livre das rochas nas três zonas de src/course.ts.
+O mesmo gesto na referência Codex perdeu na primeira etapa, 0 de 3 arcos
+necessários. A referência confere progresso por etapa. A melhoria procurada
+é exigir domínio da mecânica ao longo da partida, sem impor regra de placar
+ou algoritmo de dificuldade igual para projetos diferentes.
+
+Salvei [o caso de regressão](g3-b16-observer.json). Em cópia com os mesmos
+arquivos de produção de B16, o coletor do Studio verificou o movimento,
+aguardou a tela terminal, salvou a imagem e reprovou o passo 7 que esperava
+derrota. Tanto a reprodução pelo navegador quanto a do Studio identificaram
+o atalho. Evidências locais em g3v16-up.json, G3-controle18/one-command-step-05.png,
+G3-controle18/reports.json e Codex/Arcos-one-up-end.png.
+
+Os guias do adaptador web e do coletor agora pedem comparar partida ativa,
+inatividade e estratégia trivial até o fim quando o jogo depende de
+habilidade. A orientação não obriga derrota em jogos ociosos ou acessíveis.
+Não alterei o jogo gerado. O defeito continua reproduzível no exemplar.
+A eficácia da orientação ainda depende de outro teste cego de geração.
+
+Validação do código em 27/12. engine:check e check passaram. A sandbox
+impediu abrir o socket IPC local em um teste. A repetição com o socket
+autorizado passou nos 104 casos de Studio, cliente e mídia. A falha de
+jogabilidade é uma observação de produto separada desses testes de código.
+
+## Posição após B18
+
+| Ambiente | O que se sustentou | Critério ainda em aberto |
+|---|---|---|
+| Assistente | Saldo completo no percurso principal, inclusive após negar preview opcional | Testar recarga imediata durante exclusão e outra aplicação |
+| Músicas e Vídeos | Aprovações por finalidade, continuidade de itens independentes, áudio persistido, fila do player | Múltiplas fontes externas autorizadas, falha real intermediária e aquisição de vídeo |
+| Game Design 1D | Partida observada na série anterior | Pontuação passiva e entrega autônoma com testes |
+| Game Design 2D | Melhor entrega visual e interativa da série, em B10 | Comprovar testes pelo agente e aceitação de jogabilidade |
+| Game Design 3D | Build e execução de testes pelo agente, controle e dano observados | Atalho de vitória, prova de revisão pelo agente e mensagem final dentro do orçamento |
+
+Nenhum jogo obteve aceite humano de qualidade de portal. As melhorias
+posteriores ao Test 0.13.21.4 estão na branch de qualificação. Nenhuma
+mudança em produção, no Alien ou em dados pessoais.
