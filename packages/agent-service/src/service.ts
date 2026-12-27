@@ -89,6 +89,7 @@ import { GameWorkflows } from "./game-workflows";
 import { gameWorkflowRead, gameWorkflowAdvance, gameWorkflowContinue, gameWorkflowReopen, gameWorkflowEvents, type GameWorkflowPolicy } from "../../contracts/src/game-workflow";
 import type { GameProductionAdapter, GameValidationCollector, GameBlobAccess, GameAssetProcessor } from "../../game-production/src/index";
 import { gameAssetProcessRequest, gameAssetApplyRequest } from "../../contracts/src/game-assets";
+import { gameAgentSchemas } from "../../contracts/src/game-agent";
 import { GameAgentTools, GAME_AGENT_TOOLS, gameAgentDefinition } from "./game-agent-tools";
 import type { GameAgentPort } from "../../agent-core/src/game-production-profile";
 import { InferenceBudgets } from "./inference-budgets";
@@ -2100,11 +2101,17 @@ export class AgentService {
           throw error;
         }
         if (definition.effect !== "read" && (mode === "review" || definition.effect === "external")) {
+          // Never truncate the list of paths behind the first file's content.
+          let detail = JSON.stringify(prepared).slice(0, 3000);
+          if (name === "game_create_files") {
+            const { projectId, expectedRevision, files } = gameAgentSchemas.game_create_files.parse(prepared);
+            detail = JSON.stringify({ projectId, expectedRevision, newFiles: files.map(file => file.path) });
+          }
           const approved = await this.wait(reg, run, "approval", { tool: name, input: prepared, callId,
             kind: definition.effect === "external" ? "command" : "file", title: `Autorizar ${name}?`,
-            detail: JSON.stringify(prepared).slice(0, 3000), confirmLabel: "Autorizar",
+            detail, confirmLabel: "Autorizar",
             prompt: `Autorizar ${name} neste projeto de jogo?`, action: "Autorizar", target: reg.workspace || "Projeto de jogo",
-            explanation: JSON.stringify(prepared).slice(0, 3000), risk: "standard" });
+            explanation: detail, risk: "standard" });
           if (approved !== true) return { denied: true };
         }
         try {

@@ -13,6 +13,8 @@ export const gameBrowserTestStep = z.discriminatedUnion("action", [
   z.object({ action: z.literal("key-up"), key }).strict(),
   z.object({ action: z.literal("click"), x: z.number().min(0).max(1), y: z.number().min(0).max(1), button: z.enum(["left", "right"]).default("left") }).strict(),
   z.object({ action: z.literal("tap"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict(),
+  z.object({ action: z.literal("click-element"), selector }).strict(),
+  z.object({ action: z.literal("tap-element"), selector }).strict(),
   z.object({ action: z.literal("wait"), ms: z.number().int().min(1).max(2000) }).strict(),
   z.object({ action: z.literal("resize"), ...size }).strict(),
   z.object({ action: z.literal("reload") }).strict(),
@@ -85,7 +87,8 @@ export function gameBrowserRecipeFailureMessage(result: GameBrowserRecipeFailure
 export const gameBrowserTestGuide = `Package test suites at data/playtests.json or named data/playtests/*.json and build that exact revision before validation. JSON root: {schemaVersion:1,viewport?:{width,height},scenarios:[{id,designScenarioId?,steps:[...]}]}. Viewport defaults to 960x540; width 320..1920, height 240..1080. Use 1..50 unique scenarios and 1..30 steps per scenario. Map designScenarioId to the actual design playtest being exercised; a label alone is not evidence.
 Steps are strict JSON objects with action and only its listed fields:
 press, key-down, key-up: {key}; key is one ASCII letter/digit, Space, Enter, Escape, ArrowUp, ArrowDown, ArrowLeft or ArrowRight. Release every held key before scenario end; do not press an already held key or reload while holding keys.
-click: {x,y,button?:"left"|"right"}; tap: {x,y}; coordinates are normalized 0..1.
+click: {x,y,button?:"left"|"right"}; tap: {x,y}; coordinates are normalized 0..1. Use for canvas positions.
+click-element, tap-element: {selector}. Prefer a unique CSS selector for a visible DOM control over guessed coordinates. Normal pointer or touch hit testing applies, timeout 2000 ms. Verify the resulting visible state.
 wait: {ms:1..2000}; resize: {width,height} in viewport bounds; reload: no fields.
 expect-text: {selector,value,match?:"exact"|"contains"}; expect-visible: {selector,timeoutMs?:1..45000} defaults to 2000 ms. Use CSS for visible player-facing elements. The whole collection has 120 seconds including boot.
 For skill-dependent progression use independent scenarios. Start normally, verify play started, then give no input until a meaningful checkpoint. Expect the visible consequence of inaction (e.g. losing or remaining at the start after a bounded wait). In another scenario give real controls and check a different visible outcome. A timer, animation or hidden text alone proves neither control nor mastery. Do not impose failure on intentional idle play.

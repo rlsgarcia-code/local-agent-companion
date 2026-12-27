@@ -127,7 +127,7 @@ export function environmentGroups(id: EnvironmentId, guide: string): Group[] {
     {
       id: "author",
       purpose: "Create, select or edit a game",
-      tools: ["game_create", "game_select", "game_edit_file", "game_write_file"],
+      tools: ["game_create", "game_select", "game_edit_file", "game_write_file", "game_create_files"],
       forResults: ["game_project_change", "game_delivery"],
     },
     {

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AgentError, errors, type Registration, type ToolSpec } from "../../contracts/src/index";
 import { gameAgentSchemas, gameAgentDescriptions, type GameAgentToolName } from "../../contracts/src/game-agent";
-import type { GameProject, GameDocument } from "../../contracts/src/games";
+import { gameFileTreeConflict, type GameProject, type GameDocument } from "../../contracts/src/games";
 import { gameProductionModule } from "../../game-design/src/production";
 import { namespace } from "./security";
 import type { Store } from "./store";
@@ -67,8 +67,19 @@ export class GameAgentTools {
     if (!schema) throw new AgentError(errors.forbidden, "This game tool is not installed.");
     return schema.parse(input);
   }
+  private creationBase(reg: Registration, request: z.infer<typeof gameAgentSchemas.game_create_files>) {
+    const revision = this.projects.revision(reg, request.projectId);
+    if (request.expectedRevision !== revision.revision)
+      throw new AgentError(errors.conflict, "Refresh the game revision before adding files.");
+    const paths = [...revision.document.files, ...request.files].map(file => file.path);
+    const conflict = gameFileTreeConflict(paths);
+    if (conflict) throw new AgentError(errors.conflict, "New files only. " + conflict.message);
+    if (paths.length > 20000) throw new AgentError(errors.invalid, "The project file limit would be exceeded.");
+    return revision;
+  }
   /** Pure installed-target checks, before consent; never probe, reserve or run a collector. */
   preflight(reg: Registration, name: string, input: unknown): void {
+    if (name === "game_create_files") this.creationBase(reg, gameAgentSchemas.game_create_files.parse(input));
     if (name === "game_validate") this.production.preflightValidation(reg, this.prepare(name, input) as z.infer<typeof gameAgentSchemas.game_validate>);
   }
   reviewImage(reg:Registration,sessionId:string,input:unknown){
@@ -184,6 +195,16 @@ export class GameAgentTools {
         return this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
           document: { ...revision.document, design: request.design, ...(request.assets ? { assets: request.assets } : {}) }, message: "Game design revised through the shared agent" });
       }
+      case "game_create_files": return this.store.db.transaction(() => {
+        const request = args as z.infer<typeof gameAgentSchemas.game_create_files>;
+        // Approval may have waited while another client committed a revision.
+        const revision = this.creationBase(reg, request);
+        const added = this.blobs.store(reg, request.files.map(({ path, mime, content }) =>
+          ({ path, mime, data: Buffer.from(content, "utf8") })));
+        return this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
+          document: { ...revision.document, files: [...revision.document.files, ...added] },
+          message: `Create ${added.length} game files` });
+      })();
       case "game_write_file": return this.store.db.transaction(() => {
         const request = args as z.infer<typeof gameAgentSchemas.game_write_file>, revision = this.projects.revision(reg, request.projectId);
         if (request.expectedRevision !== revision.revision) throw new AgentError(errors.conflict, "Refresh the game revision before editing its file.");
@@ -288,7 +309,7 @@ export class GameAgentTools {
     const linked = this.linked(reg, sessionId);
     if (linked) ids.add(linked.id);
     const rows = this.store.db.prepare(`SELECT r.value FROM receipts r JOIN operation_identities i ON i.id=r.id
-      WHERE r.namespace=? AND r.run=? AND r.status IN ('completed','reconciled') AND i.tool IN ('game_create','game_update_design','game_write_file','game_edit_file','game_apply_assets') ORDER BY r.rowid`)
+      WHERE r.namespace=? AND r.run=? AND r.status IN ('completed','reconciled') AND i.tool IN ('game_create','game_update_design','game_create_files','game_write_file','game_edit_file','game_apply_assets') ORDER BY r.rowid`)
       .all(namespace(reg), runId) as { value: string }[];
     for (const row of rows) {
       const result = JSON.parse(row.value) as Partial<GameProject>;

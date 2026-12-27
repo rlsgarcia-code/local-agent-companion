@@ -46,7 +46,7 @@ export function createWebGameAdapters(runtimeDirectory: string, implementationSh
       products: ["companion-mac", "companion-vscode"], authority: "workspace",
       resources: { memoryMiB: 1024, cpuSlots: 1, exclusiveGroups: [] },
       authoringGuide: [
-        'Write separate files with game_write_file in sequence, using the latest returned revision for each.',
+        'Group new files with game_create_files when available. Use the returned revision, never parallel writes.',
         'Required game.web.json (mime application/json), strict JSON only: ' +
           JSON.stringify({ schemaVersion: 1, entry: "src/main.ts", engineVersion: runtime.version }),
         'Write the actual game in src/main.ts (mime text/plain), using import ' +

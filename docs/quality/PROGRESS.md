@@ -513,3 +513,69 @@ Não há evidência para declarar o jogo do avaliador melhor que o Companion.
 * A versão instalada do Test foi conferida pelo número de build, identificador
   da fonte e presença das opções no pacote. As alterações posteriores de
   avaliação e continuidade estão só na branch local. Nenhuma nova implantação.
+
+### B16 · Produção 3D, controles e aplicação completa
+
+Fonte local test/environment-product-quality sobre bc82dd6. Mesmo pedido v1,
+cada caso em projeto novo pelo SDK no Mac, Deep com gpt-6.2-sol e planejamento
+e avaliação gpt-4.1-mini em revisão. Retorno ao contexto normal após B13.
+Um bloco por prova de até 40 chamadas e 520 mil tokens, sem renovação.
+Escrita e Studio só no projeto de teste. Validações de Code em cópia Docker
+sem rede. Nenhuma execução de código gerado no host fora do navegador isolado.
+
+**Arcos de Névoa · entrega parcial.** O agente recebeu a opção de criar arquivos
+novos relacionados em uma revisão atômica. Ele usou game_create_files para
+entregar sete arquivos, inclusive testes, na revisão 3. Construiu e validou
+essa revisão sem intervenção. Os controles de versão recusam sobrescrita,
+caminhos conflitantes, revisão antiga e concorrência durante a autorização.
+Reentrega do recibo não cria outra revisão. B13 havia produzido zero arquivos.
+Mais de uma variável mudou, portanto não é possível atribuir o avanço a uma só.
+
+| Evidência | Companion B16 | Controle Codex B14 |
+|---|---|---|
+| Voo ativo | Rota completa, 12/12 acertos, casco 3/3, no coletor | Vitória externa com 38 comandos e casco 3/3 |
+| Sem pilotar | Perdeu com 0/12. Parado no canto também perdeu, 1/12 | Perdeu no primeiro estágio |
+| Controles | Toque em retrato e reinício passaram. Pausa passou antes do erro de mira no som | Teclas, toque, pausa e reinício observados |
+| Produto | Radar 3×3, 12 arcos em três setores, HUD e retorno de dano. Percurso fixo curto. | Mais comandos de navegação na prova. Não há avaliação humana comparativa. |
+
+O genérico de conclusão do job indica que a coleta terminou. O relatório
+original indica inicialização e console sem erro e 3/4 cenários aprovados.
+Depois de 195,490 s e 13 chamadas, 261.638 tokens de entrada e 12.941 de
+saída, a rodada falhou sem entregar a mensagem final. Restavam 245.421 tokens.
+A última reserva admitida já fora de 262.235, com liberação da diferença
+após o uso. A próxima reserva não coube. O teto é do ensaio. O motor
+reserva bytes de entrada e margem de saída. Não houve renovação nem redução
+da margem. Falta encerrar com um balanço dos recibos mesmo sem inferência.
+
+**Reprodução da falha.** Em 960×540 o clique normalizado (0,961, 0,062)
+atingiu Pausar. O botão de som estava em x=900, y=62 com 48×48. Acioná-lo
+mudou aria-pressed para true. Isso verifica o estado do controle, sem provar
+o áudio audível. O coletor ganhou click-element e tap-element por seletor
+único, sem forçar cliques. Numa cópia com os hashes originais do código
+conferidos, alterei só o passo 11 da receita para clicar em #audio. Novo
+build, 4/4 cenários passaram. A correção do teste foi externa ao agente.
+Evidências locais em Companion/Arcos-B16, g3v16-149a3061, g3v16-play.json
+e G3-reteste16. Para uma nova prova cega, exigir que o agente inspecione os
+resultados e encerre a rodada. A qualidade de portal continua em avaliação.
+
+**Saldo · conclusão autônoma confirmada para este pedido.** 169,219 s,
+17 chamadas, 190.904 tokens de entrada e 13.992 de saída. O agente gerou
+index.html, README.md e verificar-saldo.cjs. Executou validação em cópia
+isolada. O laboratório recusou o servidor opcional, como em B7. Desta vez
+a rodada terminou completed/verified e explicitou as limitações de teste.
+
+Chrome 159 sem rede, dois perfis limpos. Como no controle Codex, o recorte
+preservou a receita oculta ao editar ou excluir a despesa. Saldo R$ 1.239,75,
+zero rejeitado, janeiro R$ 75,22, CSV do recorte com decimal brasileiro e
+fórmula neutralizada. Sem rolagem horizontal em 390 ou 1200 px. O aplicativo
+usa categorias fixas. Na primeira prova recarreguei imediatamente após
+confirmar exclusão e o registro voltou. O código persiste no evento close do
+diálogo. Esperando o resultado visível antes do reload, a exclusão persistiu.
+A condição de corrida não foi medida no controle. Evitar tratar o clique
+como recibo de gravação. Preservados os dois resultados em
+Saldo-saldov16-reload-imediato.json e Saldo-saldov16.json, junto à fonte
+original em Companion/Saldo-B16. Falta testar generalização com outro app.
+
+**Regressão.** 81 testes direcionados. engine:check, check, build, 1.041
+testes gerais, 42 de roteamento e o caso de navegador descartável executado
+separadamente após ser pulado por padrão. Nenhuma falha. Sem instalação.

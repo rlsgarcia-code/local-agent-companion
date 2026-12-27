@@ -107,6 +107,7 @@ custos, duração e cobertura de toda operação de IA continuam pendentes.
 | `game_check_tests` | Conferência somente de leitura da receita web salva e das referências ao design, sem navegador ou aceite |
 | `game_create` | Abre um projeto persistente com título, briefing tipado e engine; design/arquivos/assets omitidos começam vazios, sem aprovação de produção |
 | `game_update_design` | Nova revisão, preservando arquivos/engine |
+| `game_create_files` | Cria 1 a 12 arquivos UTF-8 novos em uma revisão, até 256 KiB de JSON de arquivos. A revisão esperada e todos os caminhos aparecem na aprovação. O serviço confere novamente `expectedRevision` e conflitos de nomes na transação. Uma falha rejeita o lote inteiro, sem sobrescrever arquivos. |
 | `game_write_file` | Arquivo UTF-8/binário verificado e nova revisão transacional |
 | `game_edit_file` | Edições literais sequenciais de texto, com hash do arquivo e revisão exatos; commit atômico e recibos comuns |
 | `game_build`, `game_job` | Build da revisão exata e consulta do job |
@@ -164,6 +165,12 @@ Retorna a revisão/hash da fotografia e `matchesSource` por job; isso compara a
 fonte, sem certificar qualidade. Não inclui receitas ou bytes. Retomar uma conversa
 não exige adivinhar IDs: o artefato e o job têm identidades distintas. Uma edição
 posterior exige outro build para testar esses novos arquivos.
+
+Em receitas web, `click-element` e `tap-element` exigem um `selector` CSS
+único. Usam clique e toque reais do navegador com até dois segundos de espera.
+Uma sobreposição, alvo desabilitado ou seletor ambíguo pode impedir a ação.
+Para posições no canvas permanecem `click` e `tap` com coordenadas normalizadas.
+Verifique o resultado visível em outro passo. O gesto sozinho não prova o efeito.
 
 Antes da confirmação de `game_validate`, uma conferência sem efeitos verifica o
 build concluído do namespace e o coletor registrado/permitido. Para coletores que

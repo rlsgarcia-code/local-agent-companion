@@ -694,3 +694,71 @@ test("compact studio responses keep capabilities and only omit an identical inje
     else assert.equal(output.guide, guide);
   }
 });
+
+test("new game file groups reject aliases, non-text, unsafe trees and excessive payloads before dispatch", () => {
+  const valid = { path: "src/mod.ts", mime: "text/plain", content: "ok" };
+  const accepts = (files: unknown[]) => gameAgentSchemas.game_create_files.safeParse({ projectId:"project", expectedRevision:1, files }).success;
+  assert.ok(accepts([valid, { ...valid, path: "src/data.json" }]));
+  for (const path of ["src/mod.ts", "src/MOD.ts", "Src/mod2.ts", "src", "src/mod.ts/test", "../bad"])
+    assert.equal(accepts([valid, { ...valid, path }]), false, path);
+  for (const files of [[], [{ ...valid, content: "\ud800" }], [{ ...valid, encoding: "base64" }],
+    [{ ...valid, content: "🐝".repeat(65536) }], Array.from({length:13},(_,i)=>({...valid,path:"mod"+i}))])
+    assert.equal(accepts(files), false);
+});
+
+for (const decision of ["approve", "deny", "concurrent"] as const)
+  test("game new files are one reviewed revision with replay and conflict safety: " + decision, async () => {
+    const files = [{ path:"src/main.ts", mime:"text/plain", content:"//"+"z".repeat(4200) },
+      { path:"data/playtests.json", mime:"application/json", content:"{}" }];
+    let project: GameProject;
+    const f = await fixture(async (_,context) => {
+      const port = context.gameProduction!;
+      const args = { projectId: project.id, expectedRevision: 1, files };
+      const write = () => port.invoke("game_create_files", args, "write-batch");
+      const first = await write();
+      assert.deepEqual(await write(), first);
+      if (decision === "approve") {
+        assert.equal((first as GameProject).revision, 2);
+        assert.deepEqual(port.evidence().changes.map(c=>c.filesChanged), [files.map(f=>f.path)]);
+        for (const file of files) {
+          const read = await port.invoke("game_read_file", { projectId: project.id, path:file.path }, "read-"+file.path.split("/")[0]);
+          assert.equal((read as {content:string}).content, file.content);
+        }
+        const conflict = await port.invoke("game_create_files", {...args,expectedRevision:2,
+          files:[{...files[0],path:"unused"},files[1]]}, "collision");
+        assert.equal((conflict as {ok:boolean}).ok, false);
+      } else {
+        assert.deepEqual(port.evidence().changes, []);
+        if (decision === "deny") assert.deepEqual(first, {denied:true});
+        else assert.equal((first as {ok:boolean}).ok, false);
+      }
+      return {text:"Checked"};
+    });
+    try {
+      project = await f.service.dispatch(reg,"games.projects.create",{requestId:"seed", document:fixtureGameDocument()},"client") as GameProject;
+      const run = await start(f.service,f.session.id,"batch-"+decision,{...spec,mode:"review"});
+      let approvals=0;
+      for(let i=0;i<400;i++){
+        for (const approval of await f.service.dispatch(reg,"host.poll",{},"client") as {id:string;payload:{tool:string;detail:string}}[]) {
+          assert.equal(++approvals,1);
+          assert.equal(approval.payload.tool,"game_create_files");
+          assert.deepEqual(JSON.parse(approval.payload.detail), {projectId:project.id,expectedRevision:1,newFiles:files.map(f=>f.path)});
+          if (decision === "concurrent") await f.service.dispatch(reg,"games.revisions.commit", {
+            projectId:project.id,expectedRevision:1,requestId:"other",document:{...fixtureGameDocument(),title:"Other"},message:"Changed"
+          },"other");
+          f.service.disconnect("client");
+          await f.service.dispatch(reg,"host.poll",{},"reconnected");
+          await f.service.dispatch(reg,"approvals.respond",{id:approval.id,value:decision!=="deny"},"reconnected");
+        }
+        if(["completed","failed","awaiting_reconciliation"].includes(f.store.run(reg,run.id).state))break;
+        await tick();
+      }
+      const result=f.store.run(reg,run.id);
+      assert.equal(result.state,"completed",result.error);
+      assert.equal(approvals,1);
+      const current=await f.service.dispatch(reg,"games.projects.get",{id:project.id},"client") as GameProject;
+      assert.equal(current.revision,decision==="deny"?1:2);
+      if(decision==="concurrent")assert.equal(current.title,"Other");
+      if(decision!=="approve")assert.equal((f.store.db.prepare("select count(*) as n from transfers").get() as {n:number}).n,0);
+    } finally {await f.close();}
+  });

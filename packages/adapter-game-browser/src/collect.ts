@@ -87,6 +87,12 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
             else if(step.action==="key-up"){await opened.page.keyboard.up(step.key);held.delete(step.key);}
             else if (step.action === "click") { const size = opened.page.viewportSize()!; await opened.page.mouse.click(step.x * size.width, step.y * size.height, { button: step.button }); }
             else if (step.action === "tap") { const size = opened.page.viewportSize()!; await opened.page.touchscreen.tap(step.x * size.width, step.y * size.height); }
+            else if (step.action === "click-element" || step.action === "tap-element") {
+              // Strict locator, actionability and hit testing. Never dispatch directly to hidden controls.
+              const control = opened.page.locator(`css=${step.selector}`);
+              if (step.action === "tap-element") await control.tap({ timeout: 2000 });
+              else await control.click({ timeout: 2000 });
+            }
             else if (step.action === "wait") await delay(step.ms, signal);
             else if (step.action === "resize") await opened.page.setViewportSize({ width: step.width, height: step.height });
             else if (step.action === "reload") await opened.page.reload({ waitUntil: "load", timeout: 5000 });
@@ -117,7 +123,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       passed &&= errors.length === beforeErrors;
       evidence(files, "trace.json", Buffer.from(JSON.stringify({ suite: suitePath, scenarioId: scenario.id, trace,
         errors: errors.slice(beforeErrors), observation: "DOM/input/pixel observations; not semantic certification or human acceptance" }, null, 2)), "application/json");
-      reports.push({ category: "runtime", environment: { ...environment, input: [...new Set(scenario.steps.flatMap((step) => ["press","key-down","key-up"].includes(step.action) ? ["keyboard" as const] : step.action === "click" ? ["pointer" as const] : step.action === "tap" ? ["touch" as const] : []))] },
+      reports.push({ category: "runtime", environment: { ...environment, input: [...new Set(scenario.steps.flatMap((step) => ["press","key-down","key-up"].includes(step.action) ? ["keyboard" as const] : step.action === "click" || step.action === "click-element" ? ["pointer" as const] : step.action === "tap" || step.action === "tap-element" ? ["touch" as const] : []))] },
         testCase: { suite: suitePath, id: scenario.id }, checks: [{ id: "scenario", status: passed ? "passed" : "failed", detail: passed ? "Saved actions and external assertions were observed; trace/screenshots attached." : failedStep === undefined
           ? "A browser runtime error was observed. Inspect trace.json."
           : `Step ${failedStep + 1} (${scenario.steps[failedStep]!.action}) failed. Inspect trace.json before changing the game or test.` }],

@@ -64,3 +64,13 @@ test("browser recipe lets a visible consequence arrive after a long no-input int
   for (const timeoutMs of [-1,0,1.2,45001,"500"]) assert.equal(gameBrowserTestStep.safeParse({...base,timeoutMs}).success,false);
   assert.equal(gameBrowserTestStep.safeParse({action:"wait",ms:30000}).success,false);
 });
+
+test("selector gestures require a bounded CSS target and cannot override hit testing", async () => {
+  const {gameBrowserTestStep} = await import("../packages/contracts/src/game-browser-tests");
+  for (const action of ["click-element", "tap-element"]) {
+    const step = {action, selector:"#enable"};
+    assert.deepEqual(gameBrowserTestStep.parse(step),step);
+    for (const invalid of [{selector:""}, {selector:"a".repeat(257)}, {x:0}, {force:true}, {timeoutMs:9000}])
+      assert.equal(gameBrowserTestStep.safeParse({...step,...invalid}).success,false);
+  }
+});

@@ -323,3 +323,33 @@ test("a late visible outcome is observed and a subsequent missing outcome identi
     assert.match(check.detail ?? "", /Step 2 \(expect-visible\)/);
   } finally { await f.close(); }
 });
+
+test("collector targets actual controls after resize and refuses ambiguous selectors", async (t) => {
+  const f = await fixture();
+  try {
+    if (!(await f.collector.probe!(reg)).available) { t.skip("Qualified Chromium browser unavailable"); return; }
+    const source = webFixture("phaser");
+    source.set("src/main.ts", source.get("src/main.ts")! + `
+      const button = document.createElement("button");
+      button.id = "control";
+      button.style.cssText = "position:fixed;right:5px;top:80px;z-index:5";
+      button.textContent = "Ready";
+      button.onpointerdown = e => {button.textContent = e.pointerType};
+      document.body.append(button, document.createElement("button"));`);
+    source.set("data/playtests.json", JSON.stringify({ schemaVersion: 1, scenarios: [{ id: "gestures", steps: [
+      { action: "click-element", selector: "#control" },
+      { action: "expect-text", selector: "#control", value: "mouse" },
+      { action: "resize", width: 380, height: 680 },
+      { action: "tap-element", selector: "#control" },
+      { action: "expect-text", selector: "#control", value: "touch" },
+      { action: "click-element", selector: "button" },
+    ] }] }));
+    const { job } = await build(f, source);
+    const validation = await f.client.startGameValidation("gestures", job.id, f.collector.id);
+    assert.equal((await settled(f.client, validation.id)).state, "completed");
+    const report = (await f.client.getGameReports(job.id))[1]!;
+    assert.equal(report.checks[0]!.status, "failed");
+    assert.match(report.checks[0]!.detail ?? "", /Step 6 \(click-element\)/);
+    assert.deepEqual(report.environment.input, ["pointer", "touch"]);
+  } finally { await f.close(); }
+});
