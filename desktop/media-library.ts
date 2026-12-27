@@ -1,3 +1,4 @@
+import type { RunMediaConsent } from "./media-consent";
 import { AcquisitionError, sourceURL } from "./audio-acquisition";
 import type { VideoReference } from "./youtube-results";
 import { DatabaseSync } from "node:sqlite";
@@ -97,8 +98,8 @@ export function overlaps(a: string, b: string) {
 type WebOptions = {
   allowed: () => boolean;
   confirmReferences?: (title: string, items: readonly Readonly<Item>[]) => Promise<boolean>;
-  acquire?: (source: Readonly<Item>, directory: string, signal: AbortSignal) => Promise<void>;
-  search: (query:string) => Promise<VideoReference[]>;
+  acquire?: (source: Readonly<Item>, directory: string, signal: AbortSignal, consent?: RunMediaConsent) => Promise<void>;
+  search: (query:string, consent?: RunMediaConsent) => Promise<VideoReference[]>;
 };
 export class MissingInputError extends Error {}
 export class ConsentDeclined extends Error {}
@@ -379,7 +380,7 @@ export class MediaLibrary {
       await unlink(entry.file);
   }
   private readonly pages = new Map<string, { query: string; items: Item[] }>();
-  private async youtube(input: MediaInput<"media_search">) {
+  private async youtube(input: MediaInput<"media_search">, consent?: RunMediaConsent) {
     if (!this.web.allowed()) throw Error("O YouTube não está nos domínios permitidos da Web.");
     let items: Item[];
     if (input.cursor) {
@@ -389,7 +390,7 @@ export class MediaLibrary {
       items = page.items;
       this.pages.delete(input.cursor);
     } else {
-      const rows = await this.web.search(input.query);
+      const rows = await this.web.search(input.query, consent);
       if (!this.web.allowed()) throw Error("Acesso Web revogado.");
       items = rows.map(r => ({
         id: "yt-" + r.id, type: "link", mode: "reference", title: r.title, artist: r.artist,
@@ -578,20 +579,20 @@ export class MediaLibrary {
   private transfer?: { operation: string; sourceId: string; controller: AbortController; result: Promise<MediaReply> };
   cancelAcquisition() { this.transfer?.controller.abort(); }
 
-  private acquire(sourceId: string, operation: string) {
+  private acquire(sourceId: string, operation: string, consent?: RunMediaConsent) {
     if (this.transfer) {
       if (this.transfer.operation === operation && this.transfer.sourceId === sourceId) return this.transfer.result;
       throw Error("Já existe um download em andamento.");
     }
     const controller = new AbortController();
-    const result = this.acquireOnce(sourceId, operation, controller.signal).finally(() => {
+    const result = this.acquireOnce(sourceId, operation, controller.signal, consent).finally(() => {
       this.transfer = undefined;
     });
     this.transfer = {operation, sourceId, controller, result};
     return result;
   }
 
-  private async acquireOnce(sourceId: string, operation: string, signal: AbortSignal): Promise<MediaReply> {
+  private async acquireOnce(sourceId: string, operation: string, signal: AbortSignal, consent?: RunMediaConsent): Promise<MediaReply> {
     const prior = this.db.prepare("SELECT result FROM operations WHERE id=?").get(operation);
     if (prior) {
       const reply = JSON.parse(String(prior.result));
@@ -622,7 +623,7 @@ export class MediaLibrary {
     let created: string | undefined;
     try {
       signal.throwIfAborted();
-      await confirm({...source}, directory, signal);
+      await confirm({...source}, directory, signal, consent);
       signal.throwIfAborted();
       const file = path.join(directory, "audio.mp3");
       const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -694,14 +695,15 @@ export class MediaLibrary {
     operation: string,
     manual = false,
     send: (queue: Queue) => Promise<boolean> = async () => false,
+    consent?: RunMediaConsent,
   ): Promise<MediaReply> {
     if (!Object.hasOwn(mediaTools, name)) throw Error("Ferramenta inválida.");
     const parsed = mediaTools[name].parse(input);
     if (name === "media_acquire")
-      return this.acquire(mediaTools.media_acquire.parse(parsed).sourceId, operation);
+      return this.acquire(mediaTools.media_acquire.parse(parsed).sourceId, operation, manual ? undefined : consent);
     // Network searches do not hold the writer queue or delay pause/stop.
     if (name === "media_search" && "source" in parsed && parsed.source === "youtube")
-      return this.youtube(parsed);
+      return this.youtube(parsed, manual ? undefined : consent);
     const task = this.tail.then(async () => {
       const read = mediaRead(name, parsed);
       this.deleteExpired();

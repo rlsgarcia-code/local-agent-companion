@@ -439,6 +439,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           if(!read && (approvalDenied || (effect && declinedOperations.has(effect)))) return failure({ok:false,error:"Ação não autorizada."});
           if(!read && options.mode==="review"){
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
+              ...(name === "media_acquire" ? { mediaOperation: name } : {}),
               title:mediaLabels[name],detail:JSON.stringify(input).slice(0,600),confirmLabel:"Permitir"}, effect);
             if(decision!==true)return failure({ok:false,decision}, "Ação não autorizada.");
           }

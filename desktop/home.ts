@@ -7,6 +7,7 @@ import { ConsentDeclined, MissingInputError, MediaLibrary, overlaps, type Queue 
 import { AcquisitionError, downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
 import { BrowserBusyError, TransientReadError, MediaBrowser } from "./media-browser";
 import { checkHomebrew, inspectAudio, releaseNumber } from "./media-diagnostics";
+import { mediaButtons, RunMediaConsent } from "./media-consent";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
@@ -50,6 +51,23 @@ export async function initHome(
     const { allowedDomains } = store.mediaPolicy().webResearch;
     return !allowedDomains.length || allowedDomains.includes("youtube.com") || allowedDomains.includes("www.youtube.com");
   };
+  let permissions: RunMediaConsent | undefined;
+  const grants = () => permissions?.active ? permissions.snapshot() : { search: 0, audio: 0 };
+  const notifyGrants = () => {
+    const owner = window();
+    if (owner && !owner.isDestroyed()) owner.webContents.send("home:permissions", grants());
+  };
+  runtime.createMediaConsent = threadId => {
+    permissions?.close();
+    const owner = window();
+    if (!owner || store.mediaPolicy().workspacePath !== home) return;
+    permissions = new RunMediaConsent(() => {
+      const policy = store.mediaPolicy();
+      return window() === owner && !owner.isDestroyed() && policy.workspacePath === home &&
+        policy.activeThreadId === threadId && allowed();
+    }, notifyGrants);
+    return permissions;
+  };
   let importing: AbortController | undefined;
   let downloading = false;
   const library = new MediaLibrary(root, {
@@ -68,49 +86,52 @@ export async function initHome(
         before.activeThreadId === current.activeThreadId && before.workspacePath === current.workspacePath &&
         (!before.webResearch.enabled || current.webResearch.enabled);
     },
-    acquire: async (source, directory, cancel) => {
+    acquire: async (source, directory, cancel, consent) => {
       const owner = window();
       if (!owner || importing) throw Error("Abra a biblioteca e aguarde a importação atual.");
       const before = store.mediaPolicy();
       const permitted = () => {
         const current = store.mediaPolicy();
-        return !owner.isDestroyed() && owner === window() && allowed() &&
+        return (!consent || consent.active) && !owner.isDestroyed() && owner === window() && allowed() &&
           current.activeThreadId === before.activeThreadId && current.workspacePath === before.workspacePath &&
           (!before.webResearch.enabled || current.webResearch.enabled);
       };
-      const signal = AbortSignal.any([cancel, AbortSignal.timeout(300_000)]);
+      const signal = AbortSignal.any([cancel, AbortSignal.timeout(300_000), ...(consent ? [consent.signal] : [])]);
       const watch = setInterval(() => { if (!permitted()) library.cancelAcquisition(); }, 250);
       const progress = (value: string) => {
         if (permitted()) owner.webContents.send("home:progress", value);
       };
       try {
         if (!permitted() || signal.aborted) throw Error("Download indisponível.");
-        const answer = await dialog.showMessageBox(owner, {
+        const ask = () => dialog.showMessageBox(owner, {
           type:"question", title:"Áudio autorizado", message:"Baixar uma cópia de áudio para a Home?",
           detail: [source.title,source.artist,sourceURL(source.id),"",
-            "O yt-dlp acessará o YouTube e seus servidores de mídia sem login. O áudio ficará nesta instalação."].join("\n"),
-          checkboxLabel:"Tenho direito de baixar e guardar este áudio", checkboxChecked:false,
-          buttons:["Baixar áudio","Cancelar"], cancelId:1, defaultId:1, noLink:true, signal,
+            "O yt-dlp acessará o YouTube sem login e salvará o áudio nesta instalação.",
+            ...(consent ? ["O limite inclui esta cópia. O lote autoriza os próximos downloads do agente sem nova revisão. Revogue na Biblioteca."] : [])].join("\n"),
+          checkboxLabel:consent ? "Tenho direito de baixar e guardar todos os áudios que estou autorizando" :
+            "Tenho direito de baixar e guardar este áudio", checkboxChecked:false,
+          buttons:mediaButtons("audio", !!consent), cancelId:1, defaultId:1, noLink:true, signal,
         });
+        if (consent) await consent.authorize("audio", ask, () => !signal.aborted && permitted());
+        else requireAudioConsent(await ask());
         signal.throwIfAborted();
-        requireAudioConsent(answer);
         if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
         await downloadAudio(source.id,directory,signal,progress);
         if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
       } catch (error) {
-        if (signal.aborted) throw Error(cancel.aborted ? "Download cancelado." : "Tempo limite do download excedido.");
+        if (signal.aborted) throw Error(cancel.aborted || consent?.signal.aborted ? "Download cancelado." : "Tempo limite do download excedido.");
         throw error;
       } finally { clearInterval(watch); }
     },
-    search: async query => {
+    search: async (query, consent) => {
       const owner = window();
       if (!owner) throw Error("Abra a janela do Companion para pesquisar.");
       const before = store.mediaPolicy();
       return browser.search(owner, query, () => {
         const current = store.mediaPolicy();
         return current.activeThreadId === before.activeThreadId && current.workspacePath === before.workspacePath &&
-          (!before.webResearch.enabled || current.webResearch.enabled) && allowed();
-      });
+          (!before.webResearch.enabled || current.webResearch.enabled) && allowed() && (!consent || consent.active);
+      }, consent);
     },
   });
   const pending = new Map<string, (ok: boolean) => void>();
@@ -138,6 +159,7 @@ export async function initHome(
     input: unknown,
     id: string,
     manual: boolean,
+    consent?: RunMediaConsent,
   ): Promise<MediaReply> => {
     const track = tool === "media_acquire" && !downloading;
     if (track) {
@@ -146,7 +168,7 @@ export async function initHome(
     }
     let result: MediaReply;
     try {
-      result = await library.invoke(tool, input, id, manual, send);
+      result = await library.invoke(tool, input, id, manual, send, consent);
     } finally {
       if (track) {
         downloading = false;
@@ -160,10 +182,10 @@ export async function initHome(
       changed();
     return result;
   };
-  const mediaHost: NonNullable<typeof runtime.mediaHost> = async (payload, id) => {
+  const mediaHost: NonNullable<typeof runtime.mediaHost> = async (payload, id, consent) => {
     const p = payload as { tool: MediaTool; input: unknown };
     try {
-      return await invoke(p.tool, p.input, id, false);
+      return await invoke(p.tool, p.input, id, false, consent);
     } catch (e) {
       return { ok: false, ...(e instanceof BrowserBusyError ? { code: "busy_before_dispatch" as const } :
           e instanceof TransientReadError ? { code: "transient_read" as const } :
@@ -201,6 +223,11 @@ export async function initHome(
     };
     const id = String(args.id ?? "");
     switch (operation) {
+      case "permissions":
+        return grants();
+      case "revoke-permissions":
+        permissions?.revoke();
+        return;
       case "audio-check": {
         const local = await inspectAudio();
         fresh();
@@ -260,6 +287,7 @@ export async function initHome(
         return runtime.editPersonalMemory(edit);
       }
       case "cancel-import":
+        if (downloading) permissions?.revoke();
         importing?.abort();
         library.cancelAcquisition();
         return;
@@ -334,8 +362,9 @@ export async function initHome(
   return {
     home,
     check,
-    cancelSearch() { library.cancelAcquisition(); browser.cancel(); library.clearSearch(); },
+    cancelSearch() { permissions?.revoke(); library.cancelAcquisition(); browser.cancel(); library.clearSearch(); },
     resetPlayer() {
+      permissions?.close();
       library.cancelAcquisition();
       browser.cancel();
       library.clearSearch();

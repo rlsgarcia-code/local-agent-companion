@@ -444,6 +444,8 @@ export type DesktopEvent =
 export type ApprovalRequest = {
   id: string;
   kind: "file" | "command";
+  /** Host may reuse explicit run consent only for this operation. Omitted by older engines. */
+  mediaOperation?: "media_acquire";
   /** Structured effect scope. Optional while protocol 1.0 engines remain supported. */
   scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read" | "browser-interaction" | "browser-submit" | "media-library";
   risk?: "standard" | "network" | "destructive" | "sensitive";

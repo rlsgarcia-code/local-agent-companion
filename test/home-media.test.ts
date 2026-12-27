@@ -682,12 +682,13 @@ for (const agentRuntime of ["standard", "deep"])
           const waiting = (await api("host.poll")) as {
             id: string;
             kind: string;
-            payload: { tool: string; input: { source?:string } };
+            payload: { tool: string; input: { source?:string }; mediaOperation?: string };
           }[];
           if (batch) assert.ok(waiting.length <= 1);
           for (const w of waiting) {
             if (w.kind === "approval") {
               approvals++;
+              assert.equal(w.payload.mediaOperation, audio && approvals === 1 ? "media_acquire" : undefined);
               await api("approvals.respond", { id: w.id, value: action !== "decline" && !(refusedPlay && approvals===2) });
               continue;
             }
@@ -1078,4 +1079,39 @@ test("failed receipt rolls back both playlist and new references", async t => {
     db.exec("DROP TRIGGER refuse");
     assert.equal((await lib.invoke("media_collection",input,"save")).ok,true);
   } finally { db.close(); lib.close(); }
+});
+
+test("agent batches do not authorize manual actions or count redeliveries and existing copies", async t => {
+  const { RunMediaConsent } = await import("../desktop/media-consent");
+  const dir = await fixture(t);
+  await mkdir(path.join(dir, "media"));
+  const run = new RunMediaConsent(() => true, () => {});
+  let prompts = 0, manual = 0;
+  const ask = async () => { prompts++; return { response:2, checkboxChecked:true }; };
+  const lib = new MediaLibrary(dir, {
+    allowed: () => true,
+    search: async (_, grant) => {
+      if (grant) await grant.authorize("search", ask, () => true);
+      else manual++;
+      return references(["a","b","c"].map(id => ({href:"/watch?v=0123456789"+id,title:"test "+id})));
+    },
+    acquire: async (source, folder, _signal, grant) => {
+      if (grant) await grant.authorize("audio", ask, () => true);
+      else manual++;
+      await writeFile(path.join(folder,"audio.mp3"), Buffer.concat([Buffer.from("ID3"+source.id),Buffer.alloc(1024)]));
+    },
+  });
+  try {
+    for (const id of ["a","b","c"]) {
+      const byHand = id === "c";
+      await lib.invoke("media_search", {source:"youtube",query:"s"+id}, "s"+id, byHand, undefined, run);
+      const copy = (key:string) => lib.invoke("media_acquire", {sourceId:"yt-0123456789"+id}, key, byHand, undefined, run);
+      await copy(id);
+      await copy(id);
+      await copy(id+"-cached");
+    }
+    assert.equal(prompts, 2);
+    assert.equal(manual, 2);
+    assert.deepEqual(run.snapshot(), { search:3, audio:3 });
+  } finally { lib.close(); }
 });

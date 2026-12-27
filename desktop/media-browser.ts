@@ -1,20 +1,21 @@
+import { mediaButtons, type RunMediaConsent } from "./media-consent";
 import { BrowserWindow, dialog, session } from "electron";
 import { transientNavigationFailure, navigationFailure, readResults, references, resultsURL, searchResource, type VideoReference } from "./youtube-results";
 
 export class TransientReadError extends Error {}
 export class BrowserBusyError extends Error {}
 
-// Separate from tabs with a login or form control. A grant covers one public search only.
+// Separate from tabs with a login or form control. Only the host can grant additional searches in the same run.
 export class MediaBrowser {
   private pending?: AbortController;
   cancel() { this.pending?.abort(); }
 
-  async search(owner: BrowserWindow, query: string, permitted: () => boolean): Promise<VideoReference[]> {
+  async search(owner: BrowserWindow, query: string, permitted: () => boolean, consent?: RunMediaConsent): Promise<VideoReference[]> {
     if (this.pending) throw new BrowserBusyError("Já há uma pesquisa do YouTube em andamento.");
     const target = resultsURL(query);
     const controller = new AbortController();
     this.pending = controller;
-    const { signal } = controller;
+    const signal = consent ? AbortSignal.any([controller.signal, consent.signal]) : controller.signal;
     let view: BrowserWindow | undefined;
     let timer: NodeJS.Timeout | undefined;
     const active = () => {
@@ -23,14 +24,16 @@ export class MediaBrowser {
     };
     try {
       active();
-      const answer = await dialog.showMessageBox(owner, {
+      const ask = () => dialog.showMessageBox(owner, {
         type: "question", title: "Biblioteca de mídia",
         message: "Pesquisar no YouTube pelo navegador?",
-        detail: "Enviar para www.youtube.com apenas esta consulta de pesquisa?\n\n" + query +
-          "\n\nO Companion lerá títulos, canais e links públicos em uma janela isolada. A permissão vale só para esta busca.",
-        buttons: ["Pesquisar uma vez", "Cancelar"], cancelId: 1, defaultId: 1, signal,
+        detail: "Enviar para www.youtube.com a consulta abaixo?\n\n" + query +
+          "\n\nO Companion lerá títulos, canais e links públicos em uma janela isolada." +
+          (consent ? " O limite inclui esta busca. As próximas consultas do agente irão ao YouTube sem nova confirmação. Downloads exigem autorização separada." : ""),
+        buttons: mediaButtons("search", !!consent), cancelId: 1, defaultId: 1, noLink: true, signal,
       });
-      if (answer.response !== 0) throw Error("Pesquisa no YouTube cancelada.");
+      if (consent) await consent.authorize("search", ask, () => !signal.aborted && !owner.isDestroyed() && permitted());
+      else if ((await ask()).response !== 0) throw Error("Pesquisa no YouTube cancelada.");
       active();
       const isolated = session.fromPartition("companion-public-video-search", {cache:false});
       await isolated.clearStorageData();

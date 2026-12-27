@@ -40,7 +40,7 @@ Para excluir um arquivo gerenciado, retire-o da fila e selecione Apagar cópia.
 Remover apenas desfaz o cadastro e pode deixar a cópia em disco.
 
 Em Biblioteca → YouTube, digite a consulta e escolha **Pesquisar uma vez**.
-Também é possível pedir ao agente que encontre gravações ou vídeos. A confirmação
+Também é possível pedir ao agente que encontre gravações ou vídeos. A primeira confirmação
 mostra a consulta antes de sair do computador. Só vale para www.youtube.com e
 não ativa a pesquisa geral nem o controle das abas. A lista de domínios segue
 valendo. O navegador abre uma janela isolada e lê os títulos, canais, durações
@@ -48,16 +48,39 @@ e links públicos exibidos. Não exige chave. Guardar salva referências.
 Metadados temporários expiram em 30 dias e são descartados ao iniciar ou
 consultar o catálogo. A cópia local é independente da referência.
 
+### Permissões do agente nesta execução
+
+Cada pesquisa pública e cada download autorizado têm escopos independentes.
+Na primeira janela de cada tipo, mantenha a opção de uma vez ou escolha
+**Até 5 nesta execução** ou **Todas nesta execução**. O limite de cinco
+inclui a ação atual. A sexta volta a pedir confirmação. A escolha cobre
+qualquer consulta ou áudio do YouTube solicitado pelo agente nessa execução.
+Ações manuais da Biblioteca continuam individuais.
+
+O painel **Biblioteca** mostra as permissões e o saldo do lote. **Revogar**
+volta a pedir autorização para as próximas ações dos dois tipos. Para
+interromper uma transferência já iniciada, use **Cancelar download**.
+A autorização só existe na memória da janela, vinculada à execução e conversa
+na Home. Terminar, interromper, fechar a janela ou iniciar a recuperação após
+reiniciar descarta as permissões. A reconexão à mesma execução observada pela
+janela mantém o saldo. Reentregar um recibo ou reutilizar uma cópia local
+não consome o limite. Uma tentativa de transferência pode consumi-lo mesmo
+se a fonte recusar a operação.
+
 ### Baixar e ouvir áudio autorizado
 
 Na **Home**, peça ao agente padrão ou Deep que pesquise uma gravação sua,
 baixe o áudio autorizado e toque a cópia. Também é possível escolher **Baixar
 áudio** ou **Baixar e ouvir** em um resultado do YouTube ou em uma referência
 guardada. Confira o título, o canal e o endereço na janela nativa. Marque a
-confirmação de que você tem direito de baixar e guardar o áudio e clique em
-**Baixar áudio**. Essa confirmação é separada da aprovação da ação em Revisar.
-Nem a aprovação automática nem o modelo podem marcar a caixa pelo usuário.
-A consulta sozinha não inicia uma transferência.
+confirmação dos direitos sobre todos os áudios autorizados. Para uma única
+cópia clique em **Baixar áudio**. Em **Revisar**, a primeira ação passa
+também pela revisão. Um lote confirmado cobre as próximas revisões de
+aquisição e preserva as de reprodução, playlists e demais operações.
+O campo opcional `ApprovalRequest.mediaOperation` identifica a aquisição no
+motor. Sem esse campo o desktop mantém a revisão individual. Só a caixa
+nativa marcada pelo usuário permite um lote de downloads. Pesquisar ou
+ativar **Approve for me** não concede esse direito.
 
 Cada transferência aceita um vídeo público por vez, sem login, cookies, listas,
 transmissões ao vivo ou componentes remotos de execução. O limite é de uma
@@ -109,7 +132,7 @@ A interpretação e a revisão de evidências distinguem media_read das alteraç
 media_effect e dos testes independentes. Critérios extras de uma resposta
 escrita não autorizam comandos. A ponte da Home mantém seus recibos e escopo.
 A pesquisa não usa abas com login, perfil pessoal, reprodução ou downloads.
-O desktop pede consentimento para cada consulta e respeita os domínios
+O desktop pede consentimento para consultas sem permissão vigente e respeita os domínios
 permitidos. Cancelamento, desafio ou indisponibilidade não contam como leitura.
 Não há migração de credenciais. Chaves antigas permanecem inativas no disco.
 

@@ -241,3 +241,41 @@ test("reconnection preserves a restarted run and skips automatic inference until
   assert.deepEqual(completed, ["Resumed"]);
   assert.equal(admissions, 1);
 });
+
+test("media consent belongs to a single observation, including on the same conversation after failure", async () => {
+  const { RunMediaConsent } = await import("../desktop/media-consent");
+  let reviews = 0, runs = 0;
+  const grants: InstanceType<typeof RunMediaConsent>[] = [];
+  const { runtime, options } = fixture({
+    waitForRun: async (_id: string, _session: string, _event: unknown, handle: (r: unknown) => Promise<unknown>) => {
+      const approval = { kind:"file", risk:"standard", scope:"media-library", mediaOperation:"media_acquire" };
+      const ask = (id: string, payload: unknown) => handle({ id, kind:"approval", payload });
+      assert.equal(await ask("first", approval), false);
+      if (++runs === 1) {
+        await handle({ id:"host", kind:"tool", payload:{ operation:"media", tool:"media_acquire" } });
+        assert.equal(await ask("second", approval), true);
+        assert.equal(await ask("other", {...approval, mediaOperation:undefined}), false);
+        throw Error("fixture failure");
+      }
+      return { ...run, state:"completed", result:{ message:{id:"assistant",text:"Done"}, changes:[] } };
+    },
+  });
+  options.callbacks.approval = async () => { reviews++; return false; };
+  runtime.createMediaConsent = threadId => {
+    assert.equal(threadId, options.thread.id);
+    const grant = new RunMediaConsent(() => true, () => {});
+    grants.push(grant);
+    return grant;
+  };
+  runtime.mediaHost = async (_, _id, grant) => {
+    assert.ok(grant);
+    await grant.authorize("audio", async () => ({ response:3, checkboxChecked:true }), () => true);
+    return { ok:true, data:{} };
+  };
+  await assert.rejects(runtime.run(options), /fixture failure/);
+  assert.equal(grants[0]?.active, false);
+  await runtime.run(options);
+  assert.notEqual(grants[0], grants[1]);
+  assert.equal(grants[1]?.active, false);
+  assert.equal(reviews, 3);
+});

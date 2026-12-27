@@ -37,6 +37,8 @@ import type {
   WorkMemoryCorrect, WorkMemoryQuery, WorkMemoryRemove,
 } from "./contracts";
 
+import type { RunMediaConsent } from "./media-consent";
+
 type RuntimeOptions = DesktopRuntimeRunOptions;
 
 export class DesktopRunPaused extends Error {
@@ -106,7 +108,8 @@ export class OllamaDesktopRuntime {
   private homeSecret?:string;
   private environmentClients = new WeakSet<AgentClient>();
   private audioClients = new WeakSet<AgentClient>();
-  mediaHost?: (payload:unknown, id:string)=>Promise<MediaReply>;
+  mediaHost?: (payload:unknown, id:string, consent?:RunMediaConsent)=>Promise<MediaReply>;
+  createMediaConsent?: (threadId: string) => RunMediaConsent | undefined;
   async initializeHome(secret:string) {
     const client=await this.connect();
     if(!(await client.call<{capabilities:string[]}>("engine.info")).capabilities.includes(homeCapability))return;
@@ -475,7 +478,7 @@ export class OllamaDesktopRuntime {
       }
       this.active = { id: run.id, client };
       if (this.cancelRequested) await client.call("runs.cancel", { id: run.id });
-      const result = await this.observe(client, run, session.id, callbacks, openPreview, browserAction);
+      const result = await this.observe(client, run, session.id, options.thread.id, callbacks, openPreview, browserAction);
       if (["awaiting_host", "awaiting_credentials", "awaiting_reconciliation"].includes(result.state))
         throw new DesktopRunPaused(result.state);
       if (result.state !== "completed" && !(result.state === "failed" && (result.result as { message?: unknown } | undefined)?.message))
@@ -491,15 +494,18 @@ export class OllamaDesktopRuntime {
     }
   }
   private observe(
-    client: AgentClient, run: Run, sessionId: string,
+    client: AgentClient, run: Run, sessionId: string, threadId: string,
     callbacks: RuntimeOptions["callbacks"], openPreview: RuntimeOptions["openPreview"], browserAction?: RuntimeOptions["browserAction"],
   ): Promise<Run> {
     this.setState(run.state);
-    return this.observeWithReconnect(client, run, sessionId, callbacks, openPreview, browserAction);
+    const consent = this.createMediaConsent?.(threadId);
+    return this.observeWithReconnect(client, run, sessionId, callbacks, openPreview, browserAction, consent)
+      .finally(() => consent?.close());
   }
   private async observeWithReconnect(
     client: AgentClient, run: Run, sessionId: string,
     callbacks: RuntimeOptions["callbacks"], openPreview: RuntimeOptions["openPreview"], browserAction?: RuntimeOptions["browserAction"],
+    consent?: RunMediaConsent,
   ): Promise<Run> {
     let cursor = 0;
     const hostResponses: HostResponses = new Map();
@@ -535,13 +541,14 @@ export class OllamaDesktopRuntime {
             callbacks.activity(event.data as DesktopActivity);
         },
         async (request) => {
-          if (request.kind === "approval")
-            return callbacks.approval(
-              { ...(request.payload as Parameters<typeof callbacks.approval>[0]), id: request.id },
-            );
+          if (request.kind === "approval") {
+            const approval = { ...(request.payload as Parameters<typeof callbacks.approval>[0]), id: request.id };
+            if (consent?.coversReview(approval)) return true;
+            return callbacks.approval(approval);
+          }
           const preview = request.payload as { operation: string; url: string };
           if(preview.operation==="media" && this.mediaHost)
-            return this.mediaHost(request.payload,request.id);
+            return this.mediaHost(request.payload,request.id,consent);
           if (preview.operation === "preview") {
             try {
               await openPreview(preview.url);
@@ -603,7 +610,7 @@ export class OllamaDesktopRuntime {
           this.active = { id: run.id, client };
           if (run.state === "awaiting_host" || run.state === "awaiting_approval" || run.state === "awaiting_credentials")
             await client.call("runs.resume", { id: run.id });
-          const result = await this.observe(client, run, session.id, projection.callbacks, projection.openPreview, projection.browserAction);
+          const result = await this.observe(client, run, session.id, description.threadId, projection.callbacks, projection.openPreview, projection.browserAction);
           if (result.state === "completed" || result.state === "failed" && (result.result as { message?: unknown } | undefined)?.message)
             await projection.complete(result.result as { message: DesktopMessage; changes: DesktopChange[] });
           else if (terminalStates.has(result.state)) await projection.complete({ message: {

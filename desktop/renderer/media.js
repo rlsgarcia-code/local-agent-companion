@@ -515,6 +515,16 @@ export function libraryPanel(open, report, discuss) {
       void saveTime().catch(fail);
     }
   };
+  function renderPermissions({ search, audio }) {
+    const box = $("home-permissions");
+    const parts = [];
+    if (search) parts.push(search === "all" ? "Todas as pesquisas" : "Pesquisas restantes · " + search);
+    if (audio) parts.push(audio === "all" ? "Todos os downloads" : "Downloads restantes · " + audio);
+    box.querySelector("span").textContent = ["YouTube · Nesta execução", ...parts].join("\n");
+    box.classList.toggle("hidden", !parts.length);
+  }
+  window.companion.onMediaPermissions?.(renderPermissions);
+  click("home-revoke", () => request("revoke-permissions"));
   window.companion.onHomeTransfer?.((active) => {
     $("home-cancel").hidden = !active;
     $("home-cancel").textContent = active ? "Cancelar download" : "Cancelar importação";
@@ -647,6 +657,7 @@ export function libraryPanel(open, report, discuss) {
       visible = next;
       panel.classList.toggle("hidden", !visible);
       $("home-mini").classList.toggle("hidden", !queue?.ids.length || visible);
+      if (visible) void request("permissions").then(renderPermissions).catch(fail);
       if (visible && source.value === "library") void load().catch(fail);
       if (!visible) generation++;
     },

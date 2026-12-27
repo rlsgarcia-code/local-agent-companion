@@ -797,6 +797,8 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 #home-library #home-import,#home-form button:last-child {background:var(--accent);color:white}
 #home-library summary,#home-library small,#home-status,.personal-detail small {color:var(--muted);font-size:11px}
 #home-library small,#home-options label {display:block;margin:4px 0}
+#home-permissions {background:var(--accent-soft);padding:7px 9px;border-radius:8px;font-size:11px;line-height:1.5}
+#home-permissions span {flex:1;white-space:pre-line}
 #audio-report {margin:8px 0;line-height:1.5;overflow-wrap:anywhere}
 #audio-diagnostics .home-row {flex-wrap:wrap}
 #audio-help code {display:block;user-select:text;overflow-wrap:anywhere;color:var(--text)}
