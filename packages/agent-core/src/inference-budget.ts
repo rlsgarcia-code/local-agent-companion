@@ -14,10 +14,15 @@ export class InferenceBudgetCallback extends BaseCallbackHandler {
   name = "local_inference_budget";
   raiseError = true;
   awaitHandlers = true;
+  // Some inference SDKs replace the callback exception with a new Error.
+  // Preserve the admission decision on this run's meter, never in a prompt.
+  private rejected = false;
+  get admissionRejected() { return this.rejected; }
   private readonly starts = new Map<string, { start: number; phase: string }>();
   constructor(private readonly budget: InferenceBudgetPort, private readonly phase?: () => string) { super(); }
   private async start(id: string, size?: number) {
-    await this.budget.begin(id, size);
+    try { await this.budget.begin(id, size); }
+    catch (error) { this.rejected = true; throw error; }
     if (this.phase) this.starts.set(id, { start: Date.now(), phase: this.phase() });
   }
   async handleChatModelStart(_model: unknown, messages: unknown, runId: string,_parentRunId?:string,extra?:Record<string,unknown>) { await this.start(runId,modelRequestReservation(messages,extra)); }

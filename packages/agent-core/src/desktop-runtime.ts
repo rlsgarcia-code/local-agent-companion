@@ -1,3 +1,4 @@
+import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
 import {libraryAccess,intrinsicResults,libraryGuide,environmentGroups,environmentRoles} from "./environment-profiles";
 import { contentHash } from "../../contracts/src/identity";
@@ -178,7 +179,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
       : this.controller.signal;
     const modelFailures = new ModelFailureCallback();
     let phase = "interpretation";
-    const callbacks = [modelFailures, ...(options.inferenceBudget ? [new InferenceBudgetCallback(options.inferenceBudget, () => phase)] : [])];
+    const meter = options.inferenceBudget && new InferenceBudgetCallback(options.inferenceBudget, () => phase);
+    const callbacks = [modelFailures, ...(meter ? [meter] : [])];
     const selectedProvider: NonNullable<DesktopRuntimeRunOptions["provider"]> = options.provider ?? {
       kind: "ollama" as const,
       endpoint: "http://127.0.0.1:11434/v1",
@@ -212,6 +214,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
     const webSources = new Set<string>();
     let observedRead = false;
     let approvalDenied = false;
+    let launchDeclined = false;
+    let launchPending = false;
     const declinedOperations = new Set<string>();
     let redirected = false;
     let streamed = "";
@@ -355,6 +359,15 @@ export class OllamaDesktopRuntime extends OllamaModels {
         tracker,
         signal,
         approve,
+        approveLaunch: async request => {
+          if (launchDeclined || launchPending) return false;
+          launchPending = true;
+          try {
+            const answer = await approve(request, "process_launch");
+            if (answer === false) launchDeclined = true;
+            return answer;
+          } finally { launchPending = false; }
+        },
         onRead: () => {
           observedRead = true;
         },
@@ -700,6 +713,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
               && (tool !== "search_text" || data?.content !== "No matches found.");
           })),
         declinedOperations: () => [...declinedOperations],
+        launchDeclined: () => launchDeclined,
         approvalWasDenied: () => approvalDenied || (redirected && !executionEvidence.length && !tracker.finalize().changes.length && !ledger.list().length),
         executionEvidence: () => executionEvidence,
         gameEvidence: () => options.capabilityProfile === "game-production"
@@ -772,7 +786,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         },
       });
       const recoverableToolErrors = createRecoverableDockerToolErrors(signal);
-      const modelRetry = createDesktopModelRetry(signal);
+      const modelRetry = createDesktopModelRetry(signal, meter);
       const modelActivity = createDesktopModelActivityMiddleware(
         { provider: providerName, model: model.model },
         publishActivity,
@@ -1166,6 +1180,7 @@ function createWorkspaceTools(options: {
   mode: DesktopRunMode;
   tracker: ChangeTracker;
   signal: AbortSignal;
+  approveLaunch: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   approve: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   onRead: () => void;
   dockerSandbox: DockerSandboxManager;
@@ -1433,7 +1448,7 @@ function createWorkspaceTools(options: {
           options.workspacePath,
           workingDirectory,
         );
-        const approved = await options.approve({
+        const approved = await options.approveLaunch({
           kind: "command",
           scope: "docker-sandbox",
           risk: policy.level,
@@ -1707,6 +1722,7 @@ export function createDesktopBrowserTools(options: {
 function createNativeProcessTools(options: {
   mode: DesktopRunMode;
   signal: AbortSignal;
+  approveLaunch: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   approve: (request: Omit<ApprovalRequest, "id">) => Promise<ApprovalResponse>;
   openPreview: (url: string) => Promise<void>;
   recordExecutionEvidence: (evidence: TaskExecutionEvidence) => void;
@@ -1758,7 +1774,7 @@ function createNativeProcessTools(options: {
       validateDirectExecutable(input.command);
       const policy = evaluateCommandPolicy(input.command, input.args);
       if (policy.level === "destructive") throw new Error("Destructive commands cannot run as managed applications.");
-      const approved = await options.approve({
+      const approved = await options.approveLaunch({
         kind: "command", scope: "native-process", risk: policy.level,
         title: `Iniciar no Mac · ${input.command}`,
         detail: `${input.nativeFallbackReason ? `Motivo do fallback nativo: ${input.nativeFallbackReason}\n` : ""}Comando: ${input.command} ${input.args.join(" ")}\nDiretório: ${input.cwd ?? "."}`,
@@ -1853,14 +1869,14 @@ export function createRecoverableDockerToolErrors(signal: AbortSignal) {
   });
 }
 
-export function createDesktopModelRetry(signal?: AbortSignal) {
+export function createDesktopModelRetry(signal?: AbortSignal, meter?: InferenceBudgetCallback) {
   return modelRetryMiddleware({
     maxRetries: 1,
     initialDelayMs: 750,
     maxDelayMs: 2_000,
     jitter: true,
     retryOn: error => {
-      if (signal?.aborted) return false;
+      if (signal?.aborted || meter?.admissionRejected || (error instanceof AgentError && error.code === errors.forbidden)) return false;
       const { status, response } = error as Error & { status?: number; response?: { status?: number } };
       const httpStatus = status ?? response?.status;
       return httpStatus === undefined || httpStatus === 408 || httpStatus === 429 || httpStatus >= 500;

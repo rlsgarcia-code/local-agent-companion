@@ -56,7 +56,16 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
           return {kind:"game-visual-opinion",binding:image.binding,model:selected.alias,opinion,qualityApproved:false,note:"Advisory model opinion, not verified visual, gameplay, audio, license or human acceptance."};
         }));
       }
-      return JSON.stringify(await port.invoke(definition.name, input, callId));
+      const result = await port.invoke(definition.name, input, callId);
+      // The root already receives this exact guide in its system instructions.
+      // Keep the authoritative result intact for other callers and for different guide versions.
+      const outcome = (current.state as { taskContract?: { outcome?: string } }).taskContract?.outcome;
+      if (options.compact && definition.name === "game_studio" &&
+          (outcome === "game_delivery" || outcome === "game_project_change") &&
+          result && typeof result === "object" && "guide" in result && result.guide === profile.guide) {
+        return JSON.stringify({ ...result, guide: "See the identical production guide in your system instructions." });
+      }
+      return JSON.stringify(result);
     }
     catch (error) {
       if (error instanceof AgentError && error.code === errors.reconciliation) interrupt({ kind: "game_tool_reconciliation", callId });

@@ -132,3 +132,16 @@ test("delegate cannot invoke an inactive native or aliased operation", async () 
   await graph.invoke({ messages: [{ role: "user", content: "Test" }] });
   assert.equal(executed, 1);
 });
+
+test("large asset processing schemas are deferred even when the planner selects every group", () => {
+  const catalog = capabilityCatalog(environmentGroups("game-design", ""), new Set(Object.keys(gameAgentSchemas)));
+  const task = { outcome: "game_delivery", groups: [...catalog.ids] };
+  const initial = catalog.active(task, []);
+  for (const name of ["game_create", "game_update_design", "game_write_file", "game_validate", "game_review_image"])
+    assert.ok(catalog.allows(name, initial), name);
+  for (const name of ["game_process_assets", "game_apply_assets", "game_asset_result"]) {
+    assert.equal(catalog.allows(name, initial), false);
+    assert.ok(catalog.allows(name, catalog.active({}, ["asset-processing"])));
+    assert.equal(catalog.allows(name, catalog.active(task, ["assets"])), false);
+  }
+});

@@ -435,6 +435,10 @@ test("web adapter authoring instructions declare a valid pinned manifest and an 
     const guide = adapter.authoringGuide!;
     assert.ok(guide.length < 1500);
     assert.match(guide, /canvas#game/);
+    assert.match(guide, /import "\.\/style\.css".*CSP/);
+    assert.match(guide, /no-input run/);
+    if (adapter.engine === "phaser") assert.match(guide, /type: Phaser\.CANVAS.*Phaser\.AUTO fails/);
+    else assert.doesNotMatch(guide, /Phaser/);
     const manifest = gameWebProjectConfig.parse(JSON.parse(guide.match(/\{"schemaVersion":1,[^}]+\}/)![0]));
     assert.equal(manifest.engineVersion, adapter.toolchain.version.split("+")[0]);
     assert.ok(guide.includes(manifest.entry));

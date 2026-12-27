@@ -8,6 +8,8 @@ export type Group = {
   purpose: string;
   tools: readonly string[];
   initial?: boolean;
+  /** Bind only after a completed discovery call, not from speculative planner choices. */
+  onDemand?: boolean;
   requires?: readonly string[];
   guidance?: string;
   forResults?: readonly string[];
@@ -46,7 +48,7 @@ export function capabilityCatalog(groups: Group[], available: Set<string>) {
       )
       .map((g) => g.id);
     return new Set(
-      [...selected, ...(contract.groups ?? []), ...temporary]
+      [...selected, ...(contract.groups ?? []).filter(id => !all.get(id)?.onDemand), ...temporary]
         .filter((id) => ids.has(id))
         .flatMap((id) => visit(id, [])),
     );

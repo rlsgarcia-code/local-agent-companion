@@ -677,3 +677,20 @@ test("linking an existing game is isolated and cannot replace the target during 
     continueRun(); await done(f.service, run);
   } finally { continueRun(); await f.close(); }
 });
+
+test("compact studio responses keep capabilities and only omit an identical injected guide", async () => {
+  for (const guide of [gameProductionModule.guide, "updated guide"]) {
+    const model = new FakeToolCallingModel({ toolCalls: [[{ name: "game_studio", args: {}, id: "studio" }], []] });
+    const profile = gameProductionProfile({ catalog: GAME_AGENT_TOOLS.filter(t => t.name === "game_studio"),
+      invoke: async () => ({ guide, capabilities: ["test-capability"] }), evidence: () => ({ changes: [], projects: [] }) },
+      { mode: "execute", compact: true, signal: new AbortController().signal, modelForRole: () => model, readTools: [] })!;
+    const contract = createMiddleware({ name: "StudioContract", stateSchema: z.object({ taskContract: taskContractSchema.optional() }),
+      beforeAgent: () => ({ taskContract: taskContractSchema.parse({ outcome: "game_delivery", objective: "Play", reason: "test", requiredEvidence: "none", acceptanceCriteria: [] }) }) });
+    const state = await createAgent({ model, tools: profile.tools, middleware: [contract, ...profile.middleware] })
+      .invoke({ messages: [{role:"user",content:"Create a game"}] });
+    const output = JSON.parse(state.messages.find(m => m.name === "game_studio")!.text);
+    assert.deepEqual(output.capabilities, ["test-capability"]);
+    if (guide === gameProductionModule.guide) assert.match(output.guide, /system instructions/);
+    else assert.equal(output.guide, guide);
+  }
+});

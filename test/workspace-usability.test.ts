@@ -482,8 +482,13 @@ test("Docker evidence ignores sensitive paths and invalidates a regenerated vers
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-for (const verified of [false, true]) test(verified ? "Mac reports the independently verified package and its coverage" :
+for (const scenario of ["missing", "verified", "declined-preview", "required-preview", "rejected-proof"]) test(
+  scenario.includes("preview") || scenario === "rejected-proof" ? "Mac respects launch refusal with independent validation · " + scenario :
+  scenario === "verified" ? "Mac reports the independently verified package and its coverage" :
   "Power BI ZIP survives a pending Windows check without repeated identical verification", async t => {
+  const verified = scenario !== "missing";
+  const decline = verified && scenario !== "verified";
+  let launchPrompts = 0;
   const dir = await mkdtemp(path.join(tmpdir(), "companion-zip-"));
   await writeFile(path.join(dir, "verify.js"), "// fixture");
   const saver = SqliteSaver.fromConnString(":memory:");
@@ -491,6 +496,8 @@ for (const verified of [false, true]) test(verified ? "Mac reports the independe
   const executor = new ScriptedModel([
     new AIMessage({ content: "", tool_calls: [{ name: "run_sandbox_command", args: {
       executable: "node", args: ["build.js"], image: "node:22", network: "none" }, id: "make-zip" }] }),
+    ...(decline ? [new AIMessage({ content: "", tool_calls: [{ name: "start_sandbox_application", args: {
+      executable: "node", args: ["server.js"], image: "node:22", containerPort: 3000 }, id: "declined-launch" }] })] : []),
     ...(verified ? [new AIMessage({ content: "", tool_calls: [{ name: "run_validation", id: "check-zip", args: {
       criterionIds: ["c1"], targets: ["Projeto.zip"], inputs: ["verify.js"], dimension: "integrity",
       image: "node:22", executable: "node", args: ["verify.js", "Projeto.zip"],
@@ -504,13 +511,15 @@ for (const verified of [false, true]) test(verified ? "Mac reports the independe
     invoke: async (messages: BaseMessage[]) => {
       if (name === "task_contract") return { outcome: "plan", objective: "Gerar o pacote", requiredEvidence: "workspace_read" };
       if (name === "workspace_scope_review") return { outcome: "workspace_change", decision: "confirm_workspace_change",
-        objective: "Gerar e validar o pacote", requiredEvidence: "command_success", validationCriteria: verified ? ["c1"] : [], acceptanceCriteria: ["ZIP disponível"] };
+        objective: "Gerar e validar o pacote", requiredEvidence: scenario === "required-preview" ? "live_preview" : "command_success", validationCriteria: verified ? ["c1"] : [], acceptanceCriteria: ["ZIP disponível"] };
       reviews++;
       const evidence = JSON.parse(messages.at(-1)!.text);
       assert.ok(evidence.changedFiles.some((item: { path: string }) => item.path === "Projeto.zip"));
       assert.match(evidence.executionEvidence[0].detail, /41 schemas/);
       if (verified) {
         assert.equal(evidence.validation.status, "passed");
+        if (decline) assert.deepEqual(evidence.declined, ["process_launch"]);
+        if (scenario === "rejected-proof") return { verdict: "satisfied", acceptedChecks: [], reason: "Uncovered" };
         return { verdict: "satisfied", acceptedChecks: [evidence.validation.receipts[0].proof.id], reason: "Local package checked." };
       }
       return { verdict: "needs_work", reason: "Abrir no Power BI Desktop no Windows." };
@@ -529,14 +538,21 @@ for (const verified of [false, true]) test(verified ? "Mac reports the independe
       thread: { id: "powerbi", title: "Pacote", messages: [], createdAt: 1, updatedAt: 1 },
       request: "Gerar e validar o pacote", workspacePath: dir, modelRoles: { executor: "fixture" },
       dockerSandboxEnabled: true, mode: "review", agentRuntime: "standard", assistantMessageId: "answer",
-      contextPages: [], openPreview: async () => {}, callbacks: { approval: async () => true, activity: () => {},
+      contextPages: [], openPreview: async () => {}, callbacks: { approval: async request => { if (request.confirmLabel === "Iniciar sandbox") { launchPrompts++; return false; } return true; }, activity: () => {},
         delta: () => {}, step: () => {}, reset: () => {} },
     });
+    assert.equal(launchPrompts, decline ? 1 : 0);
+    if (scenario === "required-preview" || scenario === "rejected-proof") {
+      assert.equal(result.message.outcome, "blocked");
+      assert.equal(reviews, scenario === "required-preview" ? 0 : 1);
+      assert.equal(executor.calls, 4);
+      return;
+    }
     if (verified) {
       assert.equal(result.message.outcome, "verified");
       assert.match(result.message.text, /Validação local concluída[\s\S]*Projeto.zip[\s\S]*ZIP \(CRC\)/);
       assert.equal(result.message.outputs?.report?.validations?.at(-1)?.proof?.accepted, true);
-      assert.equal(executor.calls, 3);
+      assert.equal(executor.calls, decline ? 4 : 3);
       return;
     }
     assert.match(result.message.text, /Entrega parcial/);
@@ -546,7 +562,7 @@ for (const verified of [false, true]) test(verified ? "Mac reports the independe
     assert.equal(result.message.outcome, "blocked");
     assert.equal(runs, 1);
     assert.equal(reviews, 1);
-    assert.equal(executor.calls, 3);
+    assert.equal(executor.calls, decline ? 4 : 3);
   } finally { await runtime.shutdown(); await rm(dir, { recursive: true, force: true }); }
 });
 

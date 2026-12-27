@@ -122,3 +122,18 @@ vincula fontes, regressão, logs e o novo pacote de desenvolvimento
 Não é aceite das interfaces instaladas, inferência real, composição protegida
 KidOS, cinco plataformas, jogo completo, jogadores reais ou release. O estado
 privado da avaliação Luna anterior permanece independente e não foi retomado.
+
+### Projeção das mensagens de ferramenta na Responses API
+
+No caminho OpenAI com blocos v1, o LangChain pode serializar o mesmo conteúdo
+em `content`, `content_blocks` e `tool_calls`. A reserva de mensagens AIMessage
+com essa proveniência só desconta espelhos quando os blocos correspondem
+integralmente e a sequência de tool calls também coincide. Os argumentos
+são contabilizados como JSON escapado, como na conversão do SDK. As demais
+mensagens e campos continuam na projeção. O teste com transporte simulado
+compara o tamanho com a entrada do próprio SDK e confere que não há mutação.
+
+Os limites de tamanho bruto e projetado valem independentemente. A mudança
+não altera o pedido enviado, histórico, checkpoints, piso de saída, limites
+instalados nem contabilização de chamadas já iniciadas. Uma recusa local
+tipada de autorização não recebe nova tentativa de transporte no desktop.

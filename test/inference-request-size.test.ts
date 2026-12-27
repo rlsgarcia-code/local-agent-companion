@@ -55,3 +55,35 @@ test('size-aware shortage grants the exact needed block, releases known usage an
     const impossible=meter.begin(reg,run.id,'impossible',scopes,3000)!;assert.equal(impossible.budgets[0]!.canContinue,false);
   }finally{store.close();}
 });
+
+test("OpenAI Responses v1 reserves the escaped wire call once while preserving original messages and distinct fields", async () => {
+  const { AIMessage, ToolMessage } = await import("@langchain/core/messages");
+  const { ChatOpenAIResponses } = await import("@langchain/openai");
+  const call = {type:"tool_call" as const, id:"call_a", name:"write", args:{content:'á"\n'.repeat(5000)}};
+  const metadata = {output_version:"v1" as const, model_provider:"openai"};
+  const message = new AIMessage({content:[call], tool_calls:[call], response_metadata:metadata});
+  const messages = [message, new ToolMessage({tool_call_id:"call_a", content:"ok"})];
+  const extra = {invocation_params:{model:"synthetic"}};
+  const before = JSON.stringify({messages:[messages]});
+  const bytes = modelRequestReservation([messages],extra)! - DEFAULT_INFERENCE_TOKEN_RESERVATION;
+  assert.ok(bytes < Buffer.byteLength(before));
+  let wire = "";
+  const model = new ChatOpenAIResponses({model:"synthetic", apiKey:"test", maxRetries:0,
+    configuration:{baseURL:"http://127.0.0.1:1/v1",fetch:async(_url, init)=>{
+      wire=String(init?.body);
+      return new Response(JSON.stringify({id:"resp_1",object:"response",status:"completed",model:"synthetic",
+        output:[{type:"message",id:"msg_1",role:"assistant",content:[{type:"output_text",text:"ok",annotations:[]}]}]}),
+        {headers:{"content-type":"application/json"}});
+    }}});
+  await model.invoke(messages);
+  const input = JSON.parse(wire).input;
+  const calls = input.filter((block:{type:string})=>block.type==="function_call");
+  assert.equal(calls.length,1);
+  assert.deepEqual(JSON.parse(calls[0].arguments),call.args);
+  assert.ok(bytes>=Buffer.byteLength(JSON.stringify(input)));
+  assert.equal(JSON.stringify({messages:[messages]}),before);
+  const other=new AIMessage({content:[call],tool_calls:[call],response_metadata:{...metadata,model_provider:"other"}});
+  for(const item of [other,JSON.parse(JSON.stringify(message))]){
+    assert.equal(modelRequestReservation([item],extra),Buffer.byteLength(JSON.stringify({messages:[item]}))+DEFAULT_INFERENCE_TOKEN_RESERVATION);
+  }
+});

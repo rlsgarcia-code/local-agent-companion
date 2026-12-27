@@ -138,15 +138,19 @@ export function environmentGroups(id: EnvironmentId, guide: string): Group[] {
     },
     {
       id: "assets",
-      purpose: "Inspect or process existing asset files on demand. Omit for procedural graphics or unspecified assets",
+      purpose: "Inspect existing asset files and review images. Omit for procedural graphics or unspecified assets",
       tools: [
         "game_assets",
         "game_libraries",
-        "game_process_assets",
-        "game_apply_assets",
-        "game_asset_result",
         "game_review_image",
       ],
+    },
+    {
+      id: "asset-processing",
+      purpose: "Process source assets and apply results. Discover this group when ready to process files.",
+      onDemand: true,
+      requires: ["assets"],
+      tools: ["game_process_assets", "game_apply_assets", "game_asset_result"],
     },
     {
       id: "playtest",

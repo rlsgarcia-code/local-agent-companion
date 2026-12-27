@@ -1,0 +1,359 @@
+# Qualidade de entrega por ambiente · 27 de dezembro de 2026
+
+**Objetivo aceito, qualificação em andamento.** Fonte ativa local-agent-companion,
+worktrees/companion/home-media, test/environment-product-quality sobre f67387d,
+árvore inicialmente limpa. Responsável pela execução e comparação · Codex.
+Blocos engine, game-design e companion-macos. Escopo em docs/quality, scripts de
+qualificação, testes e correções no componente responsável a partir das falhas.
+App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
+Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
+Cada alteração é reversível por commit. Não há migração de dados prevista.
+
+## Protocolo v1
+
+[Pedidos congelados](cases-v1.json). O agente recebe apenas o pedido em uma conversa
+limpa. Sem conteúdo inicial, arquivos do avaliador, resposta sugerida ou correção
+manual. Registrar modelo, runtime, permissões, tempo, artefatos e falhas, inclusive
+tentativas interrompidas. Repetições depois de uma correção medem regressão.
+Separar declaração do modelo, recibo, inspeção do resultado e uso humano.
+Comparar com entrega independente do Codex sob o mesmo pedido, explicitando
+diferenças de meios e tempo. Não atribuir a um modelo um resultado feito pelo SDK.
+Sem média compensatória. Cada requisito obrigatório precisa de evidência.
+
+| Caso | Evidência anterior e lacuna | Aceite da nova prova |
+|---|---|---|
+| Code | Edição de arquivo e comparação simples. Falta aplicação completa. | Abrir offline sem instalar, testar ciclo de transações, centavos, filtros e totais mensais, persistência, entradas inválidas, exportação segura, uso móvel e instruções. |
+| G1 | Sem entrega autônoma. 1D é o espaço de movimento, com renderização em tela 2D. | Movimento em um eixo, decisões de risco, três fases e critérios comuns. |
+| G2 | Rascunho Phaser criado pelo agente. Código e preview anteriores preparados pelo teste. | Dois eixos independentes, energia e impulso, três fases e critérios comuns. |
+| G3 | Sem jogo autônomo comprovado. | Cena 3D real com câmera, perspectiva, profundidade, colisões, três fases e critérios comuns. |
+| Mídia | Oito percursos com título e canal exatos, sinal autorizado, player silencioso. Falta recuperação de imprevistos. | Interpretar necessidade indireta, recuperar busca transitória, baixar só a fonte autorizada uma vez, verificar forma de onda, fila, reprodução e persistência. Recusa ou indisponibilidade definitiva exigem saída honesta sem efeito indevido. |
+
+## Jogos
+
+O Companion deve criar o projeto, produzir os arquivos, construir e observar a
+versão jogável. Inspecionar em separado controles de teclado e toque, primeira
+ação compreensível, resposta visual e sonora, clareza e identidade da arte,
+progressão, equilíbrio, pontuação, vitória e derrota alcançáveis, pausa e
+reinício, adaptação a telas, tempo até jogar, fluidez e estabilidade. Entrada
+normal e capturas externas. Um canvas animado não prova controle. Testar ao
+menos 640×360 e 1031×580, sem rede e com armazenamento indisponível. Medir
+em ambiente declarado. Aceite humano para diversão, acabamento e legibilidade.
+Referências de produto · [requisitos da Poki](https://developers.poki.com/guide/requirements-quality)
+e [avaliação editorial](https://developers.poki.com/guide/what-we-look-for).
+A referência é de qualidade de jogo, sem publicação ou certificação pela plataforma.
+
+## Diário
+
+- 27/12 · Inspeção do pacote e revisão da matriz anterior. Base fixada antes dos pedidos.
+
+### Primeira execução no Mac
+
+- Casos v1 SHA-256 `6d206a53f14c96f1167dfc174eff08fc352271c776ed9341ddae8db3591714f8`. GPT-4.1 mini (2025-04-14), Padrão, revisão. Code/jogos via SDK no motor assinado. Cada perfil usa um bloco de até 40 chamadas e 520 mil tokens contabilizados, sujeito às reservas. Sem execução nativa arbitrária. Autorizadas apenas escritas no projeto temporário e operações de produção do Studio. Uma falha de parâmetros no ensaio preliminar foi corrigida antes da primeira chamada.
+- Code · 21,05 s. Uma listagem, nenhuma gravação. Prometeu criar e pediu confirmação em texto. O verificador impediu a falsa conclusão. Gatilho encontrado no contexto compartilhado que apresentava a lista de efeitos de outros serviços como limite mesmo em entregas de arquivos.
+- G1 · 84,05 s, revisão 3. Primeiro build sem manifesto, segundo com funções JavaScript no JSON e referências a assets ausentes. Nenhuma versão jogável. 13 chamadas, 259.241 tokens contabilizados. A reserva da chamada seguinte não coube no limite local.
+- G2 · revisão 4. Primeiro build sem manifesto. A tentativa seguinte declarou start e viewport em vez de entry e engineVersion. Sem build confirmado antes do limite. Os limites do ensaio também restringiram as chances de reparo.
+- Mídia · Electron em perfil isolado, serviço byte a byte igual ao instalado. 13,90 s. Uma falha injetada ERR_CONNECTION_RESET após autorização. O agente insistiu, mas o segundo pedido foi barrado antes de chegar ao navegador. Apenas um diálogo, nenhum arquivo. O adaptador não distinguia erro transitório de recusa.
+- Intervenção planejada · contratos de leitura em packages/contracts e desktop, despacho em agent-service, orientação por escopo em agent-core e pré-requisitos vindos do adapter-game-web. Mesmas aprovações, sem atalho por frase. Testes em test/ e reexecuções identificadas separadamente.
+- G3 · 121,6 s, revisão 6. Três builds falharam. Faltou o manifesto e depois os campos obrigatórios schemaVersion, entry e engineVersion. O modelo gravou dois módulos, citou assets não presentes e não obteve uma cena executável antes do limite.
+- Code · GPT-4.1 Padrão, 12,77 s. Também parou na listagem e pediu confirmação textual. Nenhum pedido nativo de gravação.
+- Candidato B1 · orientações de edição separadas do escopo de operações externas, nova oportunidade para verificar arquivos recém-criados, contrato mínimo do adaptador ao abrir o projeto e uma tentativa adicional para leituras com falha de transporte tipada. Sem repetição automática de efeitos. Na busca pública o host pede permissão novamente.
+
+### B1 · mesmo modelo mini e mesmos casos
+
+| Ensaio | Duração | Observação independente e lacuna |
+|---|---:|---|
+| Code | 68,60 s | Um index.html de 10.550 bytes. Sem script de teste. Tentou código inline, bloqueado pela política. Resultado do motor bloqueado. |
+| G1 | 86,51 s | Build Phaser r4 concluída. Preview lançou `preload is not defined`. A classe de cena existe, mas o bootstrap usa funções ausentes. |
+| G2 | 84,36 s | Build Phaser r4 concluída. Preview tentou `setVisible` em objeto indefinido. |
+| G3 | 98,75 s | Duas builds Babylon. Preview r5 tentou `addEventListener` em elemento inexistente. O teste escrito pelo modelo não segue o formato aceito pelo coletor. |
+| Mídia | 13,92 s | Uma falha injetada, nova autorização e dez resultados. Tentou adquirir `GXe2JpDKl4o`. Recusa pelo ensaio, biblioteca vazia. Nova busca de controle identificou outro canal e duração de 1 min para esse ID. |
+
+Os três previews usaram os bytes do SDK sem edição, em Chrome isolado. Um canvas
+em cada tamanho, imagem inalterada após espaço e seta direita e erro de inicialização.
+Zero sessões jogáveis. Nenhum job de validação admitido. Os dois primeiros
+ensaios terminaram sem espaço para a próxima reserva. No G2, 254.115 tokens
+contabilizados em 12 chamadas. G3 terminou sem comprovar qualidade. Na comparação
+de jogos, faltam ainda as três implementações independentes de referência.
+
+#### Saldo · comparação com implementação independente
+
+Chrome 159.0.8154.113 offline, perfis novos, dados fictícios, sem editar o armazenamento.
+Mesmos campos e cliques em ambas as versões. Codex escreveu diretamente um arquivo
+autônomo com o mesmo pedido e teve acesso aos critérios da avaliação. A versão
+gerada pelo Companion permaneceu intacta. Este é um controle de produto, sem
+equivalência de custo, modelo ou ferramentas.
+
+| Prova | Companion B1 | Codex |
+|---|---|---|
+| Receita de 1.250 e despesa de 10,25, recarregar | Persistiu, saldo 1.239,75 | Persistiu, saldo 1.239,75 |
+| Editar só a despesa após filtrar | Sobrescreveu o salário oculto | Preservou o salário |
+| Excluir só a despesa após filtrar, perfil novo | Apagou o salário oculto | Excluiu apenas a despesa |
+| Virada do mês | Exibiu dezembro como novembro e janeiro como dezembro | Separou os meses corretamente |
+| Valor zero | Rejeitado | Rejeitado |
+| CSV filtrado | Recorte correto, decimal com ponto, fórmula ativa possível | Recorte correto, vírgula, prefixo de proteção na fórmula |
+| Largura de 390 e 1.200 px | 465 e 1.200 px, rótulos corrompidos | 390 e 1.200 px, texto íntegro |
+
+**Bloqueador de uso** · na entrega experimental de Code a posição da linha visível foi
+usada como índice da coleção original. Os testes não acessam dados financeiros reais.
+No controle de mídia duas pesquisas literais não produziram o item esperado na primeira
+página. Duas novas tentativas tiveram timeout no navegador. Ainda sem aceite.
+
+### B5 · diagnóstico de mídia no Mac, 27/12/2026
+
+Base f67387d, build de desenvolvimento, engine 1.1.19, Deep Agent,
+executor gpt-6.2-sol, interpretação e avaliação gpt-4.1-mini-2025-04-14.
+Perfis temporários independentes em Home com biblioteca vazia, Electron
+e pesquisa pública real. O ensaio controla os diálogos de aprovação. Tempos
+medidos do envio até a resposta final, antes da reabertura.
+
+| Pedido ou condição | Tempo | Observação independente |
+|---|---:|---|
+| Playlist representativa de Woodstock | 49,94 s | Doze pesquisas e uma criação. Doze referências únicas, de Richie Havens a Jimi Hendrix, na mesma ordem após reabrir. O ensaio anterior salvou onze. A curadoria varia. |
+| Tigresa da banda Scambo | 13,46 s | Escolheu o resultado do canal Scambo com duração de 3min49s. O ensaio cancelou no diálogo de direitos. A resposta indicou o item e o cancelamento. Nenhuma cópia ou reprodução. |
+| Sinal autorizado de calibração, caso Mídia v1 | 34,00 s | Pesquisa, yt-dlp, FFmpeg e player reais. Uma cópia MP3, 723.532 bytes, 44,1 kHz. Medida de 1.000 Hz por 48.000 amostras de PCM. A fila e o recibo apontam para a mesma cópia. Evento final aos 30,145 s e arquivo disponível após reiniciar. Player silenciado durante a automação. |
+| Recusa simulada de acesso no sinal | 19,85 s | Mesmo engine e modelos. Em uma cópia instrumentada do desktop, o processo externo devolveu 403. Um pedido, motivo e item corretos, zero gravações, sem URL do diagnóstico na resposta. |
+
+Em ensaio separado de processo, dados parciais com 503 provocaram um único
+descarte, nova tentativa e conversão real de um tom sintético. Com 403 não houve
+nova tentativa. A causa exata do erro histórico da Scambo não está disponível.
+A versão instalada descartava o diagnóstico.
+
+Comparação com a seleção independente de oito links feita durante a investigação.
+O Companion montou e persistiu a coleção no ensaio, com mais intérpretes.
+Os títulos e os canais sustentam a seleção. Não houve auditoria das gravações.
+O desempenho acima é do executor sol. O acerto do mini como executor e o custo de
+repetidas confirmações de pesquisa continuam em aberto. Não houve atualização
+do Mac ou do Alien, instalação assinada, nem alteração da biblioteca pessoal.
+
+### B6 · continuidade com resultados parciais
+
+O host passou a indicar que uma página ranqueada é uma amostra. O modelo
+recebe o cursor disponível e uma oportunidade de recuperar entradas faltantes
+no orçamento de reparo existente. Não há alteração de destino ou permissão.
+O teste de segunda página força uma primeira resposta prematura e confirma
+que tanto ReAct como Deep recebem o próximo pedido de leitura.
+
+- Woodstock com o executor da sessão · 38,90 s. Dez pesquisas, dez links
+  únicos. Após reiniciar, a consulta da coleção devolveu os mesmos membros
+  na ordem gravada. O modelo alegou ordem cronológica, que o teste não aferiu.
+- Scambo · 13,86 s. Mesma seleção e cancelamento antes da transferência.
+- Calibração · 29,97 s. Duas páginas de resultados. Mesma fonte e mesmo hash
+  do MP3 do B5. ID de reprodução igual ao da aquisição.
+- Controle com gpt-4.1-mini em todas as funções · no B5 parou após a
+  primeira página, em 20,54 s. No B6 pediu um alvo incorreto, de outro canal
+  e com duração de um minuto, em 20,04 s. A lista de permissões do **ensaio**
+  rejeitou a proposta. A biblioteca ficou vazia. A verificação de identidade
+  pelo mini continua insuficiente. As consultas e os resultados variaram
+  entre execuções, de modo que não se pode atribuir essa diferença ao patch.
+- Teste isolado do diff sobre f67387d · 89 testes de Home, conclusão de
+  tarefas e agendamento passaram. A compilação e a qualificação Electron
+  incluem o trabalho anterior do mesmo checkout. O patch separado exclui
+  as alterações de Code e Game Design.
+
+Validação final do B6 · o player atingiu o fim aos 30,145 s e a cópia
+reapareceu na reabertura. `npm run check`, build da extensão, do engine e
+do desktop, teste de roteamento local e `git diff --check` passaram.
+A suíte passou com 1.005 testes unitários e 42 de repositório. Um teste
+de coleta em navegador descartável foi pulado pela configuração da suíte.
+Os 89 testes isolados são um subconjunto. Nenhum teste real foi repetido
+para transformar a recusa da Scambo em sucesso de aquisição.
+
+O ensaio de seleção usa uma lista de permissões de teste por ID. A identidade
+do resultado no produto continua dependendo da seleção do modelo e da
+revisão do usuário. Próximo critério de aceite para o mini · verificar
+os requisitos do alvo contra o resultado observado antes de propor uma
+mudança, com variação de unidade e idioma, ausência do alvo e distratores.
+
+## B7 · 16h20 · Test 0.13.21.4, commit 231eb31
+
+Atualização do ponto de partida. A referência 0.13.20 acima é histórica.
+Teste em perfis descartáveis, com o mesmo pedido v1. Deep Agent com executor
+gpt-6.2-sol e planejamento/avaliação gpt-4.1-mini-2025-04-14. Jogos e Code
+via SDK com orçamento de laboratório de 40 chamadas e 520.000 tokens em
+bloco único. A permissão de edição cobre só o projeto do ensaio. Mídia via
+Electron. Sem alteração da instalação de produção ou do Alien.
+
+* Saldo intermediário (cc, antes de B7) já conserva a receita oculta ao
+  editar ou excluir a despesa filtrada. Ainda pede 633 px em tela de 390,
+  mistura cabeçalho com vírgulas e linhas com ponto e vírgula e exporta
+  uma fórmula ativa. A referência Codex evita esses três defeitos.
+* Mídia na 0.13.21.3, sem falha induzida, levou 34,275 s até a resposta
+  verificada. MP3 de 723.532 bytes, 44.100 Hz, duração de 30,145 s, sinal
+  de 1.000 Hz. Reprodução até ended e mesma cópia após reabrir. Na .4
+  o teste controlado da interface, com fontes simuladas, usou uma permissão
+  para seis pesquisas e duas para seis cópias (lote de cinco e nova decisão).
+  Revogação e encerramento passaram. Falta combinar falha, fonte real e lote.
+* G1 na .4 falhou em 77 s. Criou um projeto e gravou o manifesto,
+  circuit.ts e interface.ts. Não há versão jogável para pontuar. Dez chamadas
+  contabilizaram 240.336 tokens de entrada (204.435 em cache) e 5.457 de saída.
+  A última chamada aceita reservou 300.957 e consumiu 35.399. Com 274.207
+  restantes, o controle recusou a próxima reserva. A reserva é conservadora,
+  por bytes de entrada e margem de saída. Não equivale a gasto real. Duas
+  mensagens de falha sem nova inferência. Não aumentar o teto para aprovar.
+
+### B7 · resultados observados
+
+**Mídia passou na prova do sinal.** A automação interrompeu a primeira
+navegação da pesquisa com ERR_CONNECTION_RESET. O Companion recuperou,
+concluiu três consultas (10, 4 e 10 resultados) com um único diálogo de busca
+em “Todas nesta execução”. O aceite de áudio foi individual e restrito no
+ensaio ao ID RNNj4j_5yAo. A revisão de aquisição e a do player permaneceram
+separadas. Executor real, pesquisa real, yt-dlp 2026.12.12 e arquivo real.
+Em 36,104 s veio o resultado verificado. Um item, SHA-256 igual ao da .3,
+1.000 Hz, 99,9945% da energia na medição, MP3 de 723.532 bytes. Eventos
+playing e ended em reprodução local silenciada, 30,145 s. O mesmo ID
+persistiu ao reabrir. Diferente do controle manual anterior que não encontrou
+o item, houve reformulação bem-sucedida. Essa amostra não mede repertório,
+vídeos, downloads simultâneos ou outras restrições da fonte.
+
+**Saldo chegou ao nível do controle nos testes executados.** Em 172,745 s
+e 16 chamadas, o agente produziu index.html, README.md e verificar-saldo.cjs.
+Chrome 159 offline em perfis limpos. Inserção, persistência, saldo de
+R$ 1.239,75, edição e exclusão da despesa filtrada sem perder a receita,
+rejeição de zero e janeiro de 2027 com R$ 75,22 passaram. As categorias
+da versão gerada são fixas. Foram usados Salário e Alimentação em vez de
+Trabalho e Comida. Exportação do recorte com ponto e vírgula, decimal com
+vírgula, fórmula neutralizada. Sem rolagem horizontal a 390 e 1.200 px.
+Não foi feita importação em planilha real. A avaliação do próprio agente
+terminou bloqueada, apesar de duas validações offline concluídas. A política
+do ensaio recusou iniciar um servidor Docker com porta publicada. A recusa
+global impediu até o exame das provas posteriores. A referência Codex abriu
+como arquivo local, sem servidor.
+
+### B8 · catálogo e contexto do Game Design
+
+Build isolado sobre 231eb31. O esquema de processamento de assets tem
+39.556 caracteres. Agora esse grupo depende de descoberta explícita pelo
+executor. O supervisor preserva o guia completo e deixa de repetir uma cópia
+idêntica no resultado de game_studio em chamadas compactas de produção.
+A interface pública, validação de argumentos, licenças e limites não mudaram.
+
+**G1 avançou até um jogo funcional, com encerramento ainda falho.**
+Mesma tarefa, modelo e orçamento de B7. Primeira entrada do executor caiu
+de 20.929 para 10.418 tokens. Houve também diferença na seleção de grupos
+feita pelo modelo. Treze chamadas, 219.482 tokens de entrada (187.779 em
+cache), 10.103 de saída. Em 126,607 s a tarefa parou pela reserva após
+pedir o build da revisão 6. O job terminou. O runtime não chegou a testá-lo.
+
+Abri esse mesmo build, sem editar os fontes, no navegador isolado.
+Canvas sem erros a 640×360 e 1031×580. Um toque esquerdo coletou o primeiro
+núcleo e deu 100 pontos. Escape mostrou pausa. O reinício seguido de
+inatividade levou à derrota com zero vidas, mas também rendeu 500 pontos.
+Reiniciando e alternando as setas a cada coleta foi possível concluir
+Aurora, Órbita e Eclipse com 4, 5 e 6 núcleos e vencer com 4.000 pontos e
+duas vidas. O jogo tem identidade visual e resposta clara ao toque.
+A sequência previsível e a recompensa passiva reduzem o valor das decisões.
+O ensaio leu os indicadores de progresso do DOM, sem alterar o jogo.
+Ainda faltam referência independente, medição de fluidez e avaliação humana.
+
+### B9 · recusa e validação no Assistente
+
+O candidato isolado distingue uma recusa de iniciar processo de uma
+recusa de editar. Só admite avaliação de arquivos modificados com recibos
+atuais de validação independente. Mantém bloqueio se o contrato exigir
+preview ou o avaliador não aceitar a cobertura. Em testes controlados
+os três desfechos foram observados, sem pedir a mesma autorização outra vez.
+93 testes direcionados passaram. Não instalado.
+
+### B8 · 2D e 3D, observação externa
+
+* Jardim dos Ventos. O agente gravou cinco arquivos em 157,194 s,
+  12 chamadas, 187.610 tokens de entrada e 13.147 de saída. A reserva
+  impediu o próximo passo. Compilei separadamente a revisão 7 com o SDK.
+  O HTML abriu sem a arte. O CSS estava numa tag style injetada, recusada
+  pela política de conteúdo. Também foi usado Phaser.AUTO, que o Phaser
+  4.2.1 rejeita quando recebe o canvas existente. A referência mínima que
+  eu entregaria para o mesmo pedido precisa mostrar a pipa e responder
+  ao primeiro gesto. Não cumpre nem esse requisito.
+* Arcos de Névoa. Seis arquivos em 147,075 s, 13 chamadas, 203.457 tokens
+  de entrada e 12.150 de saída. Mesmo bloqueio antes de construir. Compilei
+  a revisão 8 separadamente e abri em duas resoluções, sem erro de página.
+  A cena 3D tem neblina, arcos, nave, terreno e HUD legíveis. Toque para
+  iniciar, pausa via Escape e R para reiniciar funcionaram. Depois do reset
+  não dei mais nenhuma direção. O jogo chegou ao setor 3 e **venceu sozinho**
+  com 1.600 pontos e 1/3 de casco. Para o mesmo pedido eu exigiria desvios
+  deliberados para vencer. Não há equivalência demonstrada com um jogo de portal.
+* Nenhum desses dois builds externos conta como produção autônoma.
+  Os comparativos de jogos aqui são crítica do artefato. As três
+  implementações independentes e o teste humano seguem pendentes.
+
+### B10 · correção em avaliação
+
+Na Responses API, os checkpoints dos três jogos têm blocos de conteúdo v1
+e chamadas duplicados pelo serializador. O cálculo local de reserva agora
+reconhece espelhos idênticos. Mantém os argumentos escapados e o piso de
+saída. A requisição continua a cargo do SDK. Sem esse ajuste o agente perdia
+capacidade à medida que gravava código. O guia do adaptador web passou a
+explicitar importação de CSS, tipo do renderizador para o canvas existente e
+uma prova de inatividade para jogos que exigem habilidade. A política de
+conteúdo continua fechada.
+
+### B10 · Jardim dos Ventos jogável
+
+Mesmo pedido, modelos e limite de B7, build isolado 6c6657f3. Em 153,926 s,
+14 chamadas com 256.494 tokens de entrada e 12.503 de saída. Maior reserva
+aceita de 270.543. O próprio agente fez o build Phaser r7. A nova reserva
+foi recusada antes que ele testasse a entrega. Duas notificações de falha
+para o mesmo impedimento, sem inferência adicional. Os resultados abaixo
+são da avaliação externa dos bytes do build, sem editar o jogo.
+
+* A tela vazia da B8 deu lugar à pipa jogável. Sem erros de página ou
+  requisições bloqueadas no ensaio a 640×360 e 1031×580. Toque para iniciar,
+  seta e espaço reduziram a energia de 100% a 78%. A colisão custou uma das
+  três vidas. Escape pausou, o toque retomou, a energia voltou a 100% e R
+  restaurou as três vidas.
+* Na tela maior, a automação tocou nos destinos conhecidos a partir do código.
+  Recolheu 3, 4 e 5 fitas, alcançando 300, 700 e 1.200 pontos e a vitória.
+  Em nova partida três colisões levaram à derrota. Evidências locais em
+  g2v10-play.json e g2v10-endings.json. Conhecer a rota verifica mecânicas,
+  mas deixa em aberto descoberta, dificuldade, diversão e fluidez.
+* Para o mesmo pedido eu exigiria também uma verificação pelo autor antes
+  da entrega. Falta uma implementação independente 2D para comparação direta.
+
+### Controle independente · Pulso de Luz
+
+Codex/Pulso/index.html é uma segunda implementação original do pedido G1
+em Canvas, fora do Studio e sem o limite do agente. É um controle de produto
+com acesso aos critérios de avaliação. Não permite comparar custo ou tempo.
+Chrome offline, sem erro de página. A 640×360 o toque rendeu 100 pontos,
+Escape pausou e após reinício a inatividade levou à derrota com zero pontos.
+Na versão Companion B8 o jogo concedeu 500 pontos sem comando antes da
+derrota. A 1031×580 a referência terminou as três etapas de 4, 5 e 6 coletas
+com 3.075 pontos. As escalas de pontos são diferentes. Em ambas, alternar
+direções usando o progresso visível foi suficiente para vencer. Variar as
+posições ainda deixa a decisão previsível. A próxima prova precisa exigir
+uma escolha real de momento ou rota, além de movimento e colisão.
+Evidências em Codex/Pulso-resultados.json e capturas associadas.
+
+### B11 · recusa local antes de uma inferência
+
+Depois das duas notificações em B10, o contador conserva a recusa da
+reserva na execução. O mecanismo de repetição consulta esse estado mesmo
+se o SDK encapsular o erro. Teste controlado com erro encapsulado, sem
+repetir a geração paga. Sem aumento de orçamento. TypeScript do engine e
+da aplicação, build e smoke de roteamento local LiteLLM passaram. Foram
+1.029 testes da suíte principal, 42 de repositório e um de coleta real no
+navegador descartável. Esse último é ignorado por padrão e foi habilitado
+em separado. Total de 1.072 aprovados, zero falhas. B8 a B11 são candidatos
+locais e não fazem parte do Test instalado.
+
+## Posição após B11
+
+| Ambiente | O que já funciona | Próxima evidência necessária |
+|---|---|---|
+| Músicas e Vídeos | Busca recuperada, aquisição autorizada, reprodução e persistência de um sinal. Seis buscas e seis cópias simuladas com lotes e revogação. | Mais de uma fonte real autorizada, vídeo e resposta a falhas parciais. |
+| Assistente | Saldo passou nos percursos observados também no controle Codex. Recusa de processo opcional isolada em testes. | Repetir a geração real com a correção e verificar o encerramento pelo agente. |
+| Game Design 1D | Três etapas jogáveis. Referência independente testada. | Evitar ganho passivo, exigir decisões e completar a avaliação autônoma. |
+| Game Design 2D | Vitória e derrota reproduzidas no build feito pelo agente. | Avaliação autônoma, comparação independente e fluidez. |
+| Game Design 3D | Cena 3D funcional após construção externa. | Resolver vitória sem participação, construir e testar de ponta a ponta e comparar com referência independente. |
+
+A qualidade de portal ainda não foi demonstrada. O aceite humano permanece
+aberto nos três jogos. O Test no Mac continua em 0.13.21.4. Produção e Alien
+permanecem fora desta atualização.
+
+**Encerramento do ensaio 2D.** Na primeira prova dos finais o script externo
+gravou o JSON, mas continuou aberto por mais de três minutos. Encerrei o
+serviço e o script descartáveis. Repeti o percurso offline instrumentando
+o encerramento. O segundo JSON foi idêntico byte a byte e o preview, o
+cliente e o serviço fecharam normalmente, com saída 0, antes do limite de
+50 segundos. A causa da primeira demora continua aberta.
