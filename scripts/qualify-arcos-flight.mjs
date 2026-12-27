@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 delete process.env.OPENAI_API_KEY;
 const [, , root, variant, ...selected] = process.argv;
-if (!root || !["B16","B29","B29b","B30","B30b","Codex"].includes(variant)) throw Error("Expected evidence directory and B16, B29, B29b, B30, B30b or Codex");
+if (!root || !["B16","B29","B29b","B30","B30b","B31","Codex"].includes(variant)) throw Error("Expected evidence directory and B16, B29, B29b, B30, B30b, B31 or Codex");
 const ref = variant === "Codex";
 const base = path.resolve(root, ref ? "Codex/Arcos" : "Companion/Arcos-" + variant + "/jogar");
 const out = path.resolve(root, "Arcos-voos-" + variant);
@@ -46,7 +46,8 @@ async function fly(name, initial) {
       const visible = el=>!!el?.getClientRects().length;
       const q = sel=>document.querySelector(sel);
       const cells = Array.from(q(ref?"#map":"#grid").children);
-      const sector = q(ref?"#sector":"#sector-kicker");
+      // The smaller label may be a live count of hits. Read the stage name itself.
+      const sector = q("#sector");
       return {end:visible(q(ref?"#overlay":"#panel")),sector:visible(sector)?sector.innerText.split(" · ")[0]:"",
         pilot: cells.findIndex(c=>visible(c)&&(ref?c.innerText==="▲":c.classList.contains("pilot"))),
         goal: cells.findIndex(c=>visible(c)&&c.classList.contains(ref?"goal":"target"))};
@@ -78,7 +79,7 @@ async function fly(name, initial) {
     record.result = ref ? (/Céu\s+livre/i.test(record.text)?"win":/Rota perdida|Fim de voo/i.test(record.text)?"loss":"unknown")
       : await panel.evaluate(el=>el.classList.contains("mode-win")?"win":(el.classList.contains("mode-lose")||el.classList.contains("mode-missed"))?"loss":"unknown");
     record.pass=record.result===(["pilot","touch"].includes(name)?"win":"loss") &&
-      (!follow || record.stages.length>=(name==="coast2"?2:3));
+      (!follow || record.stages.length===(name==="coast2"?2:3));
   } catch(e) {
     record.errors.push(e.message.slice(0,300));
     await shot("error").catch(()=>{});

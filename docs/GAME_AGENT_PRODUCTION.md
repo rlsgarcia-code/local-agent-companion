@@ -399,3 +399,34 @@ efeito ou correspondência inválida sem criar pedido de consentimento. Após
 aprovação repete as verificações dentro da transação de gravação. Se outro
 cliente alterar a revisão durante a decisão, o lote fica sem efeito e exige
 releitura. O pré-processamento não autoriza gravações nem inicia coletores.
+
+### Evidência de uma revisão delimitada
+
+Com a capacidade de produção disponível, o modelo escolhe o nível
+`studioProof` ao interpretar uma mudança em jogo existente
+(`game_project_change`). A escolha depende do que o usuário pediu observar.
+O contrato de execução aceita históricos sem o campo. O nível padrão
+`revision` mantém o requisito anterior de uma mudança salva.
+
+* `build` exige que o serviço confirme a compilação concluída da última
+  revisão, com o mesmo hash de fonte, para cada projeto alterado.
+* `playtest` exige ainda validação desse artefato, ao menos um cenário em
+  execução com entrada, verificações aprovadas e nenhuma falha ou pendência.
+  Inicialização, inspeção estática e formato da receita são insuficientes.
+
+O serviço calcula `GameRevisionCheck` a partir dos recibos da rodada no
+namespace ativo, dos jobs e dos relatórios do coletor. O avaliador recebe
+o resumo. O engine confere a evidência também após o parecer. Uma edição
+posterior invalida o build anterior. O mínimo técnico não demonstra cobertura
+de todos os critérios. O avaliador deve relacionar as observações ao pedido.
+Entregas completas (`game_delivery`) mantêm as exigências de qualidade e de
+aceite humano. Aprovação, recusa e isolamento continuam em vigor.
+
+Os recibos de criação, escrita e edição de arquivos incluem `committedFiles`
+com caminho, tamanho e SHA-256 dos arquivos salvos no lote. `recipeChecks`
+verifica a estrutura do roteiro. Para diagnosticar ou preparar outra edição,
+o modelo pode ler a revisão novamente. Na projeção de contexto, alterações
+já confirmadas por recibos compatíveis podem ter os argumentos de edição
+resumidos quando a economia é de pelo menos 2.048 bytes. A projeção preserva
+o histórico persistido. Se a rodada parar após gravar e antes de obter um
+build, o diagnóstico pode identificar a revisão salva e a verificação pendente.

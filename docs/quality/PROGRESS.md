@@ -1645,3 +1645,92 @@ padrão passou à parte. Total de 1.127. Permanece o aviso de empacotamento de
 limites de inferência. A verificação prévia vale para clientes desse serviço
 de produção de jogos. Os demais ambientes mantêm a avaliação anterior.
 Sem assinatura, instalação no Mac ou no Alien ou publicação.
+
+## B31 · Comprovar o que foi pedido na revisão de um jogo
+
+**Objetivo e aceite.** Game Design e engine, árvore home-media, branch
+test/environment-product-quality, base 86b7840. Repetir a revisão cega de
+Arcos de Névoa. O agente precisa interpretar o pedido de jogar, corrigir,
+compilar, testar a revisão correta e relatar a cobertura dentro de um bloco.
+O piloto tem de conseguir vencer e abandonar os controles deve custar a
+partida em qualquer etapa. Comparação com a referência Codex nos mesmos
+ensaios. Resultado parcial no produto e reprovação do ciclo autônomo.
+
+**Execução real B31a.** Mac, SDK de desenvolvimento 1.1.20, cópia isolada dos
+sete arquivos originais B16 com hashes conferidos, mesmo [pedido](g3-repair.json)
+da B30. Deep com gpt-6.2-sol e papéis auxiliares gpt-4.1-mini-2025-04-14.
+Rodada a1379d42-381f-44be-88a0-634cfee4567d, 86,268 s, 14 chamadas de 40,
+237.347 tokens de entrada (136.466 em cache), 6.274 de saída. O planejador
+selecionou game_project_change com studioProof=playtest e descobriu os
+grupos de produção e testes. Houve uma delegação de leitura e descoberta
+adicional de design. A revisão 2 modificou src/main.ts e src/course.ts.
+A 3 modificou data/playtests.json. Após reler main, testes e estilos e
+checar o formato dos testes, o agente parou antes do build e do avaliador.
+O app pôde informar a revisão salva e a verificação incompleta. Na B30 o
+agente chegou a executar sete cenários. Na B30b parou antes do build.
+
+**Limite observado.** Sobravam 276.379 de 520.000 tokens. A próxima reserva
+não coube. A última aceita foi de 276.305. Na reconstrução local a parcela
+de histórico passou de 111.868 para 138.601 bytes. Mantidos os demais
+campos, a próxima reserva ficaria em torno de 303.038. É uma estimativa
+conservadora local. A requisição barrada não foi enviada. Sem renovação.
+Arcos-contexto31.json compara o histórico serializado antes e depois de
+projetar leituras e edições confirmadas. B30 passou de 171.721 para 105.607
+bytes, B30b de 165.598 para 101.318 e B31a de 192.623 para 138.601. Na B31a
+a economia veio das leituras. Esses números não medem tokens faturados.
+
+**Recuperação independente.** Compilei a revisão 3 intacta (fonte e648d13fe1,
+build 5b97ed35-7039-4dab-9eac-9703fcac16d5) e validei pelo SDK
+(6e46d44d-2b7e-4df6-a11e-06638ffb7f84). Passaram renderização, console e
+cinco cenários do Companion, incluindo rota por teclado, inércia e reinício,
+um movimento seguido de inércia, pausa e som, toque em retrato. Faltaram
+roteiros próprios de abandono nos setores 2 e 3. Os voos independentes
+cobriram os dois. O primeiro ensaio externo contou acertos como setores
+porque o HUD mudou. Descartei essa medição (B31-ensaio-invalido) e repeti
+os 13 voos lendo o nome do setor, conferindo o total e o hash do JavaScript.
+
+| Ensaio independente | B31 | Referência Codex |
+|---|---:|---:|
+| Vitórias indevidas em posição fixa | 0/9 | 0/9 |
+| Vitórias após abandono no setor 2 ou 3 | 0/2 | 0/2 |
+| Vitória pilotando por teclado e toque | 2/2 | 2/2 |
+| Movimentos e tempo do voo perfeito | 12 em 23,125 s | 38 em 29,66 s |
+| Telas com controles de pelo menos 48 px | 4/4 | 0/4 |
+| Operação sem armazenamento | 2/2 | 2/2 |
+
+**Qualidade.** A B31 explicita metas de 2/3, 3/4 e 4/5 acertos e tem
+controles maiores. Na captura em retrato do segundo setor, as rochas escuras
+junto da nave pequena dificultam distingui-la. A referência separa melhor a
+nave do fundo e exige mais mudanças de direção. A quantidade de comandos
+sozinha não mede diversão. Chrome 159 offline, teclado 960×540 e toque
+emulado 390×844. Em 640×360 e 1031×580 com armazenamento bloqueado, B30,
+B31 e Codex aceitaram iniciar, mover, pausar, retomar e reiniciar. Na B31 o
+p95 entre callbacks de animação foi de 16,8 e 16,7 ms em três segundos.
+Faltam medição de quadros WebGL, teste físico e avaliação de jogadores
+para afirmar qualidade de portal.
+
+**Correções e próximo teste.** O planejamento, a revisão e o serviço
+distinguem salvar, compilar e jogar. Cada alvo alterado requer a evidência
+da revisão final. A entrega integral conserva os critérios de publicação.
+Depois da execução real, B31b acrescentou aos recibos os arquivos gravados
+com tamanho e hash e orientou o agente a evitar releituras apenas para
+confirmar gravações. A regressão cobre o mecanismo. Ainda falta demonstrar
+com o modelo que ele chega ao build e ao relato sem esgotar a reserva.
+Nenhuma regra depende do nome, dos controles ou do gênero do jogo.
+
+**Reprodução e regressão.** Na árvore com playwright-core e Chrome, executar
+`node scripts/qualify-arcos-flight.mjs DIRETORIO B31`,
+`node scripts/qualify-arcos-layout.mjs DIRETORIO B31` e
+`node scripts/qualify-arcos-resilience.mjs DIRETORIO B30 B31 Codex` sobre
+cópia das pastas Companion e Codex. Painel com 91 voos acumulados em
+Arcos-voos31.json e relatórios em g3v31-5b97ed35/reports.json. Conferidas
+87 referências locais incluindo 12 imagens e abertura de 20 entregas, sem
+erros de página ou estouro de largura do painel em 390 e 1.130 px.
+
+Passaram tipos de engine e desktop, builds de desenvolvimento e desktop,
+roteamento local, 1.086 testes principais, 42 de repositório e o de
+navegador descartável executado à parte (1.129). Persiste o aviso de
+empacotamento de @resvg/resvg-wasm. Contrato interno de evidência ampliado
+sem novo RPC, provedor, autoridade ou aumento de limites. Sem instalação,
+assinatura ou publicação. Código e Músicas e Vídeos não foram reavaliados
+com modelo real nesta bateria.

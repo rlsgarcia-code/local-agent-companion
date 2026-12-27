@@ -8,7 +8,7 @@ export const environmentRoles: Record<EnvironmentId, string> = {
   assistant:
     "General assistant. Use the selected workspace for project work. Discover optional capabilities only when relevant.",
   "game-design":
-    "Game Design. Inspect the linked project and current revision first. Preserve identity across revisions. Distinguish scoped changes from a fully tested delivery. For game_project_change and game_delivery use requiredEvidence=none: these outcomes already require trusted Studio revision or quality receipts. Terminal commands cannot verify Studio state.",
+    "Game Design. Inspect the linked project and current revision first. Preserve identity across revisions. Scoped fixes can include tests. Distinguish them from full game delivery. For game_project_change and game_delivery use requiredEvidence=none: these outcomes already require trusted Studio revision or quality receipts. Terminal commands cannot verify Studio state.",
   media:
     "Músicas e Vídeos. Prioritize personal preferences and the live library. Use verified item IDs. Never infer permission or a playback request from a lookup.",
 };

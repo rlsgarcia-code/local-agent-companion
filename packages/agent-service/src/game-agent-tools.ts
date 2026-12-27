@@ -10,7 +10,7 @@ import type { Store } from "./store";
 import type { GameProjects } from "./game-projects";
 import type { GameProduction } from "./game-production";
 import type { GameBlobAccess } from "../../game-production/src/index";
-import type { GameCompletionEvidence } from "../../contracts/src/game-agent";
+import type { GameCompletionEvidence, GameRevisionCheck } from "../../contracts/src/game-agent";
 import type { GameWorkflows } from "./game-workflows";
 import { checkGameBrowserRecipe, gameBrowserRecipeSizeCheck, gameTestSuitePath } from "../../contracts/src/game-browser-tests";
 import { MAX_GAME_EDIT_TEXT_BYTES } from "../../contracts/src/game-text-edits";
@@ -88,10 +88,15 @@ export class GameAgentTools {
       return {path, valid:false, issues:result.issues.slice(0,3),
         omittedIssues:result.omittedIssues + Math.max(0,result.issues.length - 3)};
     });
-    if (!recipeChecks.length) return saved;
+    // Bind every file written in the atomic batch to the saved revision.
+    // Never return file content, transfer handles or data from unrelated files.
+    const receipt = { ...saved, committedFiles: changes.map(({path,data}) => ({
+      path, size: data.byteLength, sha256: createHash("sha256").update(data).digest("hex"),
+    })) };
+    if (!recipeChecks.length) return receipt;
     const eligible = tests.filter(t => ["gameplay","technical","accessibility"].includes(t.category));
     const invalidReference = recipeChecks.some(r => r.issues?.some(i => i.code === "invalid_reference"));
-    return { ...saved, recipeChecks,
+    return { ...receipt, recipeChecks,
       recipeScope:"Saved draft. Format and design references only. No build or game was run. Fix invalid recipes before collecting.",
       ...(invalidReference ? { eligibleDesignIds:eligible.slice(0,16).map(t=>t.id),
         omittedDesignIds:Math.max(0,eligible.length - 16),
@@ -364,37 +369,71 @@ export class GameAgentTools {
     return { error: "game-result-requires-sdk-download", sha256: createHash("sha256").update(JSON.stringify(value)).digest("hex"),
       message: "The complete result is preserved in the project API. Read file references or use SDK transfers; do not invent or truncate missing project data." };
   }
-  // A terminal diagnostic, never evidence of acceptance. Only this run's
-  // acknowledged submissions qualify, not the latest jobs in the workspace.
-  savedProgress(reg: Registration, runId: string): string | undefined {
+  // Resolve the latest acknowledged submission, never another run's jobs.
+  // A new attempt (including a pending or failed one) supersedes earlier proof.
+  private latestSubmission(reg: Registration, runId: string, projectId?: string) {
     const row = this.store.db.prepare(`SELECT j.value FROM receipts r
       JOIN operation_identities i ON i.id=r.id
       JOIN game_production_jobs j ON j.namespace=r.namespace AND j.id=json_extract(r.value,'$.id')
       WHERE r.namespace=? AND r.run=? AND r.status IN ('completed','reconciled')
-      AND i.tool IN ('game_validate','game_build') AND j.state='completed'
-      ORDER BY r.rowid DESC LIMIT 1`).get(namespace(reg), runId) as { value: string } | undefined;
-    if (!row) return;
-    const job = JSON.parse(row.value) as GameProductionJob;
+      AND i.tool IN ('game_validate','game_build') AND (? IS NULL OR j.project=?)
+      ORDER BY r.rowid DESC LIMIT 1`).get(namespace(reg), runId, projectId ?? null, projectId ?? null) as { value: string } | undefined;
+    return row ? JSON.parse(row.value) as GameProductionJob : undefined;
+  }
+  private revisionCheck(reg: Registration, job: GameProductionJob): GameRevisionCheck | undefined {
+    if (job.state !== "completed") return;
     const build = job.kind === "validate" && job.buildId ? this.production.job(reg, job.buildId) : job;
     if (build.kind !== "build" || build.state !== "completed" || build.projectId !== job.projectId ||
         build.sourceHash !== job.sourceHash || build.revision !== job.revision) return;
-    const saved = `Game Studio · Build da revisão ${build.revision} salvo.`;
-    const current = this.projects.get(reg, build.projectId);
-    const stale = current.revision !== build.revision || current.contentHash !== build.sourceHash
-      ? " O projeto já mudou desde esse build." : "";
-    if (job.kind !== "validate" || !job.reportIds?.length)
-      return saved + stale + " Não há validação concluída nesse recibo.";
-    let passed = 0, failed = 0, unverified = 0;
-    for (const id of new Set(job.reportIds)) {
+    const artifact = this.production.artifact(reg, build.id);
+    if (artifact.id !== build.artifactId || artifact.jobId !== build.id || artifact.projectId !== build.projectId ||
+        artifact.sourceHash !== build.sourceHash || artifact.revision !== build.revision) return;
+    const result = { buildId: build.id, artifactHash: artifact.artifactHash };
+    if (job.kind !== "validate" || !job.reportIds?.length) return result;
+    const ids = new Set(job.reportIds);
+    if (ids.size !== job.reportIds.length) return;
+    const validation = { jobId: job.id, collectorId: job.adapterId, passed: 0, failed: 0, unverified: 0,
+      runtimeScenarios: 0, withInput: 0, examples: [] as string[] };
+    for (const id of ids) {
       const report = this.production.report(reg, id);
-      if (report.jobId !== job.id || report.buildId !== build.id || report.sourceHash !== build.sourceHash ||
-          report.projectId !== build.projectId || report.revision !== build.revision) return;
-      for (const check of report.checks) {
-        if (check.status === "passed") passed++;
-        else if (check.status === "failed") failed++;
-        else unverified++;
+      if (report.id !== id || report.jobId !== job.id || report.buildId !== build.id ||
+          report.collectorId !== job.adapterId || report.artifactHash !== artifact.artifactHash ||
+          report.sourceHash !== build.sourceHash || report.projectId !== build.projectId ||
+          report.revision !== build.revision || !report.checks.length) return;
+      for (const check of report.checks) validation[check.status]++;
+      if (report.category === "runtime" && report.testCase && report.environment.scope !== "static" &&
+          report.checks.every(check => check.status === "passed")) {
+        validation.runtimeScenarios++;
+        if (report.environment.input.length) validation.withInput++;
+        if (validation.examples.length < 12) validation.examples.push(report.testCase.id);
       }
     }
+    return { ...result, validation };
+  }
+  // Terminal diagnostic only. A saved edit or build does not certify delivery.
+  savedProgress(reg: Registration, runId: string): string | undefined {
+    const job = this.latestSubmission(reg, runId);
+    const check = job && this.revisionCheck(reg, job);
+    if (!job || !check) {
+      const row = this.store.db.prepare(`SELECT r.value FROM receipts r JOIN operation_identities i ON i.id=r.id
+        WHERE r.namespace=? AND r.run=? AND r.status IN ('completed','reconciled')
+        AND i.tool IN ('game_create','game_update_design','game_create_files','game_write_file','game_edit_file','game_apply_assets')
+        AND json_extract(r.value,'$.contentHash') IS NOT NULL ORDER BY r.rowid DESC LIMIT 1`)
+        .get(namespace(reg), runId) as { value: string } | undefined;
+      if (!row) return;
+      const saved = JSON.parse(row.value) as GameProject;
+      const revision = this.projects.revision(reg, saved.id, saved.revision);
+      if (revision.contentHash !== saved.contentHash || revision.parentHash === revision.contentHash) return;
+      const current = this.projects.get(reg, saved.id);
+      const stale = current.revision === revision.revision ? "" : " O projeto já mudou desde então.";
+      return `Game Studio · Revisão ${revision.revision} salva.` + stale + " A verificação desta rodada ficou incompleta.";
+    }
+    const saved = `Game Studio · Build da revisão ${job.revision} salvo.`;
+    const current = this.projects.get(reg, job.projectId);
+    const stale = current.revision !== job.revision || current.contentHash !== job.sourceHash
+      ? " O projeto já mudou desde esse build." : "";
+    if (!check.validation) return saved + stale + " Não há validação concluída nesse recibo.";
+    const { passed, failed, unverified } = check.validation;
     return saved + stale + ` Última coleta com ${passed} verificações aprovadas, ${failed} ${failed === 1 ? "falha" : "falhas"} e ${unverified} sem confirmação. A avaliação do jogo ficou incompleta.`;
   }
   evidence(reg: Registration, runId: string, sessionId: string): GameCompletionEvidence {
@@ -424,7 +463,10 @@ export class GameAgentTools {
       const completed = state.workflow?.state === "completed" && accepted?.workflowId === state.workflow.id &&
         accepted.revision === state.revision && accepted.sourceHash === state.sourceHash;
       const blockers = [...new Set([...state.gates.flatMap((gate) => gate.blockers), ...(completed ? [] : ["production-cycle-incomplete"])])];
-      return { projectId, revision: state.revision, ready: completed && state.qualityReady && blockers.length === 0, blockers };
+      const job = this.latestSubmission(reg, runId, projectId);
+      const check = job && job.projectId === projectId && job.revision === state.revision &&
+        job.sourceHash === state.sourceHash ? this.revisionCheck(reg, job) : undefined;
+      return { projectId, revision: state.revision, sourceHash: state.sourceHash, ...(check ? { check } : {}), ready: completed && state.qualityReady && blockers.length === 0, blockers };
     }) };
   }
 }

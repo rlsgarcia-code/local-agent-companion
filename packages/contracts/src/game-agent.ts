@@ -117,7 +117,7 @@ export const gameAgentDescriptions: Record<GameAgentToolName, string> = {
   game_update_design: "Commit a complete design and optional complete asset-catalog replacement against expectedRevision. Omit assets to preserve the current catalog; use game_apply_assets to register processed candidates. Declared asset files must exist and origin.referenceIds is always an array ([] when not derived from another project asset). Omit design.schemaVersion to use fixed version 2. Preserve files/engine; conflicts require re-reading.",
   game_create_files: "Create related NEW UTF-8 files together in ONE atomic project revision. Pass files as an array of {path,mime,content}. Up to 12 files, 256 KiB combined JSON. Existing paths or conflicts reject the entire batch. Use returned revision for the next step. Do not run writes in parallel.",
   game_write_file: "Persist one modular game file as a new revision. expectedRevision prevents overwriting concurrent edits. Base64 is for binary assets with known provenance.",
-  game_edit_file: "Edit an existing UTF-8 game file using its exact current baseSha256 and expectedRevision. Read each file first. Group related changes to existing files (including tests) in optional relatedFiles: up to 5 additional {path,baseSha256,edits} under the same projectId and expectedRevision. Limits apply across the entire call. Supply ordered literal {before,after} edits; each before must occur exactly once at that step, including overlapping matches. Include unchanged context to disambiguate. No regex, line-number guesses or normalization. All edits commit together or none; original MIME, other files and assets are preserved. Limits: 32 edits, 256 KiB total edit JSON, 8 MiB source/result. This cannot create a file, execute code or grant quality.",
+  game_edit_file: "Edit an existing UTF-8 game file using its exact current baseSha256 and expectedRevision. Read each file first. The receipt lists committedFiles and their new hashes. Group related changes to existing files (including tests) in optional relatedFiles: up to 5 additional {path,baseSha256,edits} under the same projectId and expectedRevision. Limits apply across the entire call. Supply ordered literal {before,after} edits; each before must occur exactly once at that step, including overlapping matches. Include unchanged context to disambiguate. No regex, line-number guesses or normalization. All edits commit together or none; original MIME, other files and assets are preserved. Limits: 32 edits, 256 KiB total edit JSON, 8 MiB source/result. This cannot create a file, execute code or grant quality.",
   game_build: "Request a real build of an exact saved revision by its installed authorized engine adapter. Returns a job, not a claim that a game is playable or approved.",
   game_process_assets: "Process registered PNG/WAV, original typed SVG art with image.vector, model.scene through the isolated Blender processor, or an exact game_libraries selection through library.copy. Read actual capabilities/projectGuide first. Returns a job and immutable candidate, never an applied revision or quality/license approval. No raw SVG/XML, Python, shell, runtime download, provider discovery or unregistered file access.",
   game_asset_result: "Read a completed media candidate, recipe, declared provenance, files and diagnostics. A processed asset is not applied, auditioned or quality-approved.",
@@ -133,8 +133,19 @@ export const gameAgentDescriptions: Record<GameAgentToolName, string> = {
   game_workflow: "Read the persistent production stage, independent evidence gates and shared build/test/media request allocation. Paginate blockers. This is not token or financial accounting.",
   game_advance_stage: "Advance exactly one stage only when the service verifies its gates and earlier evidence against the current source. Cannot set ready, bypass quality, reset usage or allocate more budget. A completed turn does not complete this workflow.",
 };
+// Internal service-to-reviewer proof. Never parsed from model output.
+export type GameRevisionCheck = {
+  buildId: string;
+  artifactHash: string;
+  validation?: {
+    jobId: string; collectorId: string;
+    passed: number; failed: number; unverified: number;
+    runtimeScenarios: number; withInput: number;
+    examples: string[];
+  };
+};
 export type GameCompletionEvidence = {
   changes: { projectId: string; revision: number; beforeHash: string | null; sourceHash: string; filesChanged: string[] }[];
-  projects: { projectId: string; revision: number; ready: boolean; blockers: string[] }[];
+  projects: { projectId: string; revision: number; ready: boolean; blockers: string[]; sourceHash?: string; check?: GameRevisionCheck }[];
   approvalWasDenied?: boolean;
 };

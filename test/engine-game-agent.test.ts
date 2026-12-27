@@ -340,7 +340,10 @@ test("game edits survive another turn/service restart, keep exact revisions and 
   };
   const f = await fixture(execute); let reopened: AgentService | undefined;
   try {
-    assert.equal((await done(f.service, await start(f.service, f.session.id, "first"))).state, "completed");
+    const firstRun = await start(f.service, f.session.id, "first");
+    assert.equal((await done(f.service, firstRun)).state, "completed");
+    assert.match(f.service["gameAgent"].savedProgress(reg, firstRun.id) ?? "", /Revisão 1 salva.*incompleta/);
+    assert.equal(f.service["gameAgent"].savedProgress(reg, "other-run"), undefined);
     await f.service.close();
     reopened = new AgentService(new Store(path.join(f.directory, "state.sqlite")), f.directory, execute);
     assert.equal((await done(reopened, await start(reopened, f.session.id, "second"))).state, "completed");
@@ -885,6 +888,9 @@ for (const decision of ["approve","deny","concurrent","bad-match","bad-hash","no
       if (decision==="no-op") assert.match(JSON.stringify(first),/does not change text/);
       if(decision==="approve") {
         assert.equal((first as GameProject).revision,2);
+        assert.deepEqual((first as {committedFiles: unknown[]}).committedFiles, paths.map((path,i) => ({
+          path, size:4, sha256:createHash("sha256").update("new"+i).digest("hex"),
+        })));
         assert.deepEqual(port.evidence().changes.map(c=>c.filesChanged),[paths]);
       } else {
         if(decision==="deny")assert.deepEqual(first,{denied:true});
@@ -1062,4 +1068,61 @@ test("only complete passing collections can retire pinned reads from the current
     assert.equal(projectGameReadHistory([...step,...observe(patch)],true)[1],source);
   }
   assert.equal(projectGameReadHistory([...step,...observe({}),...observe({state:"failed"})],true)[1],source);
+});
+
+test("scoped Studio proof requires the requested level on every changed target after review", async () => {
+  for (const kind of ["revision", "build", "playtest", "boot", "failed", "unverified", "unbuilt", "different",
+      "concurrent", "other-target", "uncertain"] as const) {
+    const proof = kind === "revision" || kind === "build" ? kind : "playtest";
+    const change = {projectId:"a", revision:2, beforeHash:"v1", sourceHash:"v2", filesChanged:["entry.ts"]};
+    const validation = {jobId:"validation", collectorId:"runtime", passed:3, failed: +(kind==="failed"),
+      unverified: +(kind==="unverified"), withInput: +(kind!=="boot"), runtimeScenarios:1, examples:["input"]};
+    const evidence:GameCompletionEvidence = {
+      changes: kind==="other-target" ? [change,{...change,projectId:"b"}] : [change],
+      projects: [{projectId:"a",revision:2,ready:false,blockers:["unknown-human"],sourceHash:kind==="different"?"wrong":"v2",
+        check:kind==="revision"||kind==="unbuilt"?undefined:{buildId:"build",artifactHash:"artifact",validation:kind==="build"?undefined:validation}}]
+    };
+    let reviews=0, calls=0;
+    const evaluator = { invoke:async (input: {text:string}[]) => {
+      if (!calls++) return {text:JSON.stringify({outcome:kind==="uncertain"?"uncertain":"game_project_change", objective:"Update", studioProof:proof})};
+      if (kind==="uncertain" && calls===2) return {text:JSON.stringify({decision:"reclassify",outcome:"game_project_change",objective:"Update",studioProof:proof})};
+      reviews++;
+      const details = JSON.parse(input.at(-1)!.text);
+      assert.equal(details.contract.studioProof,proof);
+      assert.equal(details.gameEvidence.projects[0].blockers,undefined);
+      assert.equal(details.gameEvidence.projects[0].check?.validation?.jobId,evidence.projects[0]!.check?.validation?.jobId);
+      return {text:JSON.stringify({verdict:"satisfied",reason:"Claim"})};
+    }} as unknown as BaseChatModel;
+    const gate = createTaskCompletionMiddleware({model:evaluator, mode:"execute", signal:new AbortController().signal,
+      environment:{id:"game-design",role:"studio",index:[{id:"playtest",purpose:"Collect evidence"}]},
+      conversation:[{role:"user",content:"Review"}], onRetry:async()=>{},
+      gameEvidence:()=>kind==="concurrent" && reviews ? {...evidence,projects:[{...evidence.projects[0]!,revision:3}]} : evidence});
+    const agent = createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[gate]});
+    const state = await agent.invoke({messages:[{role:"user",content:"Review"}]});
+    assert.ok(reviews,kind);
+    assert.deepEqual((state as {taskContract?:{groups?:string[]}}).taskContract?.groups,proof==="revision"?[]:["playtest"],kind);
+    assert.equal(completionGateResult(state).completionOutcome,
+      ["revision","build","playtest","uncertain"].includes(kind) ? "complete":"incomplete",kind);
+  }
+});
+
+test("large committed game patches retain every path, receipt and recovery revision only in the model view", () => {
+  const target={path:"a.ts",baseSha256:"a".repeat(64),edits:[{before:"old",after:"a".repeat(4000)}]};
+  const args={projectId:"abc",expectedRevision:1,...target,relatedFiles:[{...target,path:"b.ts"}]};
+  const call={name:"game_edit_file", id:"edit", type:"tool_call" as const,args};
+  const message=new AIMessage({content:[call],tool_calls:[call],response_metadata:{output_version:"v1",model_provider:"openai"}});
+  const receipt={id:"abc",revision:2,contentHash:"b".repeat(64)};
+  const result=(patch:object)=>new ToolMessage({tool_call_id:call.id,name:call.name,status:"success",content:JSON.stringify({...receipt,...patch})});
+  const saved=result({});
+  const [view,proof]=projectCommittedGameSources([message,saved]);
+  assert.equal(proof,saved);
+  assert.ok(view instanceof AIMessage);
+  const projected=view.tool_calls![0]!.args;
+  assert.equal(projected.edits,undefined);
+  assert.equal(projected.path,"a.ts");
+  assert.equal(projected.relatedFiles[0].path,"b.ts");
+  assert.match(projected.relatedFiles[0].note,/game_read_file.*revision 2/);
+  assert.deepEqual(message.tool_calls![0]!.args,args);
+  for (const patch of [{ok:false},{id:"wrong"},{revision:3},{denied:true},{error:"invalid"}])
+    assert.equal(projectCommittedGameSources([message,result(patch)])[0],message);
 });

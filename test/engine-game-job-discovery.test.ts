@@ -148,6 +148,14 @@ test("validation preflight refuses impossible targets before consent and revalid
       assert.equal((f.observed[0]!.value as { error: { code: number } }).error.code, errors.missing);
       assert.deepEqual(f.observed[0]!.value, f.observed[1]!.value, "foreign target must not disclose its identity");
       const launched = f.observed[5]!.value as GameProductionJob;assert.equal(launched.kind, "validate", JSON.stringify(f.observed.slice(5)));await f.waitJob(launched.id);
+      const studio = f.service["gameAgent"];
+      studio.select(reg, f.session.id, p.id);
+      const proof = studio.evidence(reg, run.id, f.session.id).projects[0]!.check!;
+      assert.equal(proof.buildId, valid.id);
+      assert.equal(proof.validation?.jobId, launched.id);
+      assert.equal(proof.validation?.unverified, 1);
+      assert.equal(proof.validation?.withInput, 0);
+      assert.equal(studio.evidence(reg, "other-run", f.session.id).projects[0]!.check, undefined);
       const progress = f.service["gameAgent"].savedProgress(reg, run.id);
       assert.match(progress ?? "", /Build da revisão 1 salvo.*0 verificações aprovadas, 0 falhas e 1 sem confirmação/);
       assert.equal(f.service["gameAgent"].savedProgress(foreignReg, run.id), undefined);

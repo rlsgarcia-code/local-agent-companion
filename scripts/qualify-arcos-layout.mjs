@@ -1,6 +1,6 @@
 // Smoke test of visible touch controls, not a visual or gameplay acceptance.
 import {chromium} from "playwright-core";
-import {writeFile} from "node:fs/promises";
+import {mkdir,writeFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import path from "node:path";
 delete process.env.OPENAI_API_KEY;
@@ -8,7 +8,10 @@ const root=path.resolve(process.argv[2]);
 const browser=await chromium.launch({channel:"chrome",chromiumSandbox:true,headless:true,args:["--mute-audio"]});
 const rows=[];
 try {
-  for(const variant of ["B16","B29b","B30","B30b","Codex"]){
+  const variants=process.argv.slice(3);
+  for(const variant of variants.length ? variants : ["B16","B29b","B30","B30b","B31","Codex"]){
+    if (!/^(?:B[0-9]+[a-z]?|Codex)$/.test(variant)) throw Error("Unknown variant");
+    await mkdir(path.join(root,"Arcos-voos-"+variant),{recursive:true});
     const ref=variant==="Codex";
     const url=pathToFileURL(path.join(root,ref?"Codex/Arcos":"Companion/Arcos-"+variant+"/jogar","index.html")).href;
     for(const [width,height] of [[320,568],[390,844],[640,360],[1031,580]]){

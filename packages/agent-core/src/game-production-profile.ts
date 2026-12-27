@@ -127,13 +127,23 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
   const guidance = createMiddleware({ name: "GameProductionGuidance", stateSchema: z.object({ taskContract: executionContract.optional() }), wrapModelCall: (request, handler) => {
     const outcome = request.state.taskContract?.outcome;
     if (outcome !== undefined && outcome !== "game_delivery" && outcome !== "game_project_change") return handler(request);
+    // Validate edit arguments against the receipts before projecting the arguments themselves.
     const sources = options.compact && request.tools.some(t => t.name === "game_read_file")
-      ? projectGameReadHistory(projectCommittedGameSources(request.messages), request.tools.some(t => t.name === "game_report"))
+      ? projectCommittedGameSources(projectGameReadHistory(request.messages, request.tools.some(t => t.name === "game_report")))
       : request.messages;
     const messages = options.compact && request.tools.some(t => t.name === "game_studio")
       ? studioHistoryAfterBuild(sources) : sources;
+    const proof = request.state.taskContract?.studioProof;
+    const focus = outcome !== "game_project_change" || !proof ? "" :
+      "\nThis turn is a scoped revision. Required Studio proof: " + proof + ". " +
+      (proof === "playtest" ? "Run the current build with a recipe that exercises the requested behavior through real inputs. " :
+       proof === "build" ? "Build the final revision. " : "") +
+      "committedFiles identifies the exact files and hashes saved together. Use recipeChecks for format only. " +
+      "Once the change and tests are saved, prefer building that revision over rereading files just to confirm a write. " +
+      "Read again if needed for diagnosis or before editing. A later edit invalidates the build. " +
+      "When the requested evidence is present, report what passed and what remains unknown. Do not pursue unrelated publication steps.";
     return handler({ ...request, messages, systemMessage: request.systemMessage.concat(
-      `\n\nGame production guidance. Apply only the steps relevant to the user's actual scope; a bounded edit does not authorize a full rewrite or claim game delivery. Tool names in this guide do not grant capabilities or permissions: consult the installed catalog through game_studio.\n${profile.guide}`,
+      `\n\nGame production guidance. Apply only the steps relevant to the user's actual scope; a bounded edit does not authorize a full rewrite or claim game delivery. Tool names in this guide do not grant capabilities or permissions: consult the installed catalog through game_studio.\n${profile.guide}${focus}`,
     ) });
   } });
   return { tools, middleware: [validation, guidance], systemPrompt: profile.routing, specialists: profile.specialists.map((specialist) => ({

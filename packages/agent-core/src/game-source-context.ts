@@ -17,14 +17,14 @@ export function projectCommittedGameSources(messages: BaseMessage[]): BaseMessag
     const result = messages[index + 1];
     if (!call?.id || !result || !isToolMessage(result) || result.status !== "success" ||
         result.tool_call_id !== call.id || result.name !== call.name || typeof result.content !== "string" ||
-        (call.name !== "game_create_files" && call.name !== "game_write_file")) return message;
+        (call.name !== "game_create_files" && call.name !== "game_write_file" && call.name !== "game_edit_file")) return message;
     const parsed = gameAgentSchemas[call.name].safeParse(call.args);
     if (!parsed.success) return message;
     const args = parsed.data;
     const revision = args.expectedRevision + 1;
     try {
       const receipt = JSON.parse(result.content);
-      if (receipt?.id !== args.projectId || receipt.revision !== revision ||
+      if (receipt?.ok === false || receipt?.id !== args.projectId || receipt.revision !== revision ||
           typeof receipt.contentHash !== "string" || !/^[0-9a-f]{64}$/.test(receipt.contentHash) ||
           receipt.denied || receipt.error) return message;
     } catch { return message; }
@@ -35,7 +35,16 @@ export function projectCommittedGameSources(messages: BaseMessage[]): BaseMessag
       return { ...file, content: `[Stored ${bytes} bytes; omitted from history. Use game_read_file with this projectId, path and revision ${revision} for exact source before editing.]` };
     };
     if ("encoding" in args && args.encoding !== "utf-8") return message;
-    const projected = "files" in args ? { ...args, files: args.files.map(shorten) } : shorten(args);
+    const summarizeEdit = (target: {path:string; baseSha256:string; edits: unknown[]}) => ({
+      path:target.path, baseSha256:target.baseSha256, committedEdits:target.edits.length,
+      note:`Committed. Use game_read_file at revision ${revision} for the resulting file.`,
+    });
+    const projected = "edits" in args ? {
+      projectId: args.projectId, expectedRevision:args.expectedRevision,
+      ...summarizeEdit(args), ...(args.relatedFiles ? {relatedFiles:args.relatedFiles.map(summarizeEdit)} : {}),
+    } : "files" in args ? { ...args, files: args.files.map(shorten) } : shorten(args);
+    if ("edits" in args && Buffer.byteLength(JSON.stringify(args)) - Buffer.byteLength(JSON.stringify(projected)) < 2048)
+      return message;
     if (isDeepStrictEqual(args, projected)) return message;
     let content = message.content;
     const compact = { ...call, type: "tool_call" as const, args: projected };
