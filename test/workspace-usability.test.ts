@@ -545,7 +545,8 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
     });
     assert.equal(launchPrompts, decline ? 1 : 0);
     assert.ok(executor.instructions.some(text => text.includes("Test immediate reopening") &&
-      text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("simulated checks")));
+      text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("simulated checks") &&
+      text.includes("Group related criteria") && text.includes("measured result per ID")));
     if (scenario === "required-preview" || scenario === "rejected-proof") {
       assert.equal(result.message.outcome, "blocked");
       assert.equal(reviews, scenario === "required-preview" ? 0 : 1);
@@ -661,3 +662,43 @@ for (const agentRuntime of ["standard", "deep"] as const) {
     });
   }
 }
+
+test("old text blocks need a recoverable source; preserve errors, multi-block output and multimodal evidence", () => {
+  const block = {type:"text" as const, text:"x".repeat(4000)};
+  const tool = { name:"read_file", tool_call_id:"source", content:[block] };
+  const a = new ToolMessage(tool);
+  const others = [new ToolMessage({...tool,content:[{...block,metadata:{note:"keep"}}]}),new ToolMessage({...tool,status:"error"}),new ToolMessage({...tool,content:[block,block]}),
+    new ToolMessage({...tool,content:[block,{type:"image_url",image_url:{url:"fixture"}}]})];
+  const msgs = [a,...others,...Array.from({length:6},()=>new AIMessage("next"))];
+  const result = compactSourceMessages(msgs,(call,text)=>call==="source" && text===block.text ? "exact-id" : undefined);
+  assert.equal(JSON.parse(result[0]!.text).recover.id,"exact-id");
+  for (const other of others) assert.ok(result.includes(other));
+  assert.equal(compactSourceMessages(msgs,()=>undefined)[0],a);
+  assert.equal(a.text,block.text);
+});
+
+for (const deep of [false,true]) test("only omit confirmed recoverable write bodies in model context, deep="+deep, () => {
+  const content = "long text ".repeat(1600);
+  const args = deep ? {file_path:"/workspace/page",content} : {filePath:"page",content};
+  const call = { type:"tool_call" as const,id:"write",name:"write_file",args };
+  const reasoning = { type:"reasoning" as const, id:"rs_a",reasoning:"info" };
+  const m = new AIMessage({content:[reasoning,call],tool_calls:[call],
+    response_metadata:{output_version:"v1",model_provider:"openai"}});
+  const before = JSON.stringify(m);
+  const receipt = {name:"write_file",tool_call_id:"write",content:deep ? "Successfully wrote to '/workspace/page'" : "Updated page"};
+  const success = new ToolMessage(receipt);
+  const rest = Array.from({length:6},()=>new AIMessage("next"));
+  const project = (message:AIMessage,result:ToolMessage) => compactSourceMessages([message,result,...rest],()=>undefined,true)[0];
+  const view = project(m,success);
+  assert.ok(view instanceof AIMessage);
+  assert.deepEqual(view.content,[reasoning,view.tool_calls![0]]);
+  assert.match(view.tool_calls![0]!.args.content,/read_file/);
+  assert.ok(!JSON.stringify(view).includes(content));
+  assert.equal(JSON.stringify(m),before);
+  assert.equal(compactSourceMessages([m,success],()=>undefined,true)[0],m);
+  assert.equal(compactSourceMessages([m,success,...rest],()=>undefined,false)[0],m);
+  for (const patch of [{name:"edit_file"},{content:"Denied"},{content:receipt.content+"2"},{tool_call_id:"other"},{status:"error" as const}])
+    assert.equal(project(m,new ToolMessage({...receipt,...patch})),m);
+  const parallel = new AIMessage({content:"",tool_calls:[call,{...call,id:"extra"}]});
+  assert.equal(project(parallel,success),parallel);
+});

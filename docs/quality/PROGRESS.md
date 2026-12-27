@@ -1234,3 +1234,118 @@ build e roteamento local LiteLLM passaram. O painel abriu 12 entregas,
 conferiu 49 referências a arquivos e 9 imagens, sem erro de página ou
 rolagem horizontal em 390 e 1.130 px. Nenhuma instalação ou publicação
 nesta etapa. O Test 0.13.21.4 mantém o recurso de concessões anterior.
+
+## B27 · O agente consegue criar, verificar e entregar uma aplicação completa?
+
+**Por que uma agenda diária?** Reserva é um aplicativo de teste para uma
+recepção fictícia. É um produto que pedimos ao Assistente para construir.
+Não muda as telas do Companion nem se conecta a calendário ou conta pessoal.
+A mesma tarefa exige decisões de interface, regras de negócio, persistência,
+exportação e tratamento de falhas. A prova separa três perguntas. O agente
+terminou? O produto funciona? Onde a referência do Codex é melhor ou pior?
+
+**Objetivo e escopo.** Na mesma árvore da B26, base 4578577, corrigir no
+engine a concorrência entre verificações e a repetição de conteúdo grande.
+Manter aprovações, orçamento, contratos e evidências. Aceite em duas camadas,
+conclusão da rodada com verificações rastreáveis e observação externa de
+armazenamento, interface e conflitos. Usamos o pedido de Code congelado em
+`cases-v2.json`, dois perfis novos do SDK, engine 1.1.20, Deep, executor
+gpt-6.2-sol e planejamento e avaliação gpt-4.1-mini-2025-04-14. Mesmo limite
+de 40 chamadas e 520 mil tokens em cada geração. Cópias para validação Docker
+offline. O servidor de prévia ficou fora da autorização nas duas. Nenhum
+arquivo do aplicativo do Companion foi corrigido manualmente.
+
+| Medida | B27a antes | B27b depois |
+|---|---:|---:|
+| Rodada | 6a60c02c-e96d-4a76-8ede-c288a906cd9c | 3405bfed-08e4-48ac-ba84-249f1f0613da |
+| Resultado do agente | falhou antes da resposta | concluído, verificado com ressalvas |
+| Duração | 171,24 s | 174,54 s |
+| Chamadas registradas | 26 | 22 |
+| Entrada registrada | 274.384 | 245.779 |
+| Saída registrada | 13.517 | 13.630 |
+| Chrome externo, itens principais | 20/20 | 20/20 |
+| Chrome externo, estresse adicional | 3/3 | 2/3 |
+
+**Diagnóstico.** Em B27a o agente enviou oito verificações no mesmo turno.
+O verificador já ocupado rejeitou sete. O teste criado pelo agente ainda
+confundiu createObjectURL e revokeObjectURL com referências externas de CSS.
+Ele corrigiu o teste e conseguiu verificar dois critérios. A próxima chamada
+excederia a reserva conservadora do orçamento. O consumo registrado, sozinho,
+não explica o bloqueio, pois o engine também precisa reservar a próxima entrada
+e margem de saída antes de chamar o provedor. Os oito testes do produto passaram
+quando eu os repeti fora do agente em Docker somente leitura. Ver `casos27.txt`.
+
+**Mudanças genéricas.** O middleware `validation-dispatch.ts` enfileira apenas
+run_validation dentro da execução, antes de abrir recibos de operações. Cada
+teste mantém autorização, imagem, cópia e prova próprias. Um resultado negativo
+não cancela os testes independentes. Um bloqueio interrompe os irmãos do mesmo
+turno e o cancelamento impede novos despachos. `desktop-runtime.ts` orienta a
+agrupar critérios relacionados e emitir medidas por critério. Em B27b o agente
+realizou duas verificações, c1–c6 e c7–c8. O agente indicou as limitações de
+simulação e inspeção estática. O agrupamento funcionou nessa geração. A fila
+de oito simultâneos foi exercitada de modo determinístico com ArtifactReview.
+
+A projeção para o modelo preserva os seis eventos recentes. Para uma gravação
+grande e antiga, com chamada única e recibo positivo correspondente, mantém
+o caminho e a indicação de releitura se read_file estiver disponível. O
+checkpoint integral não muda. Na revisão final, `service.ts` também habilitou
+o uso de referências nas leituras Deep. Exige correspondência exata entre
+texto e registro do workspace, sem truncamento e com recuperação disponível.
+Mensagens com erro ou vários blocos permanecem integrais. Essa última proteção
+foi testada localmente depois da geração B27b.
+
+No replay local dos checkpoints finais, só com mensagens, a estimativa de
+reserva de B27a foi de 188.918 para 162.531 projetando as gravações e 142.912
+com as leituras elegíveis. Em B27b foram 200.160, 166.833 e 151.543. São
+estimativas sobre as mesmas mensagens com a mesma margem, sem ferramentas
+ou prompt de sistema adicionais. Não representam economia faturada. Uma
+geração por versão também não permite inferir ganho médio de custo ou tempo.
+
+**Comparação independente.** Chrome 159.0.8154.113 offline, perfis descartáveis,
+datas e pessoas fictícias, telas de 390 e 1.200 px. Mesmos 23 critérios de B22,
+adaptando os controles das interfaces. A referência Codex teve uma revisão
+independente da confirmação de exclusão e do estado durante a gravação. Em
+B22 cada aplicação tinha 22/23 e falhava em um caso diferente.
+
+| Observação | Companion B27a | Companion B27b | Codex B27 |
+|---|---|---|---|
+| Agenda, CRUD, filtros, duração, CSV, validação, cancelamento, falha de gravação | 20/20 | 20/20 | 20/20 |
+| Exclusão com falha transitória | permite nova tentativa | protege os dados, exige recarga | permite nova tentativa |
+| Exclusão após nova tentativa e edição desatualizada | 2/2 | 2/2 | 2/2 |
+| Duas inclusões adjacentes simultâneas | pede repetir a segunda | salva ambas e atualiza as abas | pede repetir a segunda |
+| Duas inclusões simultâneas em conflito | só uma salva | só uma salva | só uma salva |
+| Campo editável durante a espera da gravação | sim | sim | não |
+
+A interface B27b permite navegar pela semana e editar na página. No celular o
+formulário fica abaixo da lista. A referência destaca a ocupação em faixas
+e bloqueia a edição durante o salvamento. Ambas têm pontos a melhorar.
+Para reproduzir com os arquivos do painel, execute `node scripts/qualify-reserva.mjs DIRETORIO B27b`
+e `node scripts/qualify-reserva-writers.mjs DIRETORIO B27b`. Use B27 no lugar
+de B27b para a primeira entrega. O primeiro comando retorna falha deliberadamente
+se algum critério falhar. A confirmação nativa da B27b fecha sozinha, por isso
+a prova avalia se é possível repetir a exclusão sem recarregar. A segunda prova
+segura uma Web Lock e confirma dois pedidos em espera antes de liberá-la. Não
+escreve diretamente no armazenamento. Resultados em Reserva-B27*.json e
+Reserva-gravacoes-B27*.json.
+
+**Limite observado fora da nota.** A primeira bateria recarregou a página
+imediatamente após o clique. No protocolo de aceitação a recarga passou a ser
+após a confirmação visível ou o término da operação. Mantivemos o teste de
+interrupção separado. Em cinco contextos novos por entrega, a recarga imediata
+interrompeu a inclusão 5/5 vezes em cada uma, inclusive no controle. Não houve
+perda observada depois da confirmação. Próxima melhoria para ambas é tornar
+a gravação pendente perceptível, impedir edição concorrente do formulário e
+permitir recuperação de erro sem perder a intenção. Falta testar em aparelho
+físico. O painel identifica os exemplos fictícios e abriu 15 entregas, 63
+referências locais e 11 imagens sem erro de página ou largura excedida em
+390 e 1.130 px.
+
+**Regressão B27.** 38 testes focados aprovados. A suíte completa passou
+com 1.066 testes principais, 42 de repositório e um de navegador descartável
+executado separadamente, 1.109 no total. Tipos, build e roteiro de roteamento
+LiteLLM passaram. Mudanças locais no engine compartilhado sem troca de
+provedor, alteração de permissões ou instalação no Mac e no Alien. Ainda
+faltam a prova com fontes reais pelo agente padrão e a aquisição de vídeo em
+Músicas e Vídeos. Em Jogos faltam eliminar a vitória cega em 1D, comprovar
+legibilidade em 320 px e validação autônoma em 2D e eliminar a vitória com
+um comando em 3D, antes da avaliação humana da qualidade de jogo.

@@ -1609,9 +1609,10 @@ export class AgentService {
               if (!controller.signal.aborted && !this.closed) this.store.saveReceipt(reg, run.id, reportKey,
                 "configuration", this.protect(reg, report));
             },
-            sourceForCall: call => {
+            sourceForCall: (call, text) => {
               const id = sourceReferences.get(call);
-              return id && this.workspaceMemory.get(reg, id) ? id : undefined;
+              const entry = id ? this.workspaceMemory.get(reg, id) : null;
+              return entry && !entry.truncated && entry.excerpt === text ? id : undefined;
             },
             workMemory: {
             overview: () => this.workMemory.overview(reg, { limit: 8 }),
@@ -1752,7 +1753,7 @@ export class AgentService {
                   ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
                 if (memoryId) {
                   this.workMemory.link(reg, run.id, memoryId);
-                  if (!deep && reply?.tool_call_id && text.length <= 10000) sourceReferences.set(reply.tool_call_id, memoryId);
+                  if (reply?.tool_call_id && text.length <= 10000) sourceReferences.set(reply.tool_call_id, memoryId);
                   memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
                   memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
                   try {

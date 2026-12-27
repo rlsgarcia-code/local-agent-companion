@@ -120,3 +120,51 @@ test("a newly written artifact gets a proof opportunity, repeated unchanged gaps
   assert.equal((await review.review(["data/count"]))?.status, "failed");
   assert.equal((await review.review(["data/count"]))?.status, "blocked");
 });
+
+test("a real tool batch waits outside durable receipts, preserving negative tests and stopping at a refused check", async t => {
+  const { review, plan, options, report } = await fixture(t);
+  const { AIMessage, ToolMessage, isToolMessage } = await import("@langchain/core/messages");
+  const { validationDispatch } = await import("../packages/agent-core/src/validation-dispatch");
+  const middleware = validationDispatch(options.signal,report);
+  const calls = Array.from({length:8},(_,i)=>({id:"check-"+i, name:"run_validation",args:{...plan,method:"test "+i}}));
+  const turn = new AIMessage({content:"", tool_calls:calls});
+  const events:string[]=[];
+  const replies = await Promise.all(calls.map((call,i) => middleware.wrapToolCall!(
+    {state:{messages:[turn]},toolCall:call} as never,async ()=>{
+      events.push("dispatch "+i);
+      const item = await review.run({...call.args,args:["check.js",String(i)]},{
+        ...options,callId:call.id,approve:async()=>{events.push("review "+i);return i!==6;},
+        execute:async()=>{await new Promise(r=>setImmediate(r));events.push("run "+i);return i ? "rows=2":"rows=1";}
+      });
+      return new ToolMessage({name:call.name,tool_call_id:call.id, content:item.status});
+    })));
+  assert.deepEqual(events,calls.slice(0,7).flatMap((_,i)=>["dispatch "+i,"review "+i,...(i===6?[]:["run "+i])]));
+  assert.deepEqual(report.validations?.map(v=>v.status),["failed",...Array(5).fill("passed"),"blocked"]);
+  assert.equal(new Set(report.validations?.map(v=>v.proof?.id)).size,7);
+  assert.ok(isToolMessage(replies[7]!) && replies[7].status === "error");
+});
+
+test("aborting a validation lane stops waiting siblings without dispatch and leaves other tools independent", async t => {
+  const {report} = await fixture(t);
+  const { AIMessage, ToolMessage } = await import("@langchain/core/messages");
+  const { validationDispatch } = await import("../packages/agent-core/src/validation-dispatch");
+  const controller = new AbortController();
+  const middleware = validationDispatch(controller.signal, report);
+  const calls = ["run_validation","run_validation","read_file"].map((name,i)=>({name,id:"c"+i,args:{}}));
+  const turn = new AIMessage({content:"", tool_calls:calls});
+  const started:string[]=[];
+  let done!:()=>void;
+  const wait = new Promise<void>(resolve=>{done=resolve;});
+  const results = calls.map(call=>middleware.wrapToolCall!(
+    {state:{messages:[turn]},toolCall:call} as never, async ()=>{
+      started.push(call.id);
+      if (call.id==="c0") await wait;
+      return new ToolMessage({name:call.name,tool_call_id:call.id,content:"ok"});
+    }));
+  await results[2];
+  controller.abort();
+  done();
+  await results[0];
+  await assert.rejects(Promise.resolve(results[1]),{name:"AbortError"});
+  assert.deepEqual(started.sort(),["c0","c2"]);
+});
