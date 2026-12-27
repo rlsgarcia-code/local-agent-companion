@@ -201,6 +201,12 @@ cópia e o recibo na mesma transação do catálogo. A ponte preload e a interfa
 renderer/media.js usam o mesmo catálogo e player. O engine não recebe caminhos
 privados nem URLs de transferência.
 
+Para restrições da fonte, o adaptador mantém o código `restricted` e informa
+o motivo reconhecido em uma mensagem predefinida. Os diagnósticos brutos do
+yt-dlp permanecem fora do histórico. Não há nova tentativa automática nessas
+condições, inclusive para HTTP 429. Registros anteriores com mensagem genérica
+não permitem identificar a causa específica retroativamente.
+
 Aceite automatizado em test/home-media.test.ts e test/task-completion.test.ts
 com modelo e mídia simulados. Inclui os dois agentes, recusas, cancelamento,
 reconexão, concorrência, IDs, fila e correspondência de recibos.

@@ -15,14 +15,40 @@ const reasons = {
   conversion: "O FFmpeg não conseguiu converter o áudio.",
   unknown: "O yt-dlp não retornou áudio utilizável. A causa não foi identificada.",
 } as const;
+// Keep the existing restricted policy for every denial, including rate limits.
+// Only allowlisted text crosses the desktop/engine boundary.
+const restrictions = {
+  rate: "A fonte limitou a frequência de solicitações (HTTP 429).",
+  authentication: "A fonte solicitou autenticação.",
+  unauthorized: "A fonte exige autenticação (HTTP 401).",
+  forbidden: "A fonte recusou a transferência (HTTP 403).",
+  private: "O vídeo é privado.",
+  members: "O acesso ao vídeo é exclusivo para membros.",
+  region: "O vídeo tem restrição regional.",
+  age: "O vídeo tem restrição de idade.",
+  drm: "O conteúdo tem proteção DRM.",
+} as const;
+
 export class AcquisitionError extends Error {
-  constructor(readonly code: keyof typeof reasons) { super(reasons[code]); }
+  constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions) {
+    super(code === "restricted" && restriction
+      ? restrictions[restriction] + " Nenhuma cópia foi salva. Se você já tem o arquivo autorizado, use Biblioteca → Importar."
+      : reasons[code]);
+  }
 }
 
 // Map the downloader's technical diagnostics to closed codes. Never return
 // the original text (it may contain private paths, signed URLs or page data).
 export function acquisitionFailure(stderr: string): AcquisitionError {
-  if (/HTTP Error (401|403|429)|sign in|login required|private video|age.restricted|members.only|not available in your country|DRM.protected/i.test(stderr)) return new AcquisitionError("restricted");
+  if (/HTTP Error 429\b/i.test(stderr)) return new AcquisitionError("restricted", "rate");
+  if (/DRM.protected/i.test(stderr)) return new AcquisitionError("restricted", "drm");
+  if (/private video/i.test(stderr)) return new AcquisitionError("restricted", "private");
+  if (/members.only/i.test(stderr)) return new AcquisitionError("restricted", "members");
+  if (/not available in your country/i.test(stderr)) return new AcquisitionError("restricted", "region");
+  if (/age.restricted/i.test(stderr)) return new AcquisitionError("restricted", "age");
+  if (/HTTP Error 401\b/i.test(stderr)) return new AcquisitionError("restricted", "unauthorized");
+  if (/HTTP Error 403\b/i.test(stderr)) return new AcquisitionError("restricted", "forbidden");
+  if (/sign in|login required/i.test(stderr)) return new AcquisitionError("restricted", "authentication");
   if (/maximum file size|max.filesize|larger than max|longer than max/i.test(stderr)) return new AcquisitionError("limit");
   if (/no supported JavaScript runtime|challenge solving failed|signature extraction failed|unsupported option|no such option/i.test(stderr)) return new AcquisitionError("dependency");
   if (/video unavailable|requested format is not available|no video formats|video has been removed/i.test(stderr)) return new AcquisitionError("unavailable");

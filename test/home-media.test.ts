@@ -1019,6 +1019,32 @@ test("downloader exposes only closed failure categories, including through libra
   } finally { library.close(); }
 });
 
+test("source restrictions retain a safe explanation without retrying or exposing provider data", async () => {
+  for (const [diagnostic, expected] of [
+    ["HTTP Error 429: Too Many Requests. timed out", "HTTP 429"],
+    ["HTTP Error 401: Unauthorized", "HTTP 401"],
+    ["HTTP Error 403: Forbidden", "HTTP 403"],
+    ["Sign in to confirm", "autenticação"],
+    ["Login required", "autenticação"],
+    ["Private video. Sign in", "privado"],
+    ["Members-only", "membros"],
+    ["Video not available in your country", "regional"],
+    ["Sign in to confirm. Age-restricted", "idade"],
+    ["DRM protected", "DRM"],
+  ] as const) {
+    const error = acquisitionFailure(diagnostic + " https://example.invalid/?token=secret /private/test");
+    assert.equal(error.code, "restricted");
+    assert.ok(error.message.includes(expected));
+    assert.match(error.message, /Biblioteca → Importar/);
+    assert.doesNotMatch(error.message, /example|secret|private|https:/);
+    let attempts = 0;
+    await assert.rejects(stageTransfer(new AbortController().signal,
+      async () => { attempts++; throw error; }, async () => assert.fail("No retry")),
+      cause => cause === error);
+    assert.equal(attempts, 1);
+  }
+});
+
 test("staging retries one transient transfer only after discard, never a refusal or abort", async () => {
   for(const code of ["restricted","unknown","unavailable","dependency","conversion","limit","cancelled","transport"] as const) {
     const events:string[]=[];
