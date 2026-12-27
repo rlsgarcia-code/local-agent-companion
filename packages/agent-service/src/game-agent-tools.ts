@@ -98,13 +98,39 @@ export class GameAgentTools {
     try{return prepareGameReviewImage(file,()=>this.blobs.read(reg,file),binding);}
     catch{throw new AgentError(errors.invalid,"Image review requires an exact supported PNG within the byte/pixel limits. Original data was preserved.");}
   }
+  async observeSubmission(reg: Registration, tool: "game_build" | "game_validate", receipt: unknown, signal?: AbortSignal) {
+    const job = receipt as Partial<GameProductionJob> | null;
+    if (!job || typeof job.id !== "string" || job.kind !== (tool === "game_build" ? "build" : "validate") ||
+        !job.state || !["admitting", "queued", "running"].includes(job.state)) return receipt;
+    try {
+      return await this.observeJob(reg, job.id, tool === "game_build" ? 10000 : 45000, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { ...job, guidance: "Job submitted. Observation unavailable. Read this id with game_job; never submit it again." };
+    }
+  }
+  private async observeJob(reg: Registration, id: string, waitMs: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const deadline = performance.now() + waitMs;
+    let job = this.production.job(reg, id);
+    while (["admitting", "queued", "running", "cancelling"].includes(job.state)) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      await delay(Math.min(250, remaining), undefined, { signal });
+      signal?.throwIfAborted();
+      job = this.production.job(reg, id);
+    }
+    return this.jobView(reg, job);
+  }
   private jobView(reg: Registration, job: GameProductionJob) {
     if (job.kind === "build") return {
       ...job, collectors: this.production.collectorHints(reg, job.engine),
-      guidance: "Use game_job with id and waitMs:30000 until completed or terminal. Never resubmit pending work. Only after completion call game_validate with buildId equal to this job id and an appropriate collectorId. Inspect its job and reports. Registration does not prove availability."
+      guidance: job.state === "completed"
+        ? "Build completed. For runtime evidence request game_validate with this id as buildId and an installed collectorId. No need to poll this build again."
+        : "Use game_job with id and waitMs:30000 until completed or terminal. Never resubmit pending work. Only after completion call game_validate with buildId equal to this job id and an appropriate collectorId. Inspect its job and reports. Registration does not prove availability."
     };
     if (job.kind !== "validate" || job.state !== "completed") return job;
-    return { ...job, reports: job.reportIds?.slice(0, 4).map(id => {
+    return { ...job, omittedReports: Math.max(0, (job.reportIds?.length ?? 0) - 16), reports: job.reportIds?.slice(0, 16).map(id => {
       const report = this.production.report(reg, id);
       return { id, ...(report.testCase ? { testCase: report.testCase } : {}), counts: reportHeader(report).counts,
         failures: report.checks.filter(check => check.status === "failed").slice(0, 4)
@@ -250,16 +276,7 @@ export class GameAgentTools {
         // Observe only the original job. Expiry returns the last observed state.
         // Cancellation stops this read, never changes the underlying job.
         const { id, waitMs = 0 } = args as z.infer<typeof gameAgentSchemas.game_job>;
-        const deadline = performance.now() + waitMs;
-        let job = this.production.job(reg, id);
-        while (["admitting", "queued", "running", "cancelling"].includes(job.state)) {
-          const remaining = deadline - performance.now();
-          if (remaining <= 0) break;
-          await delay(Math.min(250, remaining), undefined, { signal });
-          signal?.throwIfAborted();
-          job = this.production.job(reg, id);
-        }
-        return this.jobView(reg, job);
+        return this.observeJob(reg, id, waitMs, signal);
       }
       case "game_jobs": return this.store.db.transaction(() => {
         const request = args as z.infer<typeof gameAgentSchemas.game_jobs>, project = this.projects.get(reg, request.projectId);
@@ -302,6 +319,39 @@ export class GameAgentTools {
     if (Buffer.byteLength(JSON.stringify(value)) <= 128 * 1024) return value;
     return { error: "game-result-requires-sdk-download", sha256: createHash("sha256").update(JSON.stringify(value)).digest("hex"),
       message: "The complete result is preserved in the project API. Read file references or use SDK transfers; do not invent or truncate missing project data." };
+  }
+  // A terminal diagnostic, never evidence of acceptance. Only this run's
+  // acknowledged submissions qualify, not the latest jobs in the workspace.
+  savedProgress(reg: Registration, runId: string): string | undefined {
+    const row = this.store.db.prepare(`SELECT j.value FROM receipts r
+      JOIN operation_identities i ON i.id=r.id
+      JOIN game_production_jobs j ON j.namespace=r.namespace AND j.id=json_extract(r.value,'$.id')
+      WHERE r.namespace=? AND r.run=? AND r.status IN ('completed','reconciled')
+      AND i.tool IN ('game_validate','game_build') AND j.state='completed'
+      ORDER BY r.rowid DESC LIMIT 1`).get(namespace(reg), runId) as { value: string } | undefined;
+    if (!row) return;
+    const job = JSON.parse(row.value) as GameProductionJob;
+    const build = job.kind === "validate" && job.buildId ? this.production.job(reg, job.buildId) : job;
+    if (build.kind !== "build" || build.state !== "completed" || build.projectId !== job.projectId ||
+        build.sourceHash !== job.sourceHash || build.revision !== job.revision) return;
+    const saved = `Game Studio · Build da revisão ${build.revision} salvo.`;
+    const current = this.projects.get(reg, build.projectId);
+    const stale = current.revision !== build.revision || current.contentHash !== build.sourceHash
+      ? " O projeto já mudou desde esse build." : "";
+    if (job.kind !== "validate" || !job.reportIds?.length)
+      return saved + stale + " Não há validação concluída nesse recibo.";
+    let passed = 0, failed = 0, unverified = 0;
+    for (const id of new Set(job.reportIds)) {
+      const report = this.production.report(reg, id);
+      if (report.jobId !== job.id || report.buildId !== build.id || report.sourceHash !== build.sourceHash ||
+          report.projectId !== build.projectId || report.revision !== build.revision) return;
+      for (const check of report.checks) {
+        if (check.status === "passed") passed++;
+        else if (check.status === "failed") failed++;
+        else unverified++;
+      }
+    }
+    return saved + stale + ` Última coleta com ${passed} verificações aprovadas, ${failed} ${failed === 1 ? "falha" : "falhas"} e ${unverified} sem confirmação. A avaliação do jogo ficou incompleta.`;
   }
   evidence(reg: Registration, runId: string, sessionId: string): GameCompletionEvidence {
     const changes: GameCompletionEvidence["changes"] = [];

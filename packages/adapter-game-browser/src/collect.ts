@@ -96,6 +96,15 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
             else if (step.action === "wait") await delay(step.ms, signal);
             else if (step.action === "resize") await opened.page.setViewportSize({ width: step.width, height: step.height });
             else if (step.action === "reload") await opened.page.reload({ waitUntil: "load", timeout: 5000 });
+            else if (step.action === "expect-in-viewport") {
+              // Do not click, capture or scroll before measuring the original layout.
+              const target = opened.page.locator(`css=${step.selector}`);
+              await target.waitFor({ state: "visible", timeout: 2000 });
+              const rect = await target.boundingBox({ timeout: 2000 });
+              const size = opened.page.viewportSize()!;
+              if (!rect || rect.x < 0 || rect.y < 0 || rect.x + rect.width > size.width || rect.y + rect.height > size.height)
+                throw new Error(`Element outside ${size.width}x${size.height} viewport: ${JSON.stringify(rect)}`);
+            }
             else if (step.action === "expect-visible") await opened.page.locator(`css=${step.selector}`).first().waitFor({ state: "visible", timeout: step.timeoutMs ?? 2000 });
             else if (step.action === "expect-text") {
               const locator = opened.page.locator(`css=${step.selector}`).first();

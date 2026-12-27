@@ -333,6 +333,10 @@ test("collector targets actual controls after resize and refuses ambiguous selec
       const button = document.createElement("button");
       button.id = "control";
       button.style.cssText = "position:fixed;right:5px;top:80px;z-index:5";
+      const clipped = document.createElement("div");
+      clipped.id = "clipped";
+      clipped.style.cssText = "position:fixed;left:0;top:320px;height:43px;width:80px";
+      document.body.append(clipped);
       button.textContent = "Ready";
       button.onpointerdown = e => {button.textContent = e.pointerType};
       document.body.append(button, document.createElement("button"));`);
@@ -343,6 +347,11 @@ test("collector targets actual controls after resize and refuses ambiguous selec
       { action: "tap-element", selector: "#control" },
       { action: "expect-text", selector: "#control", value: "touch" },
       { action: "click-element", selector: "button" },
+    ] }, { id: "bounds", steps: [
+      { action: "expect-in-viewport", selector: "#clipped" },
+      { action: "resize", width: 640, height: 360 },
+      { action: "expect-visible", selector: "#clipped" },
+      { action: "expect-in-viewport", selector: "#clipped" },
     ] }] }));
     const { job } = await build(f, source);
     const validation = await f.client.startGameValidation("gestures", job.id, f.collector.id);
@@ -351,5 +360,8 @@ test("collector targets actual controls after resize and refuses ambiguous selec
     assert.equal(report.checks[0]!.status, "failed");
     assert.match(report.checks[0]!.detail ?? "", /Step 6 \(click-element\)/);
     assert.deepEqual(report.environment.input, ["pointer", "touch"]);
+    const bounds = (await f.client.getGameReports(job.id))[2]!;
+    assert.equal(bounds.checks[0]!.status, "failed");
+    assert.match(bounds.checks[0]!.detail, /Step 4 \(expect-in-viewport\)/);
   } finally { await f.close(); }
 });

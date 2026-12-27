@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 960,
+    "height": 720
+  },
+  "scenarios": [
+    {
+      "id": "button-640",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 640,
+          "height": 360
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "wait",
+          "ms": 420
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#left"
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#left"
+        }
+      ]
+    },
+    {
+      "id": "canvas-640",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 640,
+          "height": 360
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "wait",
+          "ms": 420
+        },
+        {
+          "action": "expect-visible",
+          "selector": "canvas#game"
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "canvas#game"
+        }
+      ]
+    },
+    {
+      "id": "button-1031",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 1031,
+          "height": 580
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "wait",
+          "ms": 420
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#left"
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#left"
+        }
+      ]
+    },
+    {
+      "id": "canvas-1031",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 1031,
+          "height": 580
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "wait",
+          "ms": 420
+        },
+        {
+          "action": "expect-visible",
+          "selector": "canvas#game"
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "canvas#game"
+        }
+      ]
+    },
+    {
+      "id": "button-960",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 960,
+          "height": 720
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "wait",
+          "ms": 420
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#left"
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#left"
+        }
+      ]
+    },
+    {
+      "id": "canvas-960",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 960,
+          "height": 720
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "wait",
+          "ms": 420
+        },
+        {
+          "action": "expect-visible",
+          "selector": "canvas#game"
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "canvas#game"
+        }
+      ]
+    }
+  ]
+}

@@ -37,6 +37,16 @@ operações e evidências. Ela nunca é desserializada de um pedido de cliente.
 O supervisor escolhe semanticamente as ferramentas pelo pedido e pelo contexto.
 `game_studio` retorna a orientação completa, o projeto vinculado à conversa e as
 capacidades realmente sondadas. Não existe detector isolado da palavra “jogo”.
+No perfil compacto, quando o guia já está nas instruções, a ferramenta remete
+a ele. O índice mantém versões, disponibilidade, motivos, limites, operações
+e instruções dos coletores. Para consultar os manuais de adaptadores e
+processadores, use `game_studio` com `detailedGuides: true`.
+
+Se `game_read_file` está disponível, o contexto de inferência pode substituir
+o conteúdo textual longo de uma escrita confirmada por uma referência à
+revisão gravada. Antes de editar, leia a versão exata pelo caminho e revisão.
+Essa projeção não altera o checkpoint, o recibo, a aprovação ou o arquivo.
+
 No Deep Agent, os sete especialistas são subagentes síncronos oficiais, sem outro
 coordenador. No Standard, o supervisor dispõe do perfil e das mesmas ferramentas;
 a delegação em sete subagentes é uma capacidade do caminho Deep.
@@ -154,6 +164,13 @@ podem ser paralelas; a coleta de um build novo não pode antecipar o resultado d
 build na mesma rodada. IDs históricos continuam consultáveis e não comprovam
 uma fonte posterior. Não há outro scheduler ou loop de ferramentas.
 
+No ambiente Game Design com `game_job` ativo, após salvar o recibo de
+submissão o serviço acompanha o mesmo ID por até 10 s em `game_build` e
+45 s em `game_validate`. Se o resultado ainda estiver pendente, consulte
+esse ID. Não repita a submissão. Cada etapa conserva sua autorização.
+A prévia da validação concluída mostra até 16 relatórios. Verifique
+`omittedReports` e recupere os restantes antes de afirmar cobertura completa.
+
 `game_job` aceita `waitMs` inteiro de 0 a 45000. O padrão é consulta imediata.
 A espera lê o mesmo ID, encerra em estado terminal ou de reconciliação e
 devolve o último estado ao atingir o limite. Interromper a leitura deixa o
@@ -166,7 +183,12 @@ fonte, sem certificar qualidade. Não inclui receitas ou bytes. Retomar uma conv
 não exige adivinhar IDs: o artefato e o job têm identidades distintas. Uma edição
 posterior exige outro build para testar esses novos arquivos.
 
-Em receitas web, `click-element` e `tap-element` exigem um `selector` CSS
+Em receitas web, use `expect-in-viewport` com um `selector` CSS único após
+`resize` e antes de tocar, clicar ou capturar. Uma caixa parcialmente fora
+da tela reprova mesmo quando `expect-visible` passa. A verificação geométrica
+não detecta oclusão por outros elementos ou recorte interno de um ancestral.
+
+Nas mesmas receitas, `click-element` e `tap-element` exigem um `selector` CSS
 único. Usam clique e toque reais do navegador com até dois segundos de espera.
 Uma sobreposição, alvo desabilitado ou seletor ambíguo pode impedir a ação.
 Para posições no canvas permanecem `click` e `tap` com coordenadas normalizadas.

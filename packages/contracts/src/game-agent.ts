@@ -29,7 +29,7 @@ const agentDocument = z.object({ ...gameDocument.shape,
   files: gameDocument.shape.files.default([]), assets: gameDocument.shape.assets.default([]),
 }).strict().pipe(gameDocument).describe("Nested project object with title, brief object and engine. Omit storage metadata for a draft. Never JSON-encode this object as a string.");
 export const gameAgentSchemas = {
-  game_studio: z.object({}).strict(),
+  game_studio: z.object({ detailedGuides: z.boolean().optional() }).strict(),
   game_projects: z.object({ cursor: z.number().int().nonnegative().default(0) }).strict(),
   game_select: z.object(project).strict(),
   game_project: z.object({ ...project, fileCursor: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(100).default(40) }).strict(),
@@ -89,7 +89,7 @@ export type GameToolInputRejection = {
 };
 
 export const gameAgentDescriptions: Record<GameAgentToolName, string> = {
-  game_studio: "Recover the game linked to this conversation, actual installed capabilities and the full production guide. Use for game creation/continuation, never as proof of completion.",
+  game_studio: "Recover the game linked to this conversation, actual installed capabilities and the production guide. Set detailedGuides:true for complete adapter, collector and asset instructions. Use for game creation/continuation, never as proof of completion.",
   game_projects: "List game projects in this authenticated product/profile/workspace. Paginate with cursor.",
   game_select: "Link an existing game project to this conversation for explicit continuation; does not copy files, migrate its engine or change its design.",
   game_project: "Read the pinned current design, revision and project file references. No host filesystem access.",

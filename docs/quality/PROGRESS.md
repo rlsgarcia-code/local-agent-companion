@@ -679,3 +679,169 @@ jogabilidade é uma observação de produto separada desses testes de código.
 Nenhum jogo obteve aceite humano de qualidade de portal. As melhorias
 posteriores ao Test 0.13.21.4 estão na branch de qualificação. Nenhuma
 mudança em produção, no Alien ou em dados pessoais.
+
+## B19 · Reservar espaço para testar depois de construir
+
+**Objetivo de teste.** Entregar Pulso de Luz a partir de um projeto vazio,
+com o pedido G1 sem pistas adicionais. Exigir build, validação e resposta
+final dentro do mesmo bloco de 40 chamadas e 520 mil tokens. Observar à
+parte a inatividade, uma estratégia trivial e uma partida dirigida. Comparar
+com a execução B8 e com o controle independente Codex/Pulso. A meta de jogo
+continua incluindo qualidade visual, controle e decisões com consequências.
+
+**Mudança no motor.** Base f85f7ac, branch test/environment-product-quality.
+A cada pergunta ao modelo, o histórico carregava outra vez até o código já
+gravado no Studio. Agora a visão de trabalho pode omitir o corpo de um arquivo
+de texto acima de 3 KiB se houver confirmação da mesma chamada, ferramenta,
+projeto e revisão seguinte, com hash da revisão e leitura disponível.
+Ficam o caminho, o tamanho e como recuperar a versão exata via game_read_file.
+O histórico persistido, o recibo e a entrada que passou pela aprovação ficam
+intactos. Sem projeção de conteúdo binário, acima do limite de leitura direta,
+em chamadas paralelas, recusadas ou sem recibo correspondente. Não muda limites,
+acesso a ferramentas, aprovação ou contabilidade.
+
+**Controle pareado sem inferência.** Aplicando ambas as versões ao mesmo
+histórico final de Arcos B16, a parcela das mensagens na estimativa de reserva
+passou de 106.560 a 79.211 bytes (−25,7%). Apenas game_create_files mudou.
+A medição exclui catálogo, instruções e margem de saída. Não representa
+tokens faturados ou redução de latência. Artefato contexto-G3-B19.json.
+
+**Resultado real de G1.** Projeto novo, Deep, executor gpt-6.2-sol e auxiliares
+gpt-4.1-mini. Em 131,762 s e 14 chamadas (249.609 tokens de entrada, 10.569
+de saída) o agente criou seis arquivos juntos, detectou uma referência
+inválida no sexto cenário de teste, releu a receita, corrigiu e reconferiu.
+Build 9ddc73e3-471e-46df-ba33-4079837336e6, revisão 4, concluído.
+O agente consultou o build e releu src/main.ts em paralelo. A reserva da
+próxima chamada não coube. Estado failed, sem validação autônoma. A projeção
+reduz o histórico anterior e uma releitura ainda pode trazer o arquivo
+inteiro de volta. Não recomendar ganho de custo com base nessa amostra.
+
+**Separação de responsabilidades.** Eu acionei a validação 091da089-f9e6-4d44-bbec-33a84b74c6ed
+no mesmo build, sem editar a receita ou a fonte. Passaram as duas verificações
+de inicialização e os seis cenários do agente, 76 passos no total. Teclado,
+toque, pausa com comparação visual, reinício, derrota, vitória com 1.800 pontos
+e alternância do controle de som. O teste de som verifica o estado do botão,
+sem comprovar a qualidade do áudio. Evidência G1-controle19/reports.json.
+
+**Comparação de produto.** Parado, perdeu sem pontuar. A versão B8 perdia com
+500 pontos e meu controle Codex/Pulso perdia com zero. Em ensaio adicional,
+uma única tecla esquerda chegou ao segundo setor, mas perdeu com 200 pontos.
+Alternar esquerda e direita a cada pulso perdeu no segundo setor com 400 pontos.
+Essa estratégia vencia tanto B8 como meu controle. B19 exige ler ao menos
+parte da sequência e oferece pontos extras na borda. Ainda são nove pulsos
+fixos, com pouco conteúdo para repetir. Em 640×360 os controles inferiores
+terminam em y=362,47. O recorte de 2,47 px é pequeno, mas real. Não houve
+erro de página. Evidências g1v19-play.json, g1v19-640.png e g1v19-alternate-6.png.
+Regressão B19 com 1.049 testes, 42 de repositório, navegador real à parte,
+build, checagens TypeScript e roteamento LiteLLM aprovados.
+
+## B20 · Receber o resultado do trabalho já autorizado
+
+**Hipótese.** Diminuir as chamadas necessárias entre a gravação e a verificação.
+O ambiente Game Design, quando tem game_job ativo, observa o mesmo job após
+gravar o recibo da submissão. Até 10 s para o build e 45 s para a validação.
+Cada operação mantém sua própria autorização. Se o tempo acabar, devolve o
+estado observado. Se a leitura falhar, mantém o ID já submetido. A espera
+é cancelável. Não reenvia o trabalho, nem dispara validação implicitamente.
+A prévia de validação inclui até 16 relatórios com contador de omitidos.
+O índice de capacidades conserva disponibilidade, versões, motivos, recursos
+e instruções do coletor. Os manuais de adaptadores e processamento ficam
+disponíveis em game_studio com detailedGuides=true. O formato anterior
+continua aceito. Sem nova ferramenta ou troca de provedor.
+
+**G1 real desde o zero.** Mesmo pedido, perfil descartável, Deep e mesmos
+modelos e teto de B19. O agente solicitou os manuais detalhados já na primeira
+consulta. A economia pelo índice foi zero nesta amostra. Build 854d9963-cd37-41fc-a214-fd9353ef51f9
+e validação 0263effd-02f3-4291-88cf-033e3726bb2e concluídos na revisão 3.
+O build retornou pronto. A validação excedeu a primeira espera, foi consultada
+pelo mesmo ID e terminou. Uma submissão por etapa. O agente recebeu os seis
+relatórios. Passaram os dois checks de inicialização e todos os cinco cenários
+com 79 passos no total, incluindo inatividade, gesto único, toque, pausa,
+risco e vitória. Evidência g1v20-854d9963/reports.json.
+
+Após consultar qualidade, workflow e relatórios, o agente pediu ferramentas
+para verificar a disponibilidade de revisão visual e não conseguiu reservar
+a próxima chamada. 214,844 s, 14 chamadas, 249.687 tokens de entrada e
+11.853 de saída. Estado failed. O agente alcançou e conferiu a validação,
+mas não concluiu sua avaliação nem deu a resposta final. Este é um avanço
+em relação a B19, sem prova de causalidade entre rodadas não deterministas.
+A vitória de 900 pontos usa esquerda e direita alternadas nas nove ondas,
+com Enter entre etapas. O código confirma essa sequência fixa. A escolha
+de tempo pode dar bônus, mas o atalho é suficiente para vencer. Neste ponto,
+B20 regride em relação a B19 e empata com minha referência. Não é uma
+demonstração de qualidade de portal. O toggle de som não comprova mixagem.
+
+## B21 · Diagnóstico de entrega parcial e teste de enquadramento
+
+**Teste de diagnóstico.** Para Game Design no desktop, quando o saldo da
+política não admite outra chamada e não pode ser ampliado, o motor agora
+resume a última submissão concluída com recibo da própria rodada. Confere
+namespace, revisão, hash da fonte, IDs de build e validação. Informa se
+o projeto já mudou. Uma coleta concluída não significa aprovação do jogo.
+O estado continua de falha. A consulta usa somente dados locais, sem pedir
+ao modelo que redija a resposta. Sem recibo aplicável mantém o diagnóstico
+anterior. Conferência em modo de leitura sobre os três bancos reais de ensaio
+em recibos-B21.json.
+
+| Ensaio | Resultado que pode ser comunicado |
+|---|---|
+| G1 B19 | Build r4 salvo. Não atribuiu à rodada a validação que executei depois. |
+| G1 B20 | Build r3 salvo. Sete verificações aprovadas. Avaliação incompleta. |
+| G3 B16 | Build r3 salvo. Cinco verificações aprovadas e uma falha. |
+
+O ensaio também recusou cada leitura em outro perfil. Nos dois grafos o
+teste da coleta com resultado não verificado preservou essa distinção em vez
+de contar um sucesso. A leitura retrospectiva não alterou a mensagem
+persistida no aplicativo nem verificou a apresentação na janela instalada.
+
+**Teste que faltava.** O navegador consegue clicar em elementos rolando a
+página. Uma asserção de visibilidade pode passar até quando o controle está
+fora da tela. A nova ação expect-in-viewport mede o retângulo de um seletor
+único sem rolar. Não mede oclusão ou contraste. Com a receita independente
+[g1-b20-observer.json](g1-b20-observer.json), uma cópia com fontes e hashes
+conferidos de B20 e só a receita trocada, o coletor apontou o seguinte.
+O controle Codex/Pulso teve a mesma medição geométrica em Chrome offline.
+As medidas são durante a partida, após redimensionar e iniciar.
+
+| Tela | Companion B20 | Codex/Pulso |
+|---|---|---|
+| 640 × 360 | Canvas e botão esquerdo dentro | Ambos dentro |
+| 1031 × 580 | Canvas até y=623,91 e botão entre 633,91 e 681,91. Ambos reprovados. | Ambos dentro |
+| 960 × 720 | Ambos dentro | Ambos dentro |
+
+Em 1031 × 580 as duas verificações expect-visible passaram. Só a nova
+medição revelou o problema. Evidências em G1-layout21 e Codex/Pulso-layout.json.
+O guia agora pede testes de enquadramento e ciclos curtos de comandos sem
+usar as pistas. A próxima geração precisa demonstrar o uso dessas instruções.
+
+**Artefatos locais.** Exportei pelo SDK os sete arquivos de cada build com
+conferência de SHA-256, mantendo as licenças. Abrir [B19](Companion/Pulso-B19/jogar/index.html),
+[B20](Companion/Pulso-B20/jogar/index.html) e [controle](Codex/Pulso/index.html)
+na cópia deste relatório em Documentos. Os três iniciaram em Chrome offline
+e marcaram pontos após o primeiro movimento. Sem erro de página ou requisição
+falha. Em 960 × 720 com as suítes rodando, 175 intervalos de requestAnimationFrame
+por jogo, mediana de 16,7 ms, p95 de 16,7 ms em B19 e B20 e 16,8 ms na
+referência. Nenhum intervalo maior que 50 ms. É uma amostra curta da cadência
+do navegador, não uma medição de quadros efetivamente apresentados em celular.
+Evidência cadencia21.json.
+
+**Regressão.** Em B20 e B21 passaram 1.051 testes da suíte principal e
+42 de repositório, mais o teste de navegador descartável executado à parte.
+Build, engine:check, check e roteamento LiteLLM aprovados. Após o último
+ajuste de texto aos guias, novo engine darwin-arm64 e 66 testes direcionados
+aprovados, incluindo as permissões de mídia. O build é de laboratório.
+A instalação Test 0.13.21.4 no Mac já contém as autorizações por lote.
+Não houve atualização de instalação ou envio para o Alien nesta etapa.
+
+## Posição após B21
+
+| Ambiente | Comprovado até aqui | Próxima prova necessária |
+|---|---|---|
+| Assistente | Saldo B16 entregue e verificado no percurso principal | Repetir com outra aplicação e com recarga imediata após confirmar uma exclusão |
+| Músicas e Vídeos | Áudio autorizado real individual, pesquisa recuperada, lote com falha controlada, persistência e player | Várias fontes autorizadas reais, falha intermediária e reprodução pedida no mesmo lote. Aquisição de vídeo continua em aberto |
+| Game Design 1D | Duas versões jogáveis. Em B20 o agente também acionou e consultou os testes | Corrigir recorte e estratégia trivial, preservar tempo para responder e validar novamente |
+| Game Design 2D | Jardim dos Ventos B10 com controle e arte consistentes | Repetir a geração com o coletor atualizado e medir uso efetivo pelo agente |
+| Game Design 3D | Arcos B16 com renderização e testes reais, diagnóstico da falha confirmado em B21 | Eliminar vitória com um comando e conferir o ciclo de reparo do agente |
+
+A qualidade de portal ainda depende de avaliação humana. Uma execução de
+teste com sucesso técnico parcial permanece registrada como tal.

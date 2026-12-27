@@ -8,12 +8,29 @@ import { interrupt } from "@langchain/langgraph";
 import { z } from "zod";
 import { AgentError, errors, type ToolSpec } from "../../contracts/src/index";
 import { prepareGameProduction } from "../../game-design/src/index";
+import { projectCommittedGameSources } from "./game-source-context";
 import { graphOperationId } from "./operations";
 import type { GameCompletionEvidence, GameToolInputRejection, GameTaskProjectContext } from "../../contracts/src/game-agent";
 import { gameArgumentValidation } from "./game-argument-validation";
 import { gameDocument } from "../../contracts/src/games";
 import { executionContract } from "./task-completion";
 export type { GameCompletionEvidence } from "../../contracts/src/game-agent";
+
+// Keep availability, versions, resource limits, operations and reasons.
+// Fetch long installation-specific manuals only when selected by the agent.
+function studioIndex(result: object) {
+  if (!("capabilities" in result) || !result.capabilities || typeof result.capabilities !== "object" ||
+      Array.isArray(result.capabilities)) return result;
+  const capabilities = { ...result.capabilities } as Record<string, unknown>;
+  for (const group of ["adapters", "assetProcessors"]) {
+    const items = capabilities[group];
+    if (Array.isArray(items)) capabilities[group] = items.map(item => {
+      if (!item || typeof item.projectGuide !== "string") return item;
+      return { ...item, projectGuide: "Full guide via game_studio({detailedGuides:true})." };
+    });
+  }
+  return { ...result, capabilities };
+}
 
 /** Supplied only by the service owner. Never deserialized from client/model input. */
 export type GameAgentPort = {
@@ -63,7 +80,8 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
       if (options.compact && definition.name === "game_studio" &&
           (outcome === "game_delivery" || outcome === "game_project_change") &&
           result && typeof result === "object" && "guide" in result && result.guide === profile.guide) {
-        return JSON.stringify({ ...result, guide: "See the identical production guide in your system instructions." });
+        const view = (input as { detailedGuides?: boolean }).detailedGuides ? result : studioIndex(result);
+        return JSON.stringify({ ...view, guide: "See the identical production guide in your system instructions." });
       }
       return JSON.stringify(result);
     }
@@ -80,7 +98,9 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
   const guidance = createMiddleware({ name: "GameProductionGuidance", stateSchema: z.object({ taskContract: executionContract.optional() }), wrapModelCall: (request, handler) => {
     const outcome = request.state.taskContract?.outcome;
     if (outcome !== undefined && outcome !== "game_delivery" && outcome !== "game_project_change") return handler(request);
-    return handler({ ...request, systemMessage: request.systemMessage.concat(
+    const messages = options.compact && request.tools.some(t => t.name === "game_read_file")
+      ? projectCommittedGameSources(request.messages) : request.messages;
+    return handler({ ...request, messages, systemMessage: request.systemMessage.concat(
       `\n\nGame production guidance. Apply only the steps relevant to the user's actual scope; a bounded edit does not authorize a full rewrite or claim game delivery. Tool names in this guide do not grant capabilities or permissions: consult the installed catalog through game_studio.\n${profile.guide}`,
     ) });
   } });

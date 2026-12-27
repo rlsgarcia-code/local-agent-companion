@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import { projectCommittedGameSources } from "../packages/agent-core/src/game-source-context";
 import { mkdtemp, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
@@ -762,3 +764,63 @@ for (const decision of ["approve", "deny", "concurrent"] as const)
       if(decision!=="approve")assert.equal((f.store.db.prepare("select count(*) as n from transfers").get() as {n:number}).n,0);
     } finally {await f.close();}
   });
+
+test("only project confirmed, recoverable game writes for the model, preserving checkpoint and parallel calls", () => {
+  const file = { path: "src/main.ts", mime: "text/plain", content: "x".repeat(12000) };
+  const small = { ...file, path: "game.web.json", content: "{}" };
+  const binding = { projectId: "game", expectedRevision: 2 };
+  const call = { id: "batch", name: "game_create_files", type: "tool_call" as const, args: { ...binding, files: [file, small] } };
+  const reasoning = { type: "reasoning" as const, id: "rs_example", reasoning: "metadata" };
+  const message = new AIMessage({ id: "turn", name: "model", content: [reasoning, call], tool_calls: [call],
+    response_metadata: { output_version: "v1", model_provider: "openai" } });
+  const receipt = { id: "game", revision: 3, contentHash: "a".repeat(64) };
+  const result = { tool_call_id: call.id, name: call.name, status: "success" as const, content: JSON.stringify(receipt) };
+  const stored = new ToolMessage(result);
+  const original = JSON.stringify(message);
+  const [view, evidence] = projectCommittedGameSources([message, stored]);
+  assert.ok(view instanceof AIMessage);
+  assert.equal(view.id, message.id);
+  assert.equal(view.tool_calls?.[0]?.id, call.id);
+  assert.match(view.tool_calls?.[0]?.args.files[0].content, /game_read_file.*revision 3/);
+  assert.deepEqual(view.tool_calls?.[0]?.args.files[1], small);
+  assert.deepEqual(view.content, [reasoning, view.tool_calls?.[0]]);
+  assert.ok(JSON.stringify(view).length < 3000);
+  assert.equal(JSON.stringify(message), original);
+  assert.equal(evidence, stored);
+  for (const patch of [{status: "error" as const}, {tool_call_id:"other"}, {name:"other"},
+    ...["invalid", "null", '{"denied":true}', ...[{id:"other"}, {revision:4}, {contentHash:""}]
+      .map(p => JSON.stringify({...receipt, ...p}))].map(content => ({content}))])
+    assert.equal(projectCommittedGameSources([message, new ToolMessage({...result, ...patch})])[0], message);
+  const parallel = new AIMessage({ content: "", tool_calls: [call, {...call,id:"second"}] });
+  assert.equal(projectCommittedGameSources([parallel, stored])[0], parallel);
+  for (const [encoding, bytes, keep] of [["utf-8",12000,false],["base64",12000,true],["utf-8",262145,true]] as const) {
+    const write = { ...call, name:"game_write_file", args:{ ...binding, ...file, encoding, content:"z".repeat(bytes) } };
+    const single = new AIMessage({ content: "", tool_calls: [write] });
+    const [projected] = projectCommittedGameSources([single, new ToolMessage({...result, name:write.name})]);
+    assert.equal(projected === single, keep);
+  }
+});
+
+test("the compact Studio index preserves availability and retrieves installation guides on demand", async () => {
+  const model = new FakeToolCallingModel({ toolCalls: [[{ name:"game_studio", args:{}, id:"index" }],
+    [{ name:"game_studio", args:{ detailedGuides:true }, id:"details" }], []] });
+  const capabilities = {
+    adapters: [{id:"engine", available:true, projectGuide:"adapter manual"}],
+    assetProcessors: [{id:"processor", available:false, reason:"offline", projectGuide:"asset manual"}],
+    collectors: [{id:"browser", projectGuide:"test manual"}],
+  };
+  const profile = gameProductionProfile({ catalog: GAME_AGENT_TOOLS.filter(t => t.name === "game_studio"),
+    invoke: async () => ({ guide: gameProductionModule.guide, capabilities }), evidence: () => ({ changes: [], projects: [] }) },
+    { mode:"execute", compact:true, signal:new AbortController().signal, modelForRole:()=>model, readTools:[] })!;
+  const contract = createMiddleware({ name:"IndexContract", stateSchema:z.object({taskContract:taskContractSchema.optional()}),
+    beforeAgent: () => ({ taskContract:taskContractSchema.parse({outcome:"game_delivery",objective:"Play",reason:"test",requiredEvidence:"none",acceptanceCriteria:[]}) }) });
+  const state = await createAgent({model, tools:profile.tools, middleware:[contract,...profile.middleware]})
+    .invoke({messages:[{role:"user",content:"Inspect"}]});
+  const [index, details] = state.messages.filter(m => m.name === "game_studio").map(m => JSON.parse(m.text).capabilities);
+  assert.match(index.adapters[0].projectGuide, /detailedGuides/);
+  assert.equal(index.assetProcessors[0].available, false);
+  assert.equal(index.assetProcessors[0].reason, "offline");
+  assert.deepEqual(index.collectors, capabilities.collectors);
+  assert.equal(details.adapters[0].projectGuide, "adapter manual");
+  assert.deepEqual(details, capabilities);
+});

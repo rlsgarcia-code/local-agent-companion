@@ -1768,7 +1768,7 @@ export class AgentService {
             },
           },
           gameProduction: spec.spec.capabilityProfile === "game-production"
-            ? this.gamePort(reg, run, spec.spec.mode)
+            ? this.gamePort(reg, run, spec.spec.mode, () => spec.spec.environment === "game-design" && activeTools.has("game_job"))
             : undefined,
           workspaceProcesses: spec.spec.capabilityProfile === "workspace"
             ? {
@@ -1829,7 +1829,7 @@ export class AgentService {
                 return result;
               } }
             : undefined,
-          inferenceBudget: this.inferencePort(reg, run, controller.signal),
+          inferenceBudget: this.inferencePort(reg, run, controller.signal, true, spec.spec.environment === "game-design"),
           openPreview: async (url) => {
             const result = await this.wait(reg, run, "tool", { operation: "preview", url }) as { opened?: boolean; message?: string } | undefined;
             if (result?.opened !== true) throw new Error(result?.message || "Não foi possível confirmar a abertura do preview.");
@@ -2038,7 +2038,7 @@ export class AgentService {
     if(reg.product!=="kidos"||!this.options.adapter?.hasPendingInference)return false;
     try{return this.options.adapter.hasPendingInference(reg,this.installedInferenceContext(reg,run))!==false;}catch{return true;}
   }
-  private inferencePort(reg: Registration, run: Run, signal: AbortSignal, allowContinuation = true): InferenceBudgetPort {
+  private inferencePort(reg: Registration, run: Run, signal: AbortSignal, allowContinuation = true, gameProgress = false): InferenceBudgetPort {
     const starts = new Map<string, {minimum:number;pending:Promise<void>}>();
     const decisions = new Map<string, Promise<unknown>>();
     const begin = async (callId: string,minimumReservationTokens?:number) => {
@@ -2048,8 +2048,17 @@ export class AgentService {
           if (!state) return;
           if (!allowContinuation) throw new AgentError(errors.forbidden, "No inference allowance remains for an optional memory answer.");
           const blocked = state.budgets.filter((value) => value.exhausted);
-          if (blocked.some((value) => !value.canContinue)) throw new AgentError(errors.forbidden, minimumReservationTokens===undefined?"The installed inference budget is exhausted. Progress is saved; administrative policy review is required.":
+          if (blocked.some((value) => !value.canContinue)) {
+            let saved: string | undefined;
+            if (gameProgress) {
+              try { saved = this.gameAgent.savedProgress(reg, run.id); }
+              catch { /* A missing report must not hide the actual admission error. */ }
+            }
+            if (saved) throw new AgentError(errors.forbidden,
+              `O saldo de inferência não comporta outra chamada. A rodada foi interrompida.\n\n${saved}`);
+            throw new AgentError(errors.forbidden, minimumReservationTokens===undefined?"The installed inference budget is exhausted. Progress is saved; administrative policy review is required.":
             'The installed inference budget is exhausted for this model request. Its estimated reservation exceeds the remaining allocation. Progress is saved; administrative policy review is required.');
+          }
           const decision = { budgets: blocked }, key = contentHash(blocked.map((value) => ({ scope: value.scope, blocks: value.blocks, version: value.version, policy: value.policy,...(value.nextReservationTokens===undefined?{}:{nextReservationTokens:value.nextReservationTokens}) })));
           const allocation = blocked.map((value) => `${value.scope.kind === "namespace" ? "Ambiente compartilhado" : "Etapa do jogo"}: mais ${value.policy.callsPerBlock} chamadas aos modelos e ${value.policy.tokensPerBlock} tokens de alocação.`).join("\n");
           const requestEstimate=minimumReservationTokens===undefined?'':`\nReserva estimada desta chamada: ${Math.max(...blocked.map(value=>value.nextReservationTokens??value.reservedTokensPerCall))} tokens. É uma estimativa local; o uso real é informado pelo provedor.`;
@@ -2076,7 +2085,7 @@ export class AgentService {
       finish: (callId, usage) => { this.inferenceBudgets.finish(reg, run.id, callId, usage); starts.delete(callId); },
     };
   }
-  private gamePort(reg: Registration, run: Run, mode: "plan" | "review" | "execute"): GameAgentPort {
+  private gamePort(reg: Registration, run: Run, mode: "plan" | "review" | "execute", canObserve = () => false): GameAgentPort {
     if (reg.product === "kidos") throw new AgentError(errors.forbidden, "KidOS cannot use workspace game tools.");
     return { catalog: GAME_AGENT_TOOLS, evidence: () => this.gameAgent.evidence(reg, run.id, run.sessionId),
       currentProject: () => {
@@ -2093,7 +2102,7 @@ export class AgentService {
       if (mode === "plan" && definition.effect !== "read") throw new AgentError(errors.forbidden, "Plan mode cannot mutate games.");
       const prepared = this.gameAgent.prepare(name, input);
       this.assertToolArguments(reg, prepared);
-      return this.operation(reg, run, callId, name, prepared, async () => {
+      const receipt = await this.operation(reg, run, callId, name, prepared, async () => {
         try { this.gameAgent.preflight(reg, name, prepared); }
         catch (error) {
           if (error instanceof AgentError) return { ok: false, rejectedBeforeExternalDispatch: true,
@@ -2132,6 +2141,15 @@ export class AgentService {
           throw error;
         }
       }, definition.evidenceKind);
+      // The external submission is already durable. A failed/aborted read must
+      // never turn it into an uncertain mutation or submit a second job.
+      if (!canObserve() || (name !== "game_build" && name !== "game_validate")) return receipt;
+      const observed = await this.gameAgent.observeSubmission(reg, name, receipt, this.running.get(run.id)?.signal);
+      if (observed === receipt) return receipt;
+      const safe = this.protect(reg, this.gameAgent.bounded(observed));
+      this.emit(reg, run.sessionId, run.id, "game.activity", { tool: "game_job", effect: "read",
+        project: this.gameAgent.linked(reg, run.sessionId), result: safe });
+      return safe;
     } };
   }
   private async invokeTool(

@@ -148,6 +148,10 @@ test("validation preflight refuses impossible targets before consent and revalid
       assert.equal((f.observed[0]!.value as { error: { code: number } }).error.code, errors.missing);
       assert.deepEqual(f.observed[0]!.value, f.observed[1]!.value, "foreign target must not disclose its identity");
       const launched = f.observed[5]!.value as GameProductionJob;assert.equal(launched.kind, "validate", JSON.stringify(f.observed.slice(5)));await f.waitJob(launched.id);
+      const progress = f.service["gameAgent"].savedProgress(reg, run.id);
+      assert.match(progress ?? "", /Build da revisão 1 salvo.*0 verificações aprovadas, 0 falhas e 1 sem confirmação/);
+      assert.equal(f.service["gameAgent"].savedProgress(foreignReg, run.id), undefined);
+      assert.equal(f.service["gameAgent"].savedProgress(reg, "another-run"), undefined);
       const changed = f.observed[6]!.value as { ok: boolean; error: { code: number }; rejectedBeforeExternalDispatch?: boolean };
       assert.equal(changed.ok, false);assert.equal(changed.error.code, errors.unavailable);assert.equal(changed.rejectedBeforeExternalDispatch, undefined);
       assert.equal(f.control.probes - baselineProbes, 2, "preflight must not invoke collector probes");
@@ -261,5 +265,32 @@ test("game_job bounded reads observe a single existing job and keep the immediat
     assert.equal(jobs[2]!.state,"completed");
     assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM game_production_jobs").get() as {n:number}).n,1);
     assert.equal(f.control.collections,0);
+  } finally { await f.close(); }
+});
+
+test("post-receipt game observation is read-only, abortable and bound to the submitted job", async () => {
+  const f = await fixture([]);
+  try {
+    const tools = f.service["gameAgent"];
+    const project = await f.project("after-receipt");
+    f.control.hold = true;
+    const job = await f.build("only-build", project);
+    const denied = { denied: true };
+    assert.equal(await tools.observeSubmission(reg, "game_build", denied), denied);
+    assert.equal(await tools.observeSubmission(reg, "game_validate", job), job);
+    const abort = new AbortController();
+    const pending = tools.observeSubmission(reg, "game_build", job, abort.signal);
+    abort.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    const unknown = await tools.observeSubmission(reg, "game_build", { ...job, id: "missing" });
+    assert.match((unknown as {guidance:string}).guidance, /never submit/);
+    const resumed = tools.observeSubmission(reg, "game_build", job);
+    f.control.release();
+    const done = await resumed as GameProductionJob;
+    assert.equal(done.state, "completed");
+    assert.equal(done.id, job.id);
+    assert.equal(await tools.observeSubmission(reg, "game_build", done), done);
+    assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM game_production_jobs").get() as {n:number}).n, 1);
+    assert.equal(f.control.collections, 0);
   } finally { await f.close(); }
 });
