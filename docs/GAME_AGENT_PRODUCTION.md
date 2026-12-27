@@ -153,6 +153,12 @@ podem ser paralelas; a coleta de um build novo não pode antecipar o resultado d
 build na mesma rodada. IDs históricos continuam consultáveis e não comprovam
 uma fonte posterior. Não há outro scheduler ou loop de ferramentas.
 
+`game_job` aceita `waitMs` inteiro de 0 a 45000. O padrão é consulta imediata.
+A espera lê o mesmo ID, encerra em estado terminal ou de reconciliação e
+devolve o último estado ao atingir o limite. Interromper a leitura deixa o
+job intacto. Não reenviar uma operação pendente. Após validação, conferir
+os checks e o caso de teste, inclusive quando o coletor terminou com sucesso.
+
 `game_jobs` é leitura, inclusive em modo Plano e nos especialistas autorizados.
 Retorna a revisão/hash da fotografia e `matchesSource` por job; isso compara a
 fonte, sem certificar qualidade. Não inclui receitas ou bytes. Retomar uma conversa

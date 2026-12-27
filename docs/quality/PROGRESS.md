@@ -357,3 +357,40 @@ serviço e o script descartáveis. Repeti o percurso offline instrumentando
 o encerramento. O segundo JSON foi idêntico byte a byte e o preview, o
 cliente e o serviço fecharam normalmente, com saída 0, antes do limite de
 50 segundos. A causa da primeira demora continua aberta.
+
+## B12 · Medir o que o jogador precisa fazer
+
+Na geração B8, bastava acertar um arco por setor e a rota central já
+atendia ao requisito. Recompilei uma cópia dos seis arquivos originais
+acrescentando apenas a receita externa [de observação](g3-b8-observer.json).
+Inicialização e interação com pausa passaram no Chromium do coletor.
+A prova passiva começou com Enter. Sem pilotar, em cerca de 25 segundos,
+apareceu **Rota restaurada**, com 14/27 arcos, 1.600 pontos e 1/3 de casco.
+O sexto passo, que buscava a derrota, falhou. O job completou a coleta,
+mas o jogo não passou. Imagem e trace em G3-controle12. Este teste é de
+autoria do avaliador. A expectativa de derrota é específica da prova
+deste jogo. Outros jogos podem ter progressão automática por design.
+
+O coletor agora permite aguardar um estado visível e identifica o passo
+que falhou. O agente pode acompanhar um job já existente com espera limitada.
+A orientação do Studio pede testes na primeira versão jogável e contraste
+entre participação e inatividade quando pertinente. 72 testes direcionados
+passaram antes de adicionar o caso de DOM tardio, que também passou.
+
+## B13 · Nova geração 3D, resultado negativo
+
+Mesmo pedido G3, projeto limpo, Deep, gpt-6.2-sol com planejamento e avaliação
+gpt-4.1-mini, um bloco de 40 chamadas e 520 mil tokens. Mudança experimental
+só no perfil descartável de contexto de trabalho, gatilho de 16 mil e retenção
+de 4.800 tokens. Em 161,3 s usou as 40 chamadas, 334.753 tokens de entrada e
+11.123 de saída. A reserva seguinte foi recusada. Zero arquivos, builds ou
+coletas. O design chegou à revisão 2 e previa a trajetória passiva, mas isso
+não constitui entrega. Desempenho inferior a B8, que ao menos produziu fonte.
+
+O histórico mostra cinco ciclos após a edição. Catálogo, projeto, fluxo e
+memória repetiram resultados byte a byte idênticos por ferramenta. Uma volta
+também inspecionou duas seções do design. Os tamanhos das entradas alternam
+entre chamadas menores e entradas próximas ao limite de compactação. Isso
+é compatível com perda de continuidade, mas uma prova em que também mudou a
+orientação não isola causalidade. Não adotar esse perfil no produto. A próxima
+comparação precisa medir novas ações e arquivos, além do número de leituras.

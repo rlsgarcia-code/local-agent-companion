@@ -2112,7 +2112,7 @@ export class AgentService {
           const result = name==="game_review_image"
             ? reviewer ? await reviewer(this.gameAgent.reviewImage(reg,run.sessionId,prepared))
               : {ok:false,error:{code:errors.unavailable,message:"The private engine vision reviewer is unavailable."}}
-            : await this.gameAgent.invoke(reg, run.sessionId, key, name, prepared);
+            : await this.gameAgent.invoke(reg, run.sessionId, key, name, prepared, this.running.get(run.id)?.signal);
           const safe = this.protect(reg, this.gameAgent.bounded(result));
           this.emit(reg, run.sessionId, run.id, "game.activity", { tool: name, effect: definition.effect,
             project: this.gameAgent.linked(reg, run.sessionId), result: safe });

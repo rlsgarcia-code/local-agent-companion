@@ -200,6 +200,14 @@ Imagens são capturadas pelo navegador e comparadas por pixels decodificados pel
 coletor, sem consultar um campo `ready`, FPS ou resultado fornecido pelo jogo.
 Capturas de referência precisam preceder a comparação no mesmo caso.
 
+`expect-visible` aceita `timeoutMs` inteiro de 1 a 45000 (padrão 2000).
+Use um seletor observável para aguardar o desfecho do jogo e depois teste
+qual estado surgiu. A espera termina assim que o alvo aparece e consome o
+mesmo orçamento global. A ação `wait` continua limitada a dois segundos.
+Quando um passo falha, o resumo indica o índice a partir de 1 e a ação.
+Compare um percurso ativo a um sem comandos quando a participação for
+necessária. Defina o resultado esperado conforme a proposta daquele jogo.
+
 Cada arquivo aceita até 50 casos com 30 passos por caso. Uma coleta tem limite
 de 120 segundos, 100 imagens e 64 MiB de evidências. Casos maiores devem ser
 separados em arquivos nomeados; falta de orçamento é uma falha explícita, sem

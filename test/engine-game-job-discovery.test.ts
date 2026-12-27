@@ -237,3 +237,29 @@ test("recipe admission preserves existing job replay and does not impose browser
     assert.equal(checkGameBrowserRecipe(new Uint8Array([0xff]), []).valid, false);
   } finally { await f.close(); }
 });
+
+test("game_job bounded reads observe a single existing job and keep the immediate read contract", async () => {
+  for (const waitMs of [45001, -1, 1.5]) assert.equal(gameAgentSchemas.game_job.safeParse({id:"x", waitMs}).success, false);
+  const steps: Step[][] = [[{name:"game_job", args:{id:"pending"},id:"snapshot"}],
+    [{name:"game_job",args:{id:"pending",waitMs:10},id:"expired"}],
+    [{name:"game_job",args:{id:"pending",waitMs:3000},id:"await"}], []];
+  const f = await fixture(steps, () => {
+    if (f.observed.length === 2) setTimeout(() => f.control.release(), 100);
+  });
+  try {
+    const p = await f.project("observe");
+    f.control.hold = true;
+    const j = await f.build("single", p);
+    for (const calls of steps) for (const call of calls) call.args.id = j.id;
+    const run = await f.start("standard","plan");
+    for (let i=0; i<1000 && f.store.run(reg,run.id).state==="running"; i++) await tick();
+    assert.equal(f.store.run(reg,run.id).state, "completed");
+    const jobs = f.observed.map(o=>o.value as GameProductionJob);
+    assert.equal(jobs.length,3);
+    assert.ok(jobs.every(job => job.id===j.id));
+    assert.ok(jobs.slice(0,2).every(job => ["queued","running"].includes(job.state)));
+    assert.equal(jobs[2]!.state,"completed");
+    assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM game_production_jobs").get() as {n:number}).n,1);
+    assert.equal(f.control.collections,0);
+  } finally { await f.close(); }
+});

@@ -297,3 +297,29 @@ test("Windows qualification reads pinned version/DLL identity without executing 
     assert.notEqual((await qualifyBrowser(executable, "win32"))!.sha256, previous);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("a late visible outcome is observed and a subsequent missing outcome identifies its own step", async (t) => {
+  const f = await fixture();
+  try {
+    if (!(await f.collector.probe!(reg)).available) { t.skip("Qualified Chromium browser unavailable"); return; }
+    const source = webFixture("phaser");
+    source.set("src/main.ts", source.get("src/main.ts")! + `
+      setTimeout(() => {
+        const p = document.createElement("p");
+        p.id = "outcome";
+        p.textContent = "Done";
+        document.body.prepend(p);
+      }, 3000);`);
+    source.set("data/playtests.json", JSON.stringify({ schemaVersion: 1, scenarios: [{ id: "late", steps: [
+      { action: "expect-visible", selector: "#outcome", timeoutMs: 7000 },
+      { action: "expect-visible", selector: "#missing", timeoutMs: 50 },
+    ] }] }));
+    const { job } = await build(f, source);
+    const validation = await f.client.startGameValidation("observe-late", job.id, f.collector.id);
+    assert.equal((await settled(f.client, validation.id)).state, "completed");
+    const reports = await f.client.getGameReports(job.id);
+    const check = reports[1]!.checks[0]!;
+    assert.equal(check.status, "failed");
+    assert.match(check.detail ?? "", /Step 2 \(expect-visible\)/);
+  } finally { await f.close(); }
+});

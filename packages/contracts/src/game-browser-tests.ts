@@ -17,7 +17,7 @@ export const gameBrowserTestStep = z.discriminatedUnion("action", [
   z.object({ action: z.literal("resize"), ...size }).strict(),
   z.object({ action: z.literal("reload") }).strict(),
   z.object({ action: z.literal("expect-text"), selector, value: z.string().min(1).max(1000), match: z.enum(["exact", "contains"]).default("exact") }).strict(),
-  z.object({ action: z.literal("expect-visible"), selector }).strict(),
+  z.object({ action: z.literal("expect-visible"), selector, timeoutMs: z.number().int().min(1).max(45000).optional() }).strict(),
   z.object({ action: z.literal("capture"), ...capture }).strict(),
   z.object({ action: z.literal("expect-image"), selector: selector.default("canvas"), baseline: identifier,
     comparison: z.enum(["changed", "unchanged"]), threshold: z.number().min(0).max(1).default(0.001) }).strict(),
@@ -87,7 +87,8 @@ Steps are strict JSON objects with action and only its listed fields:
 press, key-down, key-up: {key}; key is one ASCII letter/digit, Space, Enter, Escape, ArrowUp, ArrowDown, ArrowLeft or ArrowRight. Release every held key before scenario end; do not press an already held key or reload while holding keys.
 click: {x,y,button?:"left"|"right"}; tap: {x,y}; coordinates are normalized 0..1.
 wait: {ms:1..2000}; resize: {width,height} in viewport bounds; reload: no fields.
-expect-text: {selector,value,match?:"exact"|"contains"}; expect-visible: {selector}.
+expect-text: {selector,value,match?:"exact"|"contains"}; expect-visible: {selector,timeoutMs?:1..45000} defaults to 2000 ms. Use CSS for visible player-facing elements. The whole collection has 120 seconds including boot.
+For skill-dependent progression use independent scenarios. Start normally, verify play started, then give no input until a meaningful checkpoint. Expect the visible consequence of inaction (e.g. losing or remaining at the start after a bounded wait). In another scenario give real controls and check a different visible outcome. A timer, animation or hidden text alone proves neither control nor mastery. Do not impose failure on intentional idle play.
 capture: {name,selector?:string}; expect-image: {baseline,comparison:"changed"|"unchanged",threshold?:0..1,selector?:string}. Selector defaults to canvas; threshold defaults to 0.001. Baseline names must be unique captures earlier in that scenario.
 Example: {"schemaVersion":1,"scenarios":[{"id":"input-example","steps":[{"action":"capture","name":"before"},{"action":"key-down","key":"ArrowRight"},{"action":"wait","ms":150},{"action":"key-up","key":"ArrowRight"},{"action":"expect-image","baseline":"before","comparison":"changed"}]}]}
 Use meaningful controls, pause/restart/focus/save cases for the actual game. No JavaScript, evaluate, arbitrary URL, network or host command is accepted. Expected-image failure remains failed even when game code declares success. These observations do not certify semantic completion, physical performance, audio quality or human enjoyment.`;

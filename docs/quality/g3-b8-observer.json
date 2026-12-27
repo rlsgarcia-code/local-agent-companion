@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "scenarios": [
+    {
+      "id": "active",
+      "steps": [
+        {
+          "action": "expect-visible",
+          "selector": "#primary"
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#hud"
+        },
+        {
+          "action": "key-down",
+          "key": "ArrowRight"
+        },
+        {
+          "action": "wait",
+          "ms": 650
+        },
+        {
+          "action": "key-up",
+          "key": "ArrowRight"
+        },
+        {
+          "action": "press",
+          "key": "Escape"
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#overlay[data-mode=paused]"
+        },
+        {
+          "action": "capture",
+          "name": "paused",
+          "selector": "body"
+        }
+      ]
+    },
+    {
+      "id": "passive",
+      "steps": [
+        {
+          "action": "expect-visible",
+          "selector": "#primary"
+        },
+        {
+          "action": "press",
+          "key": "Enter"
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#hud"
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#overlay[data-mode=win], #overlay[data-mode=lose]",
+          "timeoutMs": 42000
+        },
+        {
+          "action": "capture",
+          "name": "end",
+          "selector": "body"
+        },
+        {
+          "action": "expect-visible",
+          "selector": "#overlay[data-mode=lose]"
+        }
+      ]
+    }
+  ]
+}

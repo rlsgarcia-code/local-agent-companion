@@ -55,3 +55,12 @@ for (const runtime of ["standard", "deep"] as const) test(`${runtime} checks sav
     assert.deepEqual(await api("host.poll", {}), []);assert.equal((await api<{ jobs: unknown[] }>("games.production.list", { projectId: p.id })).jobs.length, 0);
   } finally { await service.close();await rm(directory, { recursive: true, force: true }); }
 });
+
+test("browser recipe lets a visible consequence arrive after a long no-input interval within explicit bounds", async () => {
+  const {gameBrowserTestStep} = await import("../packages/contracts/src/game-browser-tests");
+  const base = { action:"expect-visible", selector:"#result" };
+  assert.deepEqual(gameBrowserTestStep.parse(base),base);
+  for (const timeoutMs of [1, 30000, 45000]) assert.ok(gameBrowserTestStep.safeParse({...base,timeoutMs}).success);
+  for (const timeoutMs of [-1,0,1.2,45001,"500"]) assert.equal(gameBrowserTestStep.safeParse({...base,timeoutMs}).success,false);
+  assert.equal(gameBrowserTestStep.safeParse({action:"wait",ms:30000}).success,false);
+});
