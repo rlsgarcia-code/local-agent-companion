@@ -1429,3 +1429,113 @@ Depois acrescentei quatro casos de integração com provedor e host simulados.
 Para cada agente, o recibo de vídeo correto permite a reprodução e o recibo
 incompatível bloqueia a entrega sem referência confirmada. A suíte focada
 final passou em 111/111, incluindo esses quatro casos. As contagens se sobrepõem.
+
+## B29 · O agente descobre e corrige uma vitória sem habilidade?
+
+**Objetivo e aceite.** Game Design e engine compartilhado, home-media,
+test/environment-product-quality sobre 77bb9e4. Exigir descoberta, correção,
+build da nova revisão, verificação de jogabilidade e resposta final dentro de
+um bloco. Medir separadamente se o jogo resultante exige decisões nas três
+etapas, permite vitória e cabe em telas pequenas. O teste de manutenção usa
+o projeto B16 criado pelo Companion. Não substitui uma nova geração do zero.
+
+**Método.** Dois perfis descartáveis, mesmo documento e sete arquivos de B16
+com hashes conferidos, mesmo pedido [G3 de manutenção](g3-repair.json).
+Sem revelar a jogada que vencia ou o erro do botão. Deep, executor
+gpt-6.2-sol, planejamento e avaliação gpt-4.1-mini-2025-04-14 via SDK do
+cliente Mac e engine de desenvolvimento 1.1.20. Limite de teste de 40 chamadas
+e 520.000 tokens por rodada, sem renovação. Aprovações automatizadas somente
+para operações de projeto e teste do Studio em perfil descartável. Sem edição
+manual do jogo nas duas entregas. A referência Codex é a implementação
+independente do pedido G3 original, não outra rodada paga de manutenção.
+
+| Medida | Antes, B29 | Com edição conjunta, B29b |
+|---|---:|---:|
+| Execução | 0a1c67cc-c94b-40b7-a8be-acc9bb2a55f7 | 90b41644-fe3d-4a6e-b4ea-ae7a86cfea98 |
+| Tempo, chamadas | 126,481 s, 12 | 119,504 s, 11 |
+| Entrada, incluindo cache | 261.692 | 241.434 |
+| Saída | 6.673 | 5.993 |
+| Saldo antes da recusa | 251.635 | 272.573 |
+| Última reserva admitida | 287.277 | 283.663 |
+| Revisão salva / testada pelo agente | 4 / 1 | 3 / 1 |
+| Estado da rodada | falhou | falhou |
+| Cenários principais da nova revisão executados externamente | 2/4 | 4/4 |
+
+**Interpretação.** A reserva conservadora inclui histórico, instruções,
+ferramentas e margem de saída. A estimativa da próxima chamada ultrapassou
+o saldo nas duas execuções. Última reserva admitida e próxima reserva são
+medidas diferentes. O saldo não prova que o serviço cobrou o limite. O
+agente relatou corretamente que seu build estava desatualizado. Uma amostra
+por versão não mede ganho médio. Manter essa reprovação até confirmar o ciclo
+completo. Próxima intervenção a medir no histórico preservado é reduzir o
+reenvio de fontes e de relatórios recuperáveis de revisões antigas, mantendo
+vínculo de projeto, revisão, recibos, erros e o direito de reler o original.
+
+**Mudanças e evidência.** Na B29 o modelo alterou o percurso, a lógica e
+o documento de design, mas deixou uma rota de teste antiga e o clique por
+coordenadas. O build externo c31b2f06 falhou nos passos 30 da rota e 12 de
+pausa/som. Na B29b usei a mesma ferramenta com o argumento opcional
+[relatedFiles](../GAME_FILE_EDITS.md) e orientação de testar estratégias
+triviais e abandono por etapa em jogos de habilidade. O agente editou lógica,
+estilo e testes na mesma revisão e manteve o percurso. Não há regra do motor
+sobre teclas, pontuação, arcos ou a solução do jogo. O build externo e5815443
+passou em inicialização, console, rota perfeita, derrota e reinício, pausa e
+som pelo estado do controle e toque com redimensionamento. Não testei audição.
+
+**Falha adicional.** O agente gravou quatro testes extras em
+data/playtests/skill.json com referência a um cenário de design inexistente.
+O serviço recusou a coleta. Em uma cópia separada, removi só os quatro campos
+opcionais designScenarioId inválidos. Conferi a igualdade dos demais campos.
+As quatro sequências passaram no coletor do build 9fd2829f, inclusive a
+vitória no limite de 9/12. Controle externo sem crédito de cobertura do design.
+Após a rodada, acrescentei o diagnóstico limitado de receitas no recibo de
+gravação, testado com erros de referência, correção e repetição. Ainda falta
+observar se o modelo usa o diagnóstico na próxima execução.
+
+### Comparação externa de 52 voos
+
+Chrome 159.0.8154.113 offline, perfis limpos, entrada de teclado a 960×540 e
+toque emulado a 390×844. Som silenciado. O piloto automatizado segue as células
+visíveis do radar, sem ler variáveis do jogo. Os testes de abandono param de
+corrigir a direção ao entrar na etapa indicada. A prova de posição fixa só
+move a nave no começo e confirma a célula atingida.
+
+| Resultado | B16 | B29 | B29b | Codex |
+|---|---:|---:|---:|---:|
+| Vitórias indevidas em nove posições fixas | 6 | 0 | 0 | 0 |
+| Vitórias ao abandonar na segunda ou terceira etapa | 2 | 0 | 0 | 0 |
+| Vitórias com pilotagem ativa, teclado e toque | 2/2 | 2/2 | 2/2 | 2/2 |
+| Movimentos para seguir todos os alvos | 12 | 16 | 12 | 38 |
+| Tempo de voo perfeito com teclado | 23,04 s | 23,04 s | 23,09 s | 29,66 s |
+| Casos atendidos | 5/13 | 13/13 | 13/13 | 13/13 |
+
+A B29b exige 2/3, 3/4 e 4/5 acertos por setor, mostra essas metas e oferece
+botões de toque maiores. A rota é curta, fixa e previsível. Na referência o
+jogador faz mais ajustes e a nave fica mais destacada do cenário em retrato.
+Quantidade de comandos não mede diversão. O painel do Companion é maior e a
+nave se confunde com algumas rochas. Faltam testes com pessoas, aparelhos
+físicos, persistência indisponível, fluidez e variedade entre partidas.
+
+**Controles.** Em 320×568, 390×844, 640×360 e 1031×580 todos os controles
+medidos cabem e seus centros são clicáveis. B16 e B29b atingem 48×48 px ou
+mais nas quatro telas. Minha referência falha nas quatro, inclusive por ter
+pausa de 25×42 em retrato e 35×42 em paisagem. O teste de layout retorna
+falha intencional por isso. Início, pausa e retomada foram exercitados.
+
+**Reprodução.** No diretório do repositório com Chrome e playwright-core,
+rodar `node scripts/qualify-arcos-flight.mjs DIRETORIO B29b` usando o diretório
+do painel. Trocar B29b por B16, B29 ou Codex para comparar. B16 devolve falha
+pelas vitórias indevidas. Na B29 os 13 registros foram gravados e o navegador
+fechado, mas precisei encerrar o processo Node preso ao sair. Para os controles,
+usar `node scripts/qualify-arcos-layout.mjs DIRETORIO`. Resultados agregados
+em Arcos-voos.json, Arcos-layout.json, relatórios g3v29*-*/reports.json e
+G3-controle29/reports.json. O painel abriu 17 entregas, 75 referências locais
+incluindo 12 imagens, sem erros de página ou largura excedida em 390 e 1130 px.
+
+**Regressão.** Tipos de engine e desktop, build e roteamento LiteLLM local
+passaram. 1.081 testes principais e 42 de repositório passaram. A prova de
+navegador descartável omitida na suíte padrão passou separadamente. Total
+1.124. Contrato de ferramenta verificado nos dois grafos com provedor simulado.
+Sem implantação, versão assinada, alteração no Alien ou acesso a dados pessoais.
+Os critérios de 1D, 2D, Code e Músicas e Vídeos continuam abertos conforme
+B25 a B28.

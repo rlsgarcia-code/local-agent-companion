@@ -2114,6 +2114,14 @@ export class AgentService {
         if (definition.effect !== "read" && (mode === "review" || definition.effect === "external")) {
           // Never truncate the list of paths behind the first file's content.
           let detail = JSON.stringify(prepared).slice(0, 3000);
+          if (name === "game_edit_file") {
+            const edit = gameAgentSchemas.game_edit_file.parse(prepared);
+            if (edit.relatedFiles) {
+              const targets = [edit, ...edit.relatedFiles];
+              detail = JSON.stringify({ projectId: edit.projectId, expectedRevision: edit.expectedRevision,
+                editFiles: targets.map(file => ({ path:file.path, edits:file.edits.length })) });
+            }
+          }
           if (name === "game_create_files") {
             const { projectId, expectedRevision, files } = gameAgentSchemas.game_create_files.parse(prepared);
             detail = JSON.stringify({ projectId, expectedRevision, newFiles: files.map(file => file.path) });

@@ -850,3 +850,112 @@ test("only older compact Studio manuals yield space after confirmed build, retai
   assert.match(view.adapters[0].projectGuide,/detailedGuides/);
   assert.deepEqual(JSON.parse(String(source.content)), studio);
 });
+
+test("related edits reject ambiguous targets, empty groups and aggregate overflow", () => {
+  const target = {path:"src/a.ts", baseSha256:"a".repeat(64), edits:[{before:"a",after:"b"}]};
+  const accepts = (relatedFiles:unknown[]) => gameAgentSchemas.game_edit_file.safeParse({
+    ...target, projectId:"game", expectedRevision:1, relatedFiles,
+  }).success;
+  const other = {...target,path:"src/b.ts"};
+  assert.ok(accepts([other]));
+  for (const group of [[],[target],[other,other],[{...other,path:"Src/A.ts"}],[{...other,path:"../bad"}],
+    [{...other,baseSha256:"invalid"}],[{...other, edits:Array(32).fill(target.edits[0])}],
+    Array.from({length:6},(_,i)=>({...other,path:i+".js"})),
+    Array.from({length:3},(_,i)=>({...other,path:i+".js",edits:[{before:"a".repeat(45000),after:"b".repeat(45000)}]}))])
+    assert.equal(accepts(group),false);
+});
+
+for (const decision of ["approve","deny","concurrent","bad-match","bad-hash"] as const)
+  test("review and commit related game edits together: " + decision,async()=>{
+    const paths=["src/model.ts","data/check.json"];
+    const targets=paths.map((path,i)=>({path,baseSha256:createHash("sha256").update("old"+i).digest("hex"),
+      edits:[{before:"old"+i,after:"new"+i}]}));
+    if(decision==="bad-match") targets[1]!.edits[0]!.before="absent";
+    if(decision==="bad-hash") targets[1]!.baseSha256="e".repeat(64);
+    let project: GameProject;
+    const f=await fixture(async(_,context)=>{
+      const port=context.gameProduction!;
+      const args={projectId:project.id,expectedRevision:1,...targets[0],relatedFiles:[targets[1]]};
+      const edit=()=>port.invoke("game_edit_file",args,"atomic-edit");
+      const first=await edit();
+      assert.deepEqual(await edit(),first);
+      if(decision==="approve") {
+        assert.equal((first as GameProject).revision,2);
+        assert.deepEqual(port.evidence().changes.map(c=>c.filesChanged),[paths]);
+      } else {
+        if(decision==="deny")assert.deepEqual(first,{denied:true});
+        else assert.equal((first as {ok:boolean}).ok,false);
+        assert.deepEqual(port.evidence().changes,[]);
+      }
+      for(const [i,path] of paths.entries()){
+        const read=await port.invoke("game_read_file",{projectId:project.id,path},"verify-"+i) as {content:string};
+        assert.equal(read.content,(decision==="approve"?"new":"old")+i);
+      }
+      return {text:"Checked"};
+    });
+    try {
+      const transfers = new Transfers(f.store);
+      const files=targets.map(({path},i)=>{
+        const sha256=createHash("sha256").update("old"+i).digest("hex");
+        const data=Buffer.from("old"+i),size=data.length,mime="text/plain";
+        const transfer=transfers.begin(reg,{key:"seed-"+i,size,sha256,mime});
+        transfers.append(reg,transfer.id,0,data);transfers.commit(reg,transfer.id);
+        return {path,size,sha256,mime,transferId:transfer.id};
+      });
+      const document={...fixtureGameDocument(),files};
+      project=await f.service.dispatch(reg,"games.projects.create",{requestId:"seed",document},"client") as GameProject;
+      const run=await start(f.service,f.session.id,"edit-"+decision,{...spec,mode:"review"});
+      let approvals=0;
+      for(let i=0;i<400;i++){
+        for(const approval of await f.service.dispatch(reg,"host.poll",{},"client") as {id:string;payload:{detail:string}}[]){
+          assert.equal(++approvals,1);
+          assert.deepEqual(JSON.parse(approval.payload.detail), {projectId:project.id,expectedRevision:1,editFiles:paths.map(path=>({path,edits:1}))});
+          if(decision==="concurrent")await f.service.dispatch(reg,"games.revisions.commit",{
+            projectId:project.id,expectedRevision:1,requestId:"other",document:{...document,title:"Other"},message:"Changed"
+          },"other");
+          await f.service.dispatch(reg,"approvals.respond",{id:approval.id,value:decision!=="deny"},"client");
+        }
+        if(["completed","failed","awaiting_reconciliation"].includes(f.store.run(reg,run.id).state))break;
+        await tick();
+      }
+      const result=f.store.run(reg,run.id);
+      assert.equal(result.state,"completed",result.error);
+      assert.equal(approvals,1);
+      const current=await f.service.dispatch(reg,"games.projects.get",{id:project.id},"client") as GameProject;
+      assert.equal(current.revision,decision==="approve"||decision==="concurrent"?2:1);
+      if(decision==="concurrent")assert.equal(current.title,"Other");
+    } finally {await f.close();}
+  });
+
+test("game recipe receipts diagnose invalid references on save, pin replay and separate format from gameplay", async () => {
+  const f=await fixture(async (_,context)=>{
+    const port=context.gameProduction!;
+    const project=await port.invoke("game_create",{document:fixtureGameDocument()},"project") as GameProject;
+    const path="data/playtests/extra.json";
+    const content=JSON.stringify({schemaVersion:1,scenarios:Array.from({length:4},(_,i)=>({
+      id:"case-"+i,designScenarioId:"missing",steps:[{action:"press",key:"Enter"}]}))});
+    const args={projectId:project.id,expectedRevision:1,files:[{path,content,mime:"application/json"}]};
+    const draft=await port.invoke("game_create_files",args,"draft") as GameProject & {
+      recipeChecks:{valid:boolean;issues:{code:string}[];omittedIssues:number}[];eligibleDesignIds:string[]};
+    assert.equal(draft.revision,2);
+    assert.equal(draft.recipeChecks[0]!.valid,false);
+    assert.deepEqual(draft.recipeChecks[0]!.issues.map(i=>i.code),Array(3).fill("invalid_reference"));
+    assert.equal(draft.recipeChecks[0]!.omittedIssues,1);
+    assert.deepEqual(draft.eligibleDesignIds,["anchor"]);
+    const corrected=await port.invoke("game_edit_file",{projectId:project.id,expectedRevision:2,path,
+      baseSha256:createHash("sha256").update(content).digest("hex"),
+      edits:[{before:content,after:content.replaceAll("missing","anchor")}]},"corrected") as typeof draft;
+    assert.equal(corrected.revision,3);
+    assert.deepEqual(corrected.recipeChecks,[{path,valid:true,scenarios:4}]);
+    assert.deepEqual(await port.invoke("game_create_files",args,"draft"),draft);
+    const third=await port.invoke("game_write_file",{projectId:project.id,expectedRevision:3,path,
+      mime:"application/json",content:"{"},"replace") as typeof draft;
+    assert.equal(third.recipeChecks[0]!.issues[0]!.code,"invalid_json");
+    assert.equal((f.store.db.prepare("select count(*) as n from game_production_jobs").get() as {n:number}).n,0);
+    return {text:"Checked"};
+  });
+  try {
+    const result=await done(f.service, await start(f.service,f.session.id,"check-draft"));
+    assert.equal(result.state,"completed",result.error);
+  } finally {await f.close();}
+});

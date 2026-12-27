@@ -44,6 +44,9 @@ test("Standard/Deep preserve canonical game argument shapes and root guidance on
       await graph.invoke({ messages: [{ role: "user", content: "Read the registered studio capabilities only" }] }, { signal });
       assert.deepEqual(invoked, ["game_studio"]);assert.equal(requests.length, 2);
       for (const request of requests) {
+        const edit = request.tools?.find(tool => tool.function?.name === "game_edit_file")?.function.parameters;
+        assert.equal(edit?.properties?.relatedFiles?.type, "array");
+        assert.ok(!edit?.required?.includes("relatedFiles"));
         const create = request.tools?.find(tool => tool.function?.name === "game_create");assert.ok(create);assert.equal(create.type, "function");
         const document = create.function.parameters.properties?.document;assert.ok(document);assert.equal(document.type, "object");
         assert.match(document.description ?? "", /Never JSON-encode/);

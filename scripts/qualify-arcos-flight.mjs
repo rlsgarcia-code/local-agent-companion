@@ -1,0 +1,96 @@
+// Offline black-box comparison. Use the rendered radar and public controls only.
+import { chromium } from "playwright-core";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+delete process.env.OPENAI_API_KEY;
+const [, , root, variant, ...selected] = process.argv;
+if (!root || !["B16","B29","B29b","Codex"].includes(variant)) throw Error("Expected evidence directory and B16, B29, B29b or Codex");
+const ref = variant === "Codex";
+const base = path.resolve(root, ref ? "Codex/Arcos" : "Companion/Arcos-" + variant + "/jogar");
+const out = path.resolve(root, "Arcos-voos-" + variant);
+await mkdir(out, {recursive:true});
+const scriptHash = createHash("sha256").update(await readFile(path.join(base,ref?"flight.js":"game.js"))).digest("hex");
+const dirs = ["Up","Down","Left","Right"];
+const flights = { up:["Up"], center:[], left:["Left"], right:["Right"], down:["Down"],
+  topLeft:["Up","Left"], topRight:["Up","Right"], bottomLeft:["Down","Left"], bottomRight:["Down","Right"],
+  pilot:[], touch:[], coast2:[], coast3:[] };
+const browser = await chromium.launch({channel:"chrome", headless:true, chromiumSandbox:true, args:["--mute-audio"]});
+async function fly(name, initial) {
+  const touch = name === "touch";
+  const viewport = touch ? {width:390,height:844} : {width:960,height:540};
+  const record = {variant,scriptHash,browser:browser.version(),name,viewport,errors:[],stages:[],actions:[]};
+  const p = await browser.newPage({offline:true,hasTouch:true,viewport});
+  p.on("pageerror", e=>record.errors.push(e.message));
+  const shot = label => p.screenshot({path:path.join(out,name+"-"+label+".png")});
+  const panel = p.locator(ref?"#overlay":"#panel");
+  const radar = ref?"#map":"#grid";
+  const command = async dir=>{
+    if(touch) {
+      const code = ref ? ["w","s","a","d"][dirs.indexOf(dir)] : dir.toLowerCase();
+      await p.locator('[data-dir="'+code+'"]').tap({timeout:1400});
+    } else await p.keyboard.press("Arrow"+dir);
+    record.actions.push(dir);
+  };
+  try {
+    await p.goto(pathToFileURL(path.join(base,"index.html")).href);
+    await panel.waitFor({timeout:10000});
+    await p.waitForTimeout(650);
+    if(touch) await p.tap(ref?"#go":"#primary");
+    else await p.keyboard.press("Enter");
+    await p.locator(radar).waitFor({timeout:4000});
+    const start = Date.now();
+    for(const dir of initial) await command(dir);
+    const observe = async () => p.evaluate(ref=>{
+      const visible = el=>!!el?.getClientRects().length;
+      const q = sel=>document.querySelector(sel);
+      const cells = Array.from(q(ref?"#map":"#grid").children);
+      const sector = q(ref?"#sector":"#sector-kicker");
+      return {end:visible(q(ref?"#overlay":"#panel")),sector:visible(sector)?sector.innerText.split(" · ")[0]:"",
+        pilot: cells.findIndex(c=>visible(c)&&(ref?c.innerText==="▲":c.classList.contains("pilot"))),
+        goal: cells.findIndex(c=>visible(c)&&c.classList.contains(ref?"goal":"target"))};
+    },ref);
+    const follow = ["pilot","touch","coast2","coast3"].includes(name);
+    while(Date.now()-start<90000) {
+      const v=await observe();
+      if(v.end) break;
+      if(!v.sector || v.pilot<0 || v.goal<0) throw Error("Radar or stage missing");
+      if(!record.stages.includes(v.sector)) {
+        record.stages.push(v.sector);
+        if(follow || name==="up") await shot("stage"+record.stages.length);
+      }
+      if(!follow && record.position===undefined) {
+        const expected=4+initial.reduce((i,d)=>i+[-3,3,-1,1][dirs.indexOf(d)],0);
+        record.position=v.pilot;
+        if(expected!==v.pilot) throw Error("Starting lane mismatch");
+      }
+      if(follow && (!name.startsWith("coast") || record.stages.length<Number(name.at(-1)))) {
+        for(const [delta,pos,neg] of [[v.goal%3-v.pilot%3,"Right","Left"],[Math.floor(v.goal/3)-Math.floor(v.pilot/3),"Down","Up"]])
+          for(let j=0;j<Math.abs(delta);j++) await command(delta>0?pos:neg);
+      }
+      await p.waitForTimeout(follow?145:400);
+    }
+    record.elapsedMs=Date.now()-start;
+    if(!(await panel.isVisible())) throw Error("No terminal state");
+    record.text=await panel.innerText();
+    await shot("end");
+    record.result = ref ? (/Céu\s+livre/i.test(record.text)?"win":/Rota perdida|Fim de voo/i.test(record.text)?"loss":"unknown")
+      : await panel.evaluate(el=>el.classList.contains("mode-win")?"win":(el.classList.contains("mode-lose")||el.classList.contains("mode-missed"))?"loss":"unknown");
+    record.pass=record.result===(["pilot","touch"].includes(name)?"win":"loss") &&
+      (!follow || record.stages.length>=(name==="coast2"?2:3));
+  } catch(e) {
+    record.errors.push(e.message.slice(0,300));
+    await shot("error").catch(()=>{});
+  } finally {await p.close();}
+  record.pass = Boolean(record.pass && !record.errors.length);
+  await writeFile(path.join(out,name+".json"),JSON.stringify(record,null,2)+"\n");
+  console.log(name,record.result,record.stages.length,record.actions.length,record.pass,record.errors);
+  if(!record.pass)process.exitCode=1;
+}
+try {
+  for(const name of selected.length?selected:Object.keys(flights)){
+    if(!Object.hasOwn(flights,name))throw Error("Unknown test");
+    await fly(name,flights[name]);
+  }
+} finally {await browser.close();}

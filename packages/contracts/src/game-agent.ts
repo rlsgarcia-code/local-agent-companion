@@ -19,6 +19,8 @@ export const gameTaskProjectContext = z.object({
 export type GameTaskProjectContext = z.infer<typeof gameTaskProjectContext>;
 
 const project = { projectId: identifier };
+const editTarget = { path: gameFilePath, baseSha256: z.string().regex(/^[a-f0-9]{64}$/), edits: gameTextEdits };
+
 // Opening an empty project must not require serialization/storage metadata or a
 // completed design. Only omitted initial fields default; supplied content and
 // public archives retain the same strict validation and quality requirements.
@@ -59,8 +61,21 @@ export const gameAgentSchemas = {
   }),
   game_write_file: z.object({ ...project, expectedRevision: z.number().int().positive(), path: gameFilePath,
     content: z.string().max(1024 * 1024), mime: z.string().min(1).max(128), encoding: z.enum(["utf-8", "base64"]).default("utf-8") }).strict(),
-  game_edit_file: z.object({ ...project, expectedRevision: z.number().int().positive(), path: gameFilePath,
-    baseSha256: z.string().regex(/^[a-f0-9]{64}$/), edits: gameTextEdits }).strict(),
+  game_edit_file: z.object({
+    ...project, expectedRevision: z.number().int().positive(), ...editTarget,
+    relatedFiles: z.array(z.object(editTarget).strict()).min(1).max(5).optional()
+      .describe("Other existing files for this same revision, e.g. dependent tests. Read each first. All succeed or none."),
+  }).strict().superRefine(({path, edits, relatedFiles}, ctx) => {
+    if (!relatedFiles) return;
+    const paths = [path, ...relatedFiles.map(f => f.path)];
+    const conflict = gameFileTreeConflict(paths);
+    if (conflict) ctx.addIssue({ code: "custom", path: ["relatedFiles", conflict.index - 1, "path"], message: conflict.message });
+    if (JSON.stringify(paths).length > 1800)
+      ctx.addIssue({ code:"custom", path:["relatedFiles"], message:"Split long paths into smaller batches for review." });
+    const groups = [edits, ...relatedFiles.map(f => f.edits)];
+    if (groups.flat().length > 32 || new TextEncoder().encode(JSON.stringify(groups)).length > 256 * 1024)
+      ctx.addIssue({ code:"custom", path:["relatedFiles"], message:"Limit all files together to 32 edits and 256 KiB edit JSON." });
+  }),
   game_build: z.object({ ...project, revision: z.number().int().positive() }).strict(),
   game_process_assets: z.object({...project,revision:z.number().int().positive(),spec:gameAssetSpec}).strict(),
   game_asset_result: z.object({id:identifier}).strict(),
@@ -102,7 +117,7 @@ export const gameAgentDescriptions: Record<GameAgentToolName, string> = {
   game_update_design: "Commit a complete design and optional complete asset-catalog replacement against expectedRevision. Omit assets to preserve the current catalog; use game_apply_assets to register processed candidates. Declared asset files must exist and origin.referenceIds is always an array ([] when not derived from another project asset). Omit design.schemaVersion to use fixed version 2. Preserve files/engine; conflicts require re-reading.",
   game_create_files: "Create related NEW UTF-8 files together in ONE atomic project revision. Pass files as an array of {path,mime,content}. Up to 12 files, 256 KiB combined JSON. Existing paths or conflicts reject the entire batch. Use returned revision for the next step. Do not run writes in parallel.",
   game_write_file: "Persist one modular game file as a new revision. expectedRevision prevents overwriting concurrent edits. Base64 is for binary assets with known provenance.",
-  game_edit_file: "Edit an existing UTF-8 game file using its exact current baseSha256 and expectedRevision. Read the file first. Supply ordered literal {before,after} edits; each before must occur exactly once at that step, including overlapping matches. Include unchanged context to disambiguate. No regex, line-number guesses or normalization. All edits commit together or none; original MIME, other files and assets are preserved. Limits: 32 edits, 256 KiB total edit JSON, 8 MiB source/result. This cannot create a file, execute code or grant quality.",
+  game_edit_file: "Edit an existing UTF-8 game file using its exact current baseSha256 and expectedRevision. Read each file first. Group related changes to existing files (including tests) in optional relatedFiles: up to 5 additional {path,baseSha256,edits} under the same projectId and expectedRevision. Limits apply across the entire call. Supply ordered literal {before,after} edits; each before must occur exactly once at that step, including overlapping matches. Include unchanged context to disambiguate. No regex, line-number guesses or normalization. All edits commit together or none; original MIME, other files and assets are preserved. Limits: 32 edits, 256 KiB total edit JSON, 8 MiB source/result. This cannot create a file, execute code or grant quality.",
   game_build: "Request a real build of an exact saved revision by its installed authorized engine adapter. Returns a job, not a claim that a game is playable or approved.",
   game_process_assets: "Process registered PNG/WAV, original typed SVG art with image.vector, model.scene through the isolated Blender processor, or an exact game_libraries selection through library.copy. Read actual capabilities/projectGuide first. Returns a job and immutable candidate, never an applied revision or quality/license approval. No raw SVG/XML, Python, shell, runtime download, provider discovery or unregistered file access.",
   game_asset_result: "Read a completed media candidate, recipe, declared provenance, files and diagnostics. A processed asset is not applied, auditioned or quality-approved.",

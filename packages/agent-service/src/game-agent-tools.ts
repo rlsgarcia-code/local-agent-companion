@@ -12,7 +12,7 @@ import type { GameProduction } from "./game-production";
 import type { GameBlobAccess } from "../../game-production/src/index";
 import type { GameCompletionEvidence } from "../../contracts/src/game-agent";
 import type { GameWorkflows } from "./game-workflows";
-import { checkGameBrowserRecipe, gameBrowserRecipeSizeCheck } from "../../contracts/src/game-browser-tests";
+import { checkGameBrowserRecipe, gameBrowserRecipeSizeCheck, gameTestSuitePath } from "../../contracts/src/game-browser-tests";
 import { MAX_GAME_EDIT_TEXT_BYTES } from "../../contracts/src/game-text-edits";
 import { applyGameTextEdits, GameTextEditError } from "../../game-production/src/text-edits";
 import { gameReportPage, readGameReportText, MAX_REPORT_TEXT_BYTES, GameReportViewError } from "../../game-production/src/report-views";
@@ -76,6 +76,50 @@ export class GameAgentTools {
     if (conflict) throw new AgentError(errors.conflict, "New files only. " + conflict.message);
     if (paths.length > 20000) throw new AgentError(errors.invalid, "The project file limit would be exceeded.");
     return revision;
+  }
+  // Advisory, bounded diagnostics on the bytes in this mutation. A draft is
+  // still saved even when its tests are unfinished. Never launch a collector.
+  private fileReceipt(saved: GameProject, design: GameDocument["design"],
+    changes: readonly {path: string; data: Uint8Array}[]) {
+    const tests = design?.playtests ?? [];
+    const recipeChecks = changes.filter(f => gameTestSuitePath.safeParse(f.path).success).map(({path,data}) => {
+      const result = checkGameBrowserRecipe(data, tests);
+      if (result.valid) return {path, valid:true, scenarios:result.suite.scenarios.length};
+      return {path, valid:false, issues:result.issues.slice(0,3),
+        omittedIssues:result.omittedIssues + Math.max(0,result.issues.length - 3)};
+    });
+    if (!recipeChecks.length) return saved;
+    const eligible = tests.filter(t => ["gameplay","technical","accessibility"].includes(t.category));
+    const invalidReference = recipeChecks.some(r => r.issues?.some(i => i.code === "invalid_reference"));
+    return { ...saved, recipeChecks,
+      recipeScope:"Saved draft. Format and design references only. No build or game was run. Fix invalid recipes before collecting.",
+      ...(invalidReference ? { eligibleDesignIds:eligible.slice(0,16).map(t=>t.id),
+        omittedDesignIds:Math.max(0,eligible.length - 16),
+        referenceHint:"Only link a matching existing design scenario. For independent cases omit the optional designScenarioId." } : {}) };
+  }
+  // Check every target before persisting even the first blob. The caller
+  // checks the current revision inside the transaction after consent.
+  private prepareTextEdits(reg: Registration, document: GameDocument, input: z.infer<typeof gameAgentSchemas.game_edit_file>) {
+    let inputBytes = 0, outputBytes = 0;
+    return [input, ...(input.relatedFiles ?? [])].map(request => {
+      const original = document.files.find(file => file.path === request.path);
+      if (!original) throw new AgentError(errors.missing, "The file is not in this game revision.");
+      if (original.sha256 !== request.baseSha256) throw new AgentError(errors.conflict, "The file hash changed; read the current file before editing.");
+      if (original.size > MAX_GAME_EDIT_TEXT_BYTES) throw new AgentError(errors.invalid, "The text exceeds the 8 MiB editing limit; use the SDK. The original file is preserved.");
+      inputBytes += original.size;
+      if (inputBytes > MAX_GAME_EDIT_TEXT_BYTES) throw new AgentError(errors.invalid, "Combined source exceeds 8 MiB. Split the edit.");
+      const data = this.blobs.read(reg, original);
+      let source: string;
+      try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data); }
+      catch { throw new AgentError(errors.invalid, "The file cannot be decoded as UTF-8; its bytes were preserved."); }
+      let result: string;
+      try { result = applyGameTextEdits(source, request.edits); }
+      catch (error) { if (error instanceof GameTextEditError) throw new AgentError(errors.invalid, request.path + ": " + error.message); throw error; }
+      const bytes = Buffer.from(result, "utf8");
+      outputBytes += bytes.length;
+      if (outputBytes > MAX_GAME_EDIT_TEXT_BYTES) throw new AgentError(errors.invalid, "Combined result exceeds 8 MiB. Split the edit.");
+      return { path: original.path, mime: original.mime, data: bytes };
+    });
   }
   /** Pure installed-target checks, before consent; never probe, reserve or run a collector. */
   preflight(reg: Registration, name: string, input: unknown): void {
@@ -225,11 +269,12 @@ export class GameAgentTools {
         const request = args as z.infer<typeof gameAgentSchemas.game_create_files>;
         // Approval may have waited while another client committed a revision.
         const revision = this.creationBase(reg, request);
-        const added = this.blobs.store(reg, request.files.map(({ path, mime, content }) =>
-          ({ path, mime, data: Buffer.from(content, "utf8") })));
-        return this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
+        const changes = request.files.map(({ path, mime, content }) => ({ path, mime, data: Buffer.from(content, "utf8") }));
+        const added = this.blobs.store(reg, changes);
+        const saved = this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
           document: { ...revision.document, files: [...revision.document.files, ...added] },
           message: `Create ${added.length} game files` });
+        return this.fileReceipt(saved, revision.document.design, changes);
       })();
       case "game_write_file": return this.store.db.transaction(() => {
         const request = args as z.infer<typeof gameAgentSchemas.game_write_file>, revision = this.projects.revision(reg, request.projectId);
@@ -239,27 +284,19 @@ export class GameAgentTools {
         const file = this.blobs.store(reg, [{ path: request.path, mime: request.mime, data }])[0]!;
         const files = [...revision.document.files.filter((file) => file.path !== request.path), file];
         const document: GameDocument = { ...revision.document, files };
-        return this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision, document,
+        const saved = this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision, document,
           message: `Edit ${request.path}`.slice(0, 300) });
+        return this.fileReceipt(saved, revision.document.design, [{path:request.path,data}]);
       })();
       case "game_edit_file": return this.store.db.transaction(() => {
         const request = args as z.infer<typeof gameAgentSchemas.game_edit_file>, revision = this.projects.revision(reg, request.projectId);
         if (request.expectedRevision !== revision.revision) throw new AgentError(errors.conflict, "Refresh the game revision before editing its file.");
-        const original = revision.document.files.find(file => file.path === request.path);
-        if (!original) throw new AgentError(errors.missing, "The file is not in this game revision.");
-        if (original.sha256 !== request.baseSha256) throw new AgentError(errors.conflict, "The file hash changed; read the current file before editing.");
-        if (original.size > MAX_GAME_EDIT_TEXT_BYTES) throw new AgentError(errors.invalid, "The text exceeds the 8 MiB editing limit; use the SDK. The original file is preserved.");
-        const data = this.blobs.read(reg, original);
-        let source: string;
-        try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data); }
-        catch { throw new AgentError(errors.invalid, "The file cannot be decoded as UTF-8; its bytes were preserved."); }
-        let result: string;
-        try { result = applyGameTextEdits(source, request.edits); }
-        catch (error) { if (error instanceof GameTextEditError) throw new AgentError(errors.invalid, error.message); throw error; }
-        const file = this.blobs.store(reg, [{ path: original.path, mime: original.mime, data: Buffer.from(result, "utf8") }])[0]!;
-        return this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
-          document: { ...revision.document, files: revision.document.files.map(value => value.path === original.path ? file : value) },
-          message: `Edit text in ${request.path}`.slice(0, 300) });
+        const changes = this.prepareTextEdits(reg, revision.document, request);
+        const updated = new Map(this.blobs.store(reg, changes).map(file => [file.path, file]));
+        const saved = this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
+          document: { ...revision.document, files: revision.document.files.map(file => updated.get(file.path) ?? file) },
+          message: (request.relatedFiles ? `Edit ${updated.size} related game files` : `Edit text in ${request.path}`).slice(0, 300) });
+        return this.fileReceipt(saved, revision.document.design, changes);
       })();
       case "game_build": {
         const request = args as z.infer<typeof gameAgentSchemas.game_build>;

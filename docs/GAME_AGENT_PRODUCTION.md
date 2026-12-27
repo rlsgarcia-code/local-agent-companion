@@ -119,7 +119,7 @@ custos, duração e cobertura de toda operação de IA continuam pendentes.
 | `game_update_design` | Nova revisão, preservando arquivos/engine |
 | `game_create_files` | Cria 1 a 12 arquivos UTF-8 novos em uma revisão, até 256 KiB de JSON de arquivos. A revisão esperada e todos os caminhos aparecem na aprovação. O serviço confere novamente `expectedRevision` e conflitos de nomes na transação. Uma falha rejeita o lote inteiro, sem sobrescrever arquivos. |
 | `game_write_file` | Arquivo UTF-8/binário verificado e nova revisão transacional |
-| `game_edit_file` | Edições literais sequenciais de texto, com hash do arquivo e revisão exatos; commit atômico e recibos comuns |
+| `game_edit_file` | [Edições de texto](GAME_FILE_EDITS.md) com hash de cada arquivo e revisão exata. O campo opcional `relatedFiles` reúne até seis arquivos no total em uma revisão atômica |
 | `game_build`, `game_job` | Build da revisão exata e consulta do job |
 | `game_jobs` | Descoberta paginada dos IDs reais e resumos de build/validação/mídia do projeto, mais recentes primeiro |
 | `game_validate`, `game_quality` | Coleta instalada e pendências independentes de qualidade |
@@ -147,6 +147,15 @@ revisão e recibo mantêm as garantias de concorrência/replay. A
 `game_read_file.textPage` usa revisão/hash obrigatórios e páginas UTF-8 de até
 16 KiB sobre fontes de até 8 MiB. Omitir a opção conserva a leitura anterior;
 não cria editor de diff, build ou autoridade KidOS.
+
+Os recibos de `game_edit_file`, `game_write_file` e `game_create_files`
+incluem `recipeChecks` quando a operação grava uma receita de navegador.
+O rascunho fica salvo. O diagnóstico de formato mostra até três problemas
+por arquivo e indica quantos ficaram de fora. Quando há erro de referência
+nessa amostra, o recibo sugere até 16 IDs elegíveis do design vigente. Um
+cenário independente pode omitir `designScenarioId`. Isso não atribui cobertura
+ao design. Uma alteração posterior pode invalidar o resultado. Ainda é preciso
+conferir a revisão atual, construir e executar as receitas.
 
 `game_check_tests` lê um `data/playtests.json` ou `data/playtests/*.json` da
 revisão indicada (atual por padrão), usando o schema canônico do coletor. Recusa

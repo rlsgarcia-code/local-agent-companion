@@ -4,6 +4,25 @@ Fonte de desenvolvimento, **2026-11-11**, sem instalação/publicação. Parte d
 [produção compartilhada](GAME_AGENT_PRODUCTION.md), preservando o
 [plano integral](GAME_DESIGN_IMPLEMENTATION_PLAN.md).
 
+## Mudanças relacionadas em uma revisão (B29)
+
+Se o catálogo oferecer `relatedFiles`, o supervisor pode incluir até cinco
+arquivos existentes adicionais. Cada entrada contém `path`, `baseSha256` e
+`edits`, no mesmo projeto e revisão do alvo principal. Omitir o campo mantém
+a operação de arquivo único. Todos os caminhos e a quantidade de alterações
+por alvo aparecem no resumo da aprovação em modo de revisão. Rejeitar a
+operação recusa todo o conjunto. O serviço verifica a revisão depois da
+decisão, valida todos os hashes e calcula todos os resultados antes de
+gravar os blobs. Caminhos duplicados ou conflitantes são inválidos.
+
+O conjunto inteiro respeita 32 edições e 256 KiB de JSON de edições. Para
+a revisão conjunta, o JSON da lista de caminhos tem no máximo 1.800 unidades
+UTF-16. As fontes somadas e os resultados finais somados têm, cada grupo,
+limite de 8 MiB. Cada etapa de edição de um arquivo também respeita 8 MiB.
+A ferramenta não cria arquivos novos, não expande o acesso e não altera
+o fluxo de aprovação. O recibo inclui a revisão comum, recuperável por
+repetição da mesma invocação, e diagnósticos das receitas afetadas.
+
 ## Uso e responsabilidade
 
 `game_edit_file` permite corrigir trechos de um arquivo existente sem pedir ao
