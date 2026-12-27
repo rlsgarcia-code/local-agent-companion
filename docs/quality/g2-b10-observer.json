@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 960,
+    "height": 540
+  },
+  "scenarios": [
+    {
+      "id": "layout-390",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 390,
+          "height": 844
+        },
+        {
+          "action": "tap-element",
+          "selector": "#primary"
+        },
+        {
+          "action": "wait",
+          "ms": 250
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": ".stat"
+        }
+      ]
+    },
+    {
+      "id": "layout-320",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 320,
+          "height": 568
+        },
+        {
+          "action": "tap-element",
+          "selector": "#primary"
+        },
+        {
+          "action": "wait",
+          "ms": 250
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": ".stat"
+        }
+      ]
+    },
+    {
+      "id": "layout-568",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 568,
+          "height": 320
+        },
+        {
+          "action": "tap-element",
+          "selector": "#primary"
+        },
+        {
+          "action": "wait",
+          "ms": 250
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": ".stat"
+        }
+      ]
+    },
+    {
+      "id": "layout-844",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 844,
+          "height": 390
+        },
+        {
+          "action": "tap-element",
+          "selector": "#primary"
+        },
+        {
+          "action": "wait",
+          "ms": 250
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": ".stat"
+        }
+      ]
+    },
+    {
+      "id": "layout-1031",
+      "steps": [
+        {
+          "action": "resize",
+          "width": 1031,
+          "height": 580
+        },
+        {
+          "action": "tap-element",
+          "selector": "#primary"
+        },
+        {
+          "action": "wait",
+          "ms": 250
+        },
+        {
+          "action": "expect-in-viewport",
+          "selector": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": "#pause"
+        },
+        {
+          "action": "expect-separated",
+          "selector": "#fieldnote",
+          "other": ".stat"
+        }
+      ]
+    }
+  ]
+}

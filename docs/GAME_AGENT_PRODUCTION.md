@@ -188,6 +188,16 @@ Em receitas web, use `expect-in-viewport` com um `selector` CSS único após
 da tela reprova mesmo quando `expect-visible` passa. A verificação geométrica
 não detecta oclusão por outros elementos ou recorte interno de um ancestral.
 
+Para verificar se instruções, pontuação e controles ocupam áreas separadas,
+use `{"action":"expect-separated","selector":"#hint","other":"#pause"}`
+enquanto ambos estiverem visíveis, após o redimensionamento. Cada seletor
+CSS deve identificar um elemento. A ação compara caixas DOM. Encostar nas
+bordas é permitido. Qualquer interseção com área positiva reprova, mesmo
+quando uma camada deixa passar o toque. Consulte trace.json para as medidas
+em pixels CSS. Não usar em elementos aninhados ou em sobreposições intencionais.
+Não mede elementos desenhados dentro do mesmo canvas. A ação é opcional e
+requer o coletor atualizado. Receitas antigas continuam válidas.
+
 Nas mesmas receitas, `click-element` e `tap-element` exigem um `selector` CSS
 único. Usam clique e toque reais do navegador com até dois segundos de espera.
 Uma sobreposição, alvo desabilitado ou seletor ambíguo pode impedir a ação.

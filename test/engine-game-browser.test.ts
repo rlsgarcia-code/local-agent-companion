@@ -336,7 +336,13 @@ test("collector targets actual controls after resize and refuses ambiguous selec
       const clipped = document.createElement("div");
       clipped.id = "clipped";
       clipped.style.cssText = "position:fixed;left:0;top:320px;height:43px;width:80px";
-      document.body.append(clipped);
+      const hint = document.createElement("div");
+      hint.id="hint";
+      hint.style.cssText="position:fixed;left:80px;top:320px;width:20px;height:20px;pointer-events:none";
+      const blocker = hint.cloneNode() as HTMLElement;
+      blocker.id = "cover";
+      blocker.style.left = "79px";
+      document.body.append(clipped,hint,blocker);
       button.textContent = "Ready";
       button.onpointerdown = e => {button.textContent = e.pointerType};
       document.body.append(button, document.createElement("button"));`);
@@ -352,6 +358,10 @@ test("collector targets actual controls after resize and refuses ambiguous selec
       { action: "resize", width: 640, height: 360 },
       { action: "expect-visible", selector: "#clipped" },
       { action: "expect-in-viewport", selector: "#clipped" },
+    ] }, { id: "overlap", steps: [
+      { action: "expect-separated", selector: "#clipped", other: "#hint" },
+      { action: "expect-separated", selector: "#control", other: "#hint" },
+      { action: "expect-separated", selector: "#clipped", other: "#cover" },
     ] }] }));
     const { job } = await build(f, source);
     const validation = await f.client.startGameValidation("gestures", job.id, f.collector.id);
@@ -363,5 +373,10 @@ test("collector targets actual controls after resize and refuses ambiguous selec
     const bounds = (await f.client.getGameReports(job.id))[2]!;
     assert.equal(bounds.checks[0]!.status, "failed");
     assert.match(bounds.checks[0]!.detail, /Step 4 \(expect-in-viewport\)/);
+    const overlap = (await f.client.getGameReports(job.id))[3]!;
+    assert.equal(overlap.checks[0]!.status, "failed");
+    assert.match(overlap.checks[0]!.detail, /Step 3 \(expect-separated\)/);
+    const trace = JSON.parse((await f.client.downloadGameReportFile(overlap.id, "trace.json")).toString());
+    assert.match(trace.trace.at(-1).detail, /overlap by 1 x 20 CSS pixels/);
   } finally { await f.close(); }
 });

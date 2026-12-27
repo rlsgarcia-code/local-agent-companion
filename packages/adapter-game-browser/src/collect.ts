@@ -96,6 +96,19 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
             else if (step.action === "wait") await delay(step.ms, signal);
             else if (step.action === "resize") await opened.page.setViewportSize({ width: step.width, height: step.height });
             else if (step.action === "reload") await opened.page.reload({ waitUntil: "load", timeout: 5000 });
+            else if (step.action === "expect-separated") {
+              // Measure only the requested visible DOM boxes, without scrolling
+              // or relying on hit testing (overlays can ignore pointer events).
+              const [a,b] = await Promise.all([step.selector,step.other].map(async selector => {
+                const target = opened.page.locator(`css=${selector}`);
+                await target.waitFor({state:"visible",timeout:2000});
+                return target.boundingBox({timeout:2000});
+              }));
+              if (!a || !b) throw new Error("Both visible elements are required.");
+              const dx = Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x);
+              const dy = Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y);
+              if (dx > 0 && dy > 0) throw new Error(`Element boxes overlap by ${dx} x ${dy} CSS pixels.`);
+            }
             else if (step.action === "expect-in-viewport") {
               // Do not click, capture or scroll before measuring the original layout.
               const target = opened.page.locator(`css=${step.selector}`);

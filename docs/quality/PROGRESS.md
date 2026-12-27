@@ -974,3 +974,83 @@ da regra de ordem. Depois disso, testes de serviço nos dois agentes cobrem
 também recusa, substituição, revisão incorreta, duplicação e recibo de fila
 invertida no modo automático. Ainda falta repetir com múltiplas fontes
 externas autorizadas, autorização humana na janela e aquisição de vídeo.
+
+## B24 · Controles visíveis e dicas durante a partida
+
+**Objetivo e base.** Game Design sobre cf40c8a, mesma árvore. Verificar
+a interação no jogo 2D do Companion B10 e na referência B15 em Chrome
+offline, sem nova geração. O build r7 de Jardim dos Ventos e o r3 de
+Arcos de Névoa foram recuperados por SDK e conferidos por SHA-256 com as
+licenças. No diretório de evidências, abra index.html para comparar as
+entregas locais. O painel foi conferido a 390 e 1.130 px, 39 caminhos
+válidos, dez imagens carregadas e onze entregas abertas sem erro de página.
+Abertura não atesta usabilidade, dificuldade ou conclusão.
+
+**Comparação.** Menu, jogo e pausa em cinco dimensões na mesma sessão com
+toque emulado. O início foi observado a 390 × 844. O ensaio de impulso
+ocorreu após a última retomada. No primeiro teste o Companion não gastou
+energia parado. O código exige direção para consumir impulso. O controle
+Codex consome energia mesmo parado, um desperdício. Repeti com um dedo
+dirigindo e outro no impulso. A energia caiu de 100 para 79 no Companion e
+para 83 no controle. Essa diferença não mede qual voo é melhor.
+
+| Janela em pixels CSS | Dica do Companion | Referência |
+|---|---|---|
+| 390 × 844 | Sem conflito medido | Sem conflito medido |
+| 844 × 390 | Interseção de 58 × 5 com o placar | Sem conflito medido |
+| 320 × 568 | Interseção de 77 × 34 com a pausa | Sem conflito medido |
+| 568 × 320 | Interseção de 63 × 29 com o placar | Sem conflito medido |
+| 1.031 × 580 | Sem conflito medido | Sem conflito medido |
+
+O toque ainda acionava a pausa nas cinco janelas. O jogador tem dificuldade
+para ler o que está sob a dica. Em seis telas de jogo e menu os alvos do
+Companion mediram pelo menos 44 px no menor eixo. Na referência, vários
+mediram 42 px. Considerando o menu, cinco observações de jogo, cinco pausas
+e o impulso, foram 9 de 12 e 12 de 12. O tamanho dos botões é informação
+complementar. O controle tem menos mensagens de orientação. A comparação
+mede apenas a interseção entre os componentes visíveis incluídos na prova.
+Emulação de toque não substitui uma partida em aparelho físico.
+
+**Correção no produto.** A ação opcional expect-separated compara duas
+caixas de elementos DOM no coletor de jogos. O guia de criação e o guia de
+receitas orientam o agente a testar dicas contra controles e indicadores.
+O contrato anterior continua válido. Não há interpretação de nomes de
+projetos nem alteração de permissões. Motores sem a extensão rejeitam essa
+ação desconhecida. A medição não avalia desenho dentro do canvas ou
+sobreposições intencionais. O teste de um pixel consulta trace.json. A
+primeira asserção procurava as medidas no resumo por engano. O guia
+inicial ultrapassou o limite de 1.500 caracteres. Ambos foram corrigidos.
+
+**Contraprova.** Em outra cópia isolada do projeto, preservei os hashes dos
+arquivos de jogo e adicionei apenas a [receita externa](g2-b10-observer.json).
+O SDK recompilou e executou a coleta. Boot e console aprovados. As três
+interseções reapareceram nos mesmos tamanhos e com as mesmas medidas. A
+validação concluída em si não indica que os casos passaram. Não foi uma
+correção autônoma do jogo pelo agente. Permanecem pendentes a nova geração
+e a observação de que o agente consegue escrever a prova, detectar e corrigir.
+
+Para repetir externamente, use `node scripts/qualify-jardim.mjs DIRETORIO`
+com Chrome e playwright-core. Ver Jardim-B24.json, Jardim-B24-sem-direcao.json,
+Jardim-Companion-jogo-320.png e G2-controle24. O comparador retorna código
+1 nas falhas observadas. Nenhum dos originais foi editado.
+
+## Posição após B24
+
+Regressão conjunta B22–B24 sobre as fontes finais. Passaram 1.057 testes,
+42 de repositório e um de navegador descartável executado separadamente,
+1.100 ao todo. Tipos do motor e desktop, build e roteamento LiteLLM local
+aprovados. O resultado se refere ao código do Companion. Os aplicativos e
+jogos gerados ainda têm as falhas verificadas nesta avaliação.
+
+| Frente | Próxima prova com critério de sucesso |
+|---|---|
+| Assistente | Nova geração com dois editores em sequência. Nenhuma atualização perdida e aviso claro se o salvamento for bloqueado. |
+| Músicas e Vídeos | Múltiplas fontes reais autorizadas e falha intermediária. Conferir persistência, fila, mensagem e estado final. A aquisição de vídeo continua separada e pendente. |
+| Game Design 1D | Geração nova sem corte e sem estratégia cega de vitória. Entregar o relatório dentro do orçamento. |
+| Game Design 2D | O próprio agente mede e resolve conflitos de interface em retrato e paisagem. Conferir em aparelho físico. |
+| Game Design 3D | O agente demonstra vitória com controle ativo, derrota sem pilotagem e ausência do atalho de um comando. Corrigir e testar de novo. |
+
+O objetivo de qualidade de portal continua em avaliação. Os casos acima
+são critérios mínimos para avançar à prova humana de clareza, diversão,
+dificuldade e vontade de jogar novamente. Sem instalação, publicação ou
+alteração de perfil do usuário nesta rodada.

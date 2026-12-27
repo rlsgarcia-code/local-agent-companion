@@ -439,6 +439,7 @@ test("web adapter authoring instructions declare a valid pinned manifest and an 
     assert.match(guide, /no-input run/);
     assert.match(guide, /trivial strategy.*short cycle/);
     assert.match(guide, /expect-in-viewport/);
+    assert.match(guide, /expect-separated/);
     if (adapter.engine === "phaser") assert.match(guide, /type: Phaser\.CANVAS.*Phaser\.AUTO fails/);
     else assert.doesNotMatch(guide, /Phaser/);
     const manifest = gameWebProjectConfig.parse(JSON.parse(guide.match(/\{"schemaVersion":1,[^}]+\}/)![0]));

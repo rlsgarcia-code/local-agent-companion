@@ -20,6 +20,7 @@ export const gameBrowserTestStep = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reload") }).strict(),
   z.object({ action: z.literal("expect-text"), selector, value: z.string().min(1).max(1000), match: z.enum(["exact", "contains"]).default("exact") }).strict(),
   z.object({ action: z.literal("expect-in-viewport"), selector }).strict(),
+  z.object({ action: z.literal("expect-separated"), selector, other: selector }).strict(),
   z.object({ action: z.literal("expect-visible"), selector, timeoutMs: z.number().int().min(1).max(45000).optional() }).strict(),
   z.object({ action: z.literal("capture"), ...capture }).strict(),
   z.object({ action: z.literal("expect-image"), selector: selector.default("canvas"), baseline: identifier,
@@ -92,6 +93,7 @@ click: {x,y,button?:"left"|"right"}; tap: {x,y}; coordinates are normalized 0..1
 click-element, tap-element: {selector}. Prefer a unique CSS selector for a visible DOM control over guessed coordinates. Normal pointer or touch hit testing applies, timeout 2000 ms. Verify the resulting visible state.
 wait: {ms:1..2000}; resize: {width,height} in viewport bounds; reload: no fields.
 expect-in-viewport: {selector}. Check that essential controls and canvas fit after resize to 640x360 and 1031x580, before gestures can auto-scroll. Requires one visible element entirely inside the viewport.
+expect-separated: {selector,other}. Two distinct visible elements, CSS selectors unique. Require disjoint boxes (edges may touch). Test hints against controls and status while visible, including narrow portrait and short landscape.
 expect-text: {selector,value,match?:"exact"|"contains"}; expect-visible: {selector,timeoutMs?:1..45000} defaults to 2000 ms. Use CSS for visible player-facing elements. The whole collection has 120 seconds including boot.
 For skill-dependent progression use independent scenarios. Start normally, verify play started, then give no input until a meaningful checkpoint. Expect the visible consequence of inaction (e.g. losing or remaining at the start after a bounded wait). In another scenario give real controls and check a different visible outcome. A timer, animation or hidden text alone proves neither control nor mastery. Also try a trivial strategy such as one early move followed by inaction or repeating a short cycle of inputs without observing the goal. Observe the terminal state and compare it with skilled play. When mastery is required, fix unintended shortcuts and retest. Respect intentional idle or accessible play.
 capture: {name,selector?:string}; expect-image: {baseline,comparison:"changed"|"unchanged",threshold?:0..1,selector?:string}. Selector defaults to canvas; threshold defaults to 0.001. Baseline names must be unique captures earlier in that scenario.
