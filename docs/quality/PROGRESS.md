@@ -463,3 +463,53 @@ Alien intactos. A próxima prioridade é comprovar continuidade em geração rea
 sem reduzir a janela, manter a comparação 2D e medir recuperação no player
 com mais de uma fonte autorizada. Faltam validação autônoma e avaliação de
 jogadores antes de considerar a qualidade de portal demonstrada.
+
+## B15 · Jardim dos Ventos e cadência em 2D
+
+Comparei o build Phaser r7 entregue pelo Companion em B10 com um controle
+independente em Canvas 2D, feito para o mesmo pedido. Compilação pelo SDK e
+coletor real do Studio para o controle, com boot, console, comando, pausa e
+inatividade aprovados. O jogo usa uma fita por vez, nuvens em movimento e
+vidas acumuladas. Na entrega do Companion, o jogador pode escolher entre
+fitas e recuperar vida na passagem de etapa. O Companion também oferece
+um controle de áudio, ausente na referência. Nesta dimensão a entrega do
+Companion é mais completa.
+
+Em 640×360 e 1031×580, observei 301 intervalos por janela de cinco segundos,
+60 chamadas/s em média, percentil 95 de 16,7 a 16,8 ms e zero intervalos superiores a
+50 ms, nos dois produtos. Não houve ganho de pontos no intervalo passivo.
+O resultado mede requestAnimationFrame no Mac em navegador automatizado.
+Não equivale a 60 quadros distintos confirmados no monitor nem mede a latência
+de comandos em celular. Evidências em g2v10-fps.json e Codex/Jardim-test.json.
+
+No controle, pilotei a partir dos pixels das capturas, com cores conhecidas
+e leitura do placar, sem consultar o estado privado do jogo. A energia caiu
+a 78% e a pausa funcionou. As três primeiras estratégias terminaram com
+1.100, 1.100 e 900 de 1.200 pontos. As três passaram pelas duas primeiras
+etapas e perderam na terceira. A automação do Companion usou destinos
+conhecidos do código. Não concluir superioridade de dificuldade ou de
+controle com provas diferentes. Para comparar autonomia, os dois precisam
+de uma avaliação visual independente e do mesmo protocolo de entrada.
+
+A quarta estratégia, pelas bordas e guardando impulso para o centro, chegou
+à terceira etapa com uma vida e perdeu aos 700 pontos. A referência precisa
+de revisão do equilíbrio e de uma vitória observada. O Companion obteve
+vitória e derrota em B10. Na próxima geração, exigir a comparação dos dois
+percursos com as capturas de cada etapa antes de atestar jogabilidade.
+Não há evidência para declarar o jogo do avaliador melhor que o Companion.
+
+### Posição após B15
+
+* Mídia tem aprovação separada por finalidade e execução, teste de falha
+  parcial simulado e evidência anterior de uma fonte real de teste. Restam
+  múltiplas fontes autorizadas, vídeo e falha real no meio da sequência.
+* Assistente tem comparação de Saldo e teste de recusa opcional. Falta
+  confirmar a conclusão autônoma após a recusa em outra geração real.
+* Game Design tem referências para os três pedidos. B10 foi o mais completo
+  em 2D. Em 1D há ganho passivo e em 3D há vitória sem pilotagem na primeira
+  entrega e repetição sem produzir arquivos na segunda. A correção da
+  repetição passou com modelos simulados. Falta a prova de entrega autônoma
+  completa com modelo real e, depois, avaliação humana.
+* A versão instalada do Test foi conferida pelo número de build, identificador
+  da fonte e presença das opções no pacote. As alterações posteriores de
+  avaliação e continuidade estão só na branch local. Nenhuma nova implantação.
