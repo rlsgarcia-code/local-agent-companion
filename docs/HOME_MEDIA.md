@@ -434,6 +434,20 @@ aquisições). Somente chamadas posteriores ainda não disparadas dessa proposta
 podem prosseguir, cada uma sujeita aos controles normais. Uma operação
 dependente ou proposta em outra mensagem não pode aproveitar essa exceção.
 Clientes antigos não emitem o sinal e motores antigos mantêm o bloqueio.
+
+Se o pedido inclui tanto adquirir como tocar, o agente pode propor a
+reprodução parcial depois que cada alvo do lote tiver uma cópia confirmada
+ou falha individual conhecida. A permissão para baixar não cobre o player.
+O desktop pede uma decisão separada para substituir a fila pelos itens
+disponíveis, inclusive no modo de edição automática. A lista usa os IDs
+locais dos recibos da proposta, na ordem original. A leitura da revisão do
+player deve ocorrer após o lote. Uma resposta prematura pode receber uma
+única orientação de continuidade, dentro do limite de reparo. A recusa,
+troca de alvo, estado desconhecido ou confirmação divergente não permitem
+repetir a ação. Para confirmar o início, o recibo precisa corresponder à
+fila inteira na primeira posição, em reprodução e com a revisão incrementada.
+O resultado permanece incompleto e identifica as fontes ausentes.
+
 `refresh_inputs`
 permite corrigir argumentos e exige uma nova leitura bem-sucedida para repetir
 os mesmos argumentos. `inspect_only` permite continuar a consultar fontes,

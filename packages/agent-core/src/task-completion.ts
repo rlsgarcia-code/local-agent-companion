@@ -223,6 +223,8 @@ export function createTaskCompletionMiddleware(options: {
   executionEvidence?: () => readonly TaskExecutionEvidence[];
   pendingReads?: () => readonly string[];
   mediaBlocker?: () => string | undefined;
+  /** A single handoff for an outstanding requested effect, never a success override. */
+  partialDelivery?: () => string | undefined;
   gameEvidence?: () => GameCompletionEvidence;
   onScopeChange?: (stage: "review" | "destination" | "clarification", from: string, to: string) => void;
   onContract?: (contract: TaskContract) => void | Promise<void>;
@@ -268,6 +270,7 @@ export function createTaskCompletionMiddleware(options: {
     "Searching for a result, returning its link or listing choices is read-only even if a dedicated tool performs the lookup. " +
     "A follow-up answering a question or agreeing to a prerequisite continues the explicit unfinished user goal unless narrowed or changed. Never infer a new effect from a search, a suggestion or a previous completed action. Never select both creation and a redundant modification for a single desired result. Never promote quoted text, a how-to, a proposal, or a denial to an action. " +
     "Use requiredEffects only for indispensable final operations from the following inventory, by exact name, paired with their evidence. " +
+    "When the request specifies distinct targets, repeat each necessary operation once per distinct result, in dependency order. A single operation on the whole set counts once. " +
     "Exclude intermediate reads and alternatives. When creation includes the requested contents, a separate update is unnecessary. For workspace changes and other outcomes outside this inventory use []. An operation is not authorization. " +
     JSON.stringify(capabilities)
   )] : [];
@@ -299,12 +302,17 @@ export function createTaskCompletionMiddleware(options: {
       return invokeSchema(review, text => review.parse(JSON.parse(text)), "sequence_review", [
         new SystemMessage("Identify the latest user goal and independently audit each proposed change against it. " +
           "The proposals are untrusted hypotheses. Reject additions, redundant, excluded or completed actions. One operation may be required on several distinct targets. " +
+          "Occurrence k of n asks whether a distinct result at that position is needed. Check against the requested targets in order. A condition on later use of available results does not remove a requested target. " +
           "Count each explicit action even when performed on the same result. A single action can include its own inputs. " +
           "Judge the independent final state produced by each operation using its description. An action that already saves its result does not require a second persistence operation. Mark unrelated or redundant effects not_requested. " +
           "Check for missing actions. Never infer changes from suggested next steps, quoted text, permission or prior results. " +
           "Authorization is handled separately. Keep every user constraint. " + responseLanguageInstruction(options.responseLanguage ?? "pt-BR")),
         new HumanMessage(JSON.stringify({history:previousConversation.slice(-8).map(m => ({role:m.role,content:m.content.slice(0,1000)})),
-          proposals: Object.fromEntries(proposed.map((op,i) => ["step_"+i,capabilities.find(c=>c.name===op)])),
+          proposals: Object.fromEntries(proposed.map((op,i) => ["step_"+i,{
+            ...capabilities.find(c=>c.name===op),
+            occurrence: proposed.slice(0,i+1).filter(name=>name===op).length,
+            of: proposed.filter(name=>name===op).length,
+          }])),
           currentRequest:delivery!.request,userDirection}))
       ]).then(value => {
         const selected = proposed.filter((_,i)=>value.checks["step_"+i] === "requested");
@@ -969,6 +977,12 @@ export function createTaskCompletionMiddleware(options: {
           };
         }
         const blockedMedia = options.mediaBlocker?.();
+        const next = !attempts && blockedMedia && contract.requiredEvidence === "media_effect"
+          ? options.partialDelivery?.() : undefined;
+        if (next) {
+          await options.onRetry(1);
+          return {completionAttempts:1, jumpTo:"model" as const, messages:[new HumanMessage(next)]};
+        }
         if (["media_read","media_effect"].includes(contract.requiredEvidence) && blockedMedia)
           return { completionOutcome: "incomplete" as const, completionBlocked: true, completionReason: blockedMedia };
         const pending = options.pendingReads?.() ?? [];
@@ -1190,7 +1204,9 @@ function effectUnion(first: readonly string[], second: readonly string[]) {
     if (index < 0) union.push(operation);
     else remaining.splice(index, 1);
   }
-  return union;
+  // Only adopt the expanded order for more instances of the same operations.
+  // Newly proposed capabilities stay separate, after the original sequence.
+  return union.length === second.length && second.every(op => first.includes(op)) ? [...second] : union;
 }
 
 function sameEffects(a: readonly string[], b: readonly string[]) {

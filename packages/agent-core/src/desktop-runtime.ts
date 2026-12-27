@@ -427,6 +427,30 @@ export class OllamaDesktopRuntime extends OllamaModels {
       let originalMessage: string | undefined;
       let remainingTargets: Map<string, string> | undefined;
       const skippedTargets = new Map<string, string>();
+      // Playback after a partial transfer is a NEW decision, never part of
+      // the download grant. Derive its exact local queue from host receipts.
+      const deferredReads = new Map<string, string>();
+      const batchReceipts = new Map<string, Map<string, {source:string; id:string}>>();
+      let selectedBatch: ReadonlyMap<string, string> | undefined;
+      let playbackRequested = false;
+      let partialPlayAttempted = false;
+      let partialPlayConfirmed = false;
+      let invalidContinuation = false;
+      let playerRevision: number | undefined;
+      const partialQueue = () => {
+        if (!playbackRequested || !selectedBatch || !originalMessage || remainingTargets?.size !== 0 ||
+            mediaBlocker || failedChange || invalidContinuation || partialPlayAttempted || approvalDenied || declinedOperations.size ||
+            deferredReads.size || executionEvidence.some(e => e.effect === "media_player.play")) return;
+        const receipts = batchReceipts.get(originalMessage);
+        const ids: string[] = [];
+        for (const [call, source] of selectedBatch) {
+          if (skippedTargets.has(source)) continue;
+          const receipt = receipts?.get(call);
+          if (receipt?.source !== source) return;
+          ids.push(receipt.id);
+        }
+        if (ids.length) return ids;
+      };
       const mediaBatch = createMiddleware({
         name: "DesktopMediaProposal",
         wrapToolCall: (request, handler) => {
@@ -449,7 +473,6 @@ export class OllamaDesktopRuntime extends OllamaModels {
       });
       const refreshRequired = new Set<string>();
       let failedInput: string | undefined;
-      const deferredReads = new Map<string, string>();
       const pendingMedia = () => [mediaBlocker ?? failedChange, ...skippedTargets.values()]
         .filter(Boolean).join(" · ").slice(0, 2400) || undefined;
       const access = libraryAccess(environment,options.mode);
@@ -475,10 +498,23 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const callId = runtime.toolCall?.id;
           const sourceId = (input as {sourceId?:string}).sourceId;
           const batch = proposal.getStore();
-          if (!read && remainingTargets) {
+          const afterSkip = !read && !!remainingTargets && name === "media_player";
+          let partialSelection: string[] | undefined;
+          if (afterSkip) {
+            const queue = partialQueue();
+            const command = mediaTools.media_player.parse(input);
+            if (!queue || command.action !== "play" || playerRevision === undefined ||
+                command.expectedRevision !== playerRevision || command.itemIds?.length !== queue.length ||
+                !queue.every((id,i) => command.itemIds?.[i] === id))
+              return failure({ok:false,error:"Playback requires a fresh player state and the exact successful batch IDs in order. Never retry a dispatched change."});
+            partialSelection = queue;
+            partialPlayAttempted = true;
+          } else if (!read && remainingTargets) {
             if (name !== "media_acquire" || !sourceId || !callId ||
-                batch?.messageId !== originalMessage || remainingTargets.get(callId) !== sourceId || batch?.targets.get(callId) !== sourceId)
+                batch?.messageId !== originalMessage || remainingTargets.get(callId) !== sourceId || batch?.targets.get(callId) !== sourceId) {
+              invalidContinuation = true;
               return failure({ok:false,error:"Only outstanding independent targets from the original batch can continue. Never substitute or retry."});
+            }
             remainingTargets.delete(callId);
           }
           const key = contentHash({name,input});
@@ -489,10 +525,13 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const action = (input as {action?:string}).action;
           const effect = read ? undefined : action ? name+"."+action : name;
           if(!read && (approvalDenied || (effect && declinedOperations.has(effect)))) return failure({ok:false,error:"Ação não autorizada."});
-          if(!read && options.mode==="review"){
+          if(!read && (options.mode==="review" || afterSkip)){
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
               ...(name === "media_acquire" ? { mediaOperation: name } : {}),
-              title:mediaLabels[name],detail:JSON.stringify(input).slice(0,600),confirmLabel:"Permitir"}, effect);
+              title:afterSkip ? "Reproduzir somente os itens disponíveis?" : mediaLabels[name],
+              detail:partialSelection ? "O lote ficou incompleto. Substituir a fila e tocar as cópias confirmadas na ordem do lote?\n" +
+                partialSelection.map((id,i) => (i+1) + ". " + (confirmedCopies.get(id) ?? id)).join("\n")
+                : JSON.stringify(input).slice(0,600),confirmLabel:afterSkip ? "Reproduzir" : "Permitir"}, effect);
             if (decision !== true) {
               // A redirection is also a refusal of the pending batch. Other
               // queued calls may already have passed the outer scope check.
@@ -503,6 +542,10 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const id=activity("context",mediaLabels[name],undefined,"active","execution",runtime.toolCall?.id);
           try {
             const result=await home.invoke(name,input);
+            if (name === "media_player" && read && remainingTargets) {
+              const revision = (result.data as {revision?:number} | undefined)?.revision;
+              playerRevision = partialQueue() && result.ok && Number.isSafeInteger(revision) ? revision : undefined;
+            }
             const detail=result.detail??result.error??name;
             // Expose the adapter's actual search semantics. The model decides whether to broaden.
             const query = input as {source?:string; query?:string; filters?:unknown; cursor?:string};
@@ -543,6 +586,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
                   (result.code === "unavailable" || result.code === "limit" || result.code === "conversion")) {
                 if (!remainingTargets) {
                   originalMessage = batch.messageId;
+                  selectedBatch = batch.targets;
                   remainingTargets = new Map(batch.targets);
                   for (const id of remainingTargets.keys()) {
                     remainingTargets.delete(id);
@@ -560,15 +604,31 @@ export class OllamaDesktopRuntime extends OllamaModels {
               if (!read && source && (failedChange || mediaBlocker)) failedInput = observedInputs.get(source);
             }
             const collection = name === "media_collection" && result.ok ? (result.data as {id?:string})?.id : undefined;
-            updateActivity(id,"context",mediaLabels[name],detail,result.ok?"complete":"failed","execution",collection);
             if(result.ok) {
-              const data = result.data as {id?:string; added?:string[]; duplicates?:string[]; failed?:string[]; itemId?:string; playing?:boolean; ids?:string[]; index?:number} | undefined;
+              const data = result.data as {id?:string; revision?:number; sourceId?:string; added?:string[]; duplicates?:string[]; failed?:string[]; itemId?:string; playing?:boolean; ids?:string[]; index?:number} | undefined;
               const itemId = name === "media_acquire" ? data?.itemId :
                 name === "media_player" && data?.playing ? data.ids?.[data.index ?? 0] : undefined;
               const confirmed = !(name === "media_acquire" || (name === "media_player" && action === "play")) ||
                 (typeof itemId === "string" && /^[a-f0-9]{64}$/.test(itemId));
               if (confirmed && name === "media_acquire" && sourceId && itemId) {
                 confirmedCopies.set(itemId, observedInputs.get(sourceId) ?? sourceId);
+                if (batch && callId && batch.targets.get(callId) === sourceId &&
+                    data?.sourceId === sourceId) {
+                  const receipts = batchReceipts.get(batch.messageId) ?? new Map();
+                  receipts.set(callId,{id:itemId, source:sourceId});
+                  batchReceipts.set(batch.messageId,receipts);
+                }
+              }
+              if (partialSelection) {
+                const requested = partialSelection;
+                if (!confirmed || data?.playing !== true || data.index !== 0 || data.ids?.length !== requested.length ||
+                    playerRevision === undefined || data.revision !== playerRevision + 1 ||
+                    !requested.every((id,i)=>data.ids?.[i] === id)) {
+                  failedChange = "O player não confirmou a fila solicitada. Confira o estado antes de continuar.";
+                  updateActivity(id,"context",mediaLabels[name],failedChange,"failed","execution");
+                  return failure({ok:false,error:failedChange});
+                }
+                partialPlayConfirmed = true;
               }
               if (confirmed && effect && (itemId || collection)) {
                 const entry = resultReferences.safeParse([{ operation: effect, id: itemId ?? collection }]);
@@ -582,6 +642,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 pendingIds:name === "media_import" ? data?.failed : undefined,
                 itemId, detail:JSON.stringify({name,input,itemId,detail}).slice(0,1600)});
             }
+            updateActivity(id,"context",mediaLabels[name],detail,result.ok?"complete":"failed","execution",collection);
             return result.ok ? (coverage ? {...result,coverage} : result) : failure(result);
           }catch(error){
             updateActivity(id,"context",mediaLabels[name],"Operação interrompida","failed","execution");throw error;
@@ -703,6 +764,10 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ...webResearchNames,
           ...gameReads, discoveryName, "browser_inspect", ...memoryToolNames, "media_search","media_get","media_collection","media_player",
         ]),
+        partialDelivery: () => {
+          const ids = partialQueue();
+          if (ids) return "The batch is incomplete. Only if partial playback fits the request, read media_player state now, then propose play for separate approval using its revision and these itemIds in order: " + JSON.stringify(ids) + ". Never retry or substitute missing targets. Report the gap.";
+        },
         priorWork: workContext, personalContext, mediaBlocker: pendingMedia, pendingReads: () => [...deferredReads.values()],
         availableTools: report.capabilities,
         environment: environment && catalog ? {id:environment,intrinsicResults:intrinsicResults[environment],role:environmentRoles[environment],index:catalog.index} : undefined,
@@ -793,6 +858,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
         },
         onContract: async (contract) => {
           taskObjective = contract.objective;
+          playbackRequested = contract.outcome === "execution" && contract.requiredEvidence === "media_effect" &&
+            contract.requiredEffects.includes("media_player.play") && contract.requiredEffects.includes("media_acquire");
           personalContext=home?.context(contract.objective)??"";
           if(personalContext)activity("context","Memória pessoal consultada",JSON.parse(personalContext).map((n:{path:string[]})=>n.path.join(" › ")).join(" · "),"complete","execution");
           report.objective = redactSensitiveText(contract.objective).slice(0, 2000);
@@ -1157,12 +1224,16 @@ export class OllamaDesktopRuntime extends OllamaModels {
           : "Ative o controle do navegador para continuar.";
       } else if (gate.completionOutcome === "incomplete" && (pendingMedia() || deferredReads.size)) {
         const confirmed = executionEvidence.filter(item => item.effect).length;
+        const pending = pendingMedia();
+        if (pending && skippedTargets.size && report.pending !== pending)
+          report.pending = [report.pending, pending].filter(Boolean).join(" · ").slice(0,2400);
         answer = ["A execução foi encerrada com pendências.", failedInput ? "Item selecionado · " + failedInput.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&") : "", report.pending,
           confirmedCopies.size ? [
             "Cópias disponíveis na biblioteca (" + confirmedCopies.size + ")",
             ...Array.from(confirmedCopies.values()).slice(0, 12).map(label => "- " + label.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&")),
             ...(confirmedCopies.size > 12 ? ["Mais " + (confirmedCopies.size - 12) + " na biblioteca."] : []),
           ].join("\n") : "",
+          partialPlayConfirmed ? "Reprodução iniciada com as cópias disponíveis do lote." : "",
           "Operações confirmadas com alteração de estado — " + confirmed + ".",
           "Nenhuma operação ficou em andamento nesta rodada."].filter(Boolean).join("\n\n");
       } else if (report.artifacts.length && gate.completionOutcome === "incomplete" && !gate.writtenDeliverable) {

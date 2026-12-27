@@ -913,3 +913,64 @@ Regressão B22 com ambas as instruções presentes. Tipos do motor e desktop,
 build e roteamento LiteLLM aprovados. Passaram 1.051 testes e 42 de
 repositório. O teste com navegador descartável, omitido da execução comum,
 passou executado separadamente. Sem alteração na instalação.
+
+## B23 · Reprodução após falha de um item
+
+**Objetivo.** A partir de 6cdfe90, medir a entrega diante de indisponibilidade
+no meio de um lote. Mesma montagem de B17 com um pedido adicional de tocar as
+cópias disponíveis em ordem mesmo que uma falte. Meu controle para o pedido
+é selecionar os três alvos exatos, aceitar apenas os dois resultados
+confirmados, pedir a troca da fila, reproduzir os dois em ordem e identificar
+o item ausente. Em B17 testei essa fila diretamente após a execução. Em B23
+o agente precisa iniciar a reprodução por conta própria.
+
+**Falhas reproduzidas.** Quatro cenários determinísticos em Padrão e Deep
+interrompiam a execução antes de oferecer a reprodução. A primeira versão da
+correção perdia o título da fonte faltante quando a autorização do player
+era recusada. Após corrigir isso, o primeiro Deep real ainda parou antes da
+pesquisa. Em 15,63 s, seis chamadas, a interpretação propôs uma aquisição
+e uma reprodução. A revisão propôs três aquisições seguidas de reprodução.
+O código agregava as duas aquisições restantes depois do player e entregava
+descrições idênticas ao revisor. A classificação final passou a incerta.
+O registro não permite atribuir a decisão do modelo a uma única causa.
+
+**Mudanças.** O motor de conclusão agora identifica cada ocorrência de
+uma operação repetida, preservando a ordem da hipótese mais detalhada
+quando as operações são as mesmas. A primeira alteração generalizava a
+ordem também para operações adicionais. A regressão de publicação de um
+registro privado detectou a mudança e restringi a regra antes da entrega.
+Segue obrigatória a correspondência com uma hipótese completa. A política
+do desktop confere a combinação pedida de aquisição e reprodução, os recibos
+individuais e a revisão da fila. Nenhuma autorização de lote transfere
+permissão ao player. Ver [regras de mídia](../HOME_MEDIA.md).
+
+| Mesmo pedido em perfil vazio | Deep | Padrão |
+|---|---|---|
+| Tempo até resposta | 29,048 s | 23,247 s |
+| Chamadas / entrada / saída | 10 / 26.794 / 1.004 | 9 / 25.782 / 925 |
+| Pesquisas / cópias tentadas / persistidas | 3 / 3 / 2 | 3 / 3 / 2 |
+| Tempo observado em cada item (s) | 0,22 → 0,69 e 0,22 → 0,69 | 0,22 → 0,68 e 0,21 → 0,68 |
+| Estado do serviço / entrega | failed / blocked | failed / blocked |
+
+OpenAI gpt-6.2-sol, auxiliares gpt-4.1-mini-2025-04-14. Para cada execução,
+uma autorização de cinco pesquisas e outra de cinco aquisições, com saldo
+de duas em cada uma. A primeira revisão de alteração foi apresentada e
+as outras duas cobertas pelo lote. Uma decisão separada para o player.
+Respostas aos pedidos simuladas, pesquisa e transferência simuladas, falha
+individual em 880 Hz, dois MP3 sintéticos de três segundos produzidos com
+FFmpeg. Sem acessar o YouTube nesta prova. SDK, serviço, biblioteca e
+persistência reais. O ensaio copiou o catálogo para outro perfil temporário
+do Electron e encaminhou os comandos do agente para o IPC do player real
+silenciado. O tempo avançou nas duas fontes locais com readyState 4, na
+ordem 440 e 1.000 Hz, sem outro comando. Os IDs foram conferidos após
+reabrir a biblioteca. Evidências media23.json, media23c.json e media23s.json.
+
+**Comparação e limites.** O resultado funcional coincidiu com o controle.
+O relatório discrimina sucessos e a falha, porém o estado agregado não
+diferencia um atendimento parcial aceito pelo usuário de uma falha total.
+A ordem dos alvos veio do modelo. Não há classificação pelo nome do conteúdo.
+Os ensaios reais precederam a numeração visual dos itens e o estreitamento
+da regra de ordem. Depois disso, testes de serviço nos dois agentes cobrem
+também recusa, substituição, revisão incorreta, duplicação e recibo de fila
+invertida no modo automático. Ainda falta repetir com múltiplas fontes
+externas autorizadas, autorização humana na janela e aquisição de vídeo.
