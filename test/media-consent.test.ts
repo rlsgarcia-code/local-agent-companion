@@ -67,3 +67,21 @@ test("revocation invalidates outstanding dialogs and grants, closing a run abort
   assert.equal(run.signal.aborted, true);
   await assert.rejects(run.authorize("search", choose(3), yes), /encerrada/);
 });
+
+test("only known item failures within a live audio grant can leave other targets eligible", async () => {
+  const run = new RunMediaConsent(yes, () => {});
+  await run.authorize("search", choose(3), yes);
+  assert.equal(run.canSkipTarget("unavailable"), false);
+  await run.authorize("audio", choose(2), yes);
+  for (const code of ["unavailable","limit","conversion"]) assert.equal(run.canSkipTarget(code), true);
+  for (const code of ["transport","restricted","cancelled","dependency","unknown","other"])
+    assert.equal(run.canSkipTarget(code), false);
+  for (let i=0;i<4;i++) await run.authorize("audio", noPrompt, yes);
+  assert.equal(run.canSkipTarget("limit"), false);
+  await run.authorize("audio", choose(3), yes);
+  run.revoke();
+  assert.equal(run.canSkipTarget("conversion"), false);
+  await run.authorize("audio", choose(3), yes);
+  run.close();
+  assert.equal(run.canSkipTarget("unavailable"), false);
+});

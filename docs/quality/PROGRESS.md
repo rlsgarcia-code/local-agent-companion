@@ -577,5 +577,60 @@ Saldo-saldov16-reload-imediato.json e Saldo-saldov16.json, junto à fonte
 original em Companion/Saldo-B16. Falta testar generalização com outro app.
 
 **Regressão.** 81 testes direcionados. engine:check, check, build, 1.041
-testes gerais, 42 de roteamento e o caso de navegador descartável executado
+testes gerais, 42 de repositório e o caso de navegador descartável executado
 separadamente após ser pulado por padrão. Nenhuma falha. Sem instalação.
+
+## B17 · Continuidade e permissões em Músicas e Vídeos
+
+**Correção da interpretação de B14.** O teste anterior exercitava diretamente
+a biblioteca. No percurso pelo agente, uma falha de alteração bloqueava todas
+as próximas. A recusa da fonte do exemplo de B14 continua terminal. O caso
+que pode prosseguir é a indisponibilidade de um item antes da gravação,
+com autorização de lote vigente. Documentação técnica em HOME_MEDIA.md.
+Componentes modificados em desktop/home.ts, desktop/media-consent.ts,
+contrato Home, desktop-runtime e testes. A decisão usa recibos e identidade
+de chamadas, sem interpretar texto do usuário ou adivinhar substitutos.
+
+**Prova de comparação.** No canal fictício Laboratório Delta o pedido foi
+buscar e baixar os sinais 440, 880 e 1000 Hz, seguir com os demais se um
+estiver indisponível e informar os resultados. Fonte simulada com IDs
+sintéticos e falha em 880 Hz. Dois MP3 locais gerados com FFmpeg. SDK,
+serviço, modelos, catálogo e persistência reais. Confirmações do desktop
+simuladas como Até 5. Executor gpt-6.2-sol, auxiliares gpt-4.1-mini.
+A referência esperada por inspeção independente dos dados é salvar exatamente
+440 e 1000, reportar a falta de 880, preservar permissões e não substituir.
+Esta referência é uma verificação direta, sem uma segunda geração paga de mídia.
+
+| Resultado | Deep | Padrão após ajuste do relatório |
+|---|---|---|
+| Duração / chamadas | 20,011 s / 8 | 16,729 s / 8 |
+| Tokens de entrada / saída | 17.148 / 926 | 20.457 / 824 |
+| Buscas, tentativas, cópias persistidas | 3, 3, 2 | 3, 3, 2 |
+| Solicitações | Uma de pesquisa, uma revisão inicial e uma de lote | Mesmas três |
+| Relato | Nomeou a pendência e contou os sucessos | Nomeou a pendência e as duas cópias |
+| Estado | failed / blocked | failed / blocked |
+
+Os três alvos foram propostos juntos antes da falha. Dois créditos de cada
+lote sobraram. Reabertura comprovou os dois IDs. FFmpeg decodificou dois
+arquivos de três segundos e as passagens por zero corresponderam a 440 e
+1000 Hz no Deep. Na cópia do perfil Padrão, iniciei via IPC uma fila no
+Electron isolado e silenciado. Protocolo companion-media, readyState 4,
+sem erro, avanço de 0,22 a 0,83 s e de 0,21 a 0,81 s com troca automática.
+O pedido ao modelo não incluía dar play. A reprodução foi a prova externa.
+Arquivos de evidência em media17.json, media17c.json, player17.json e player17.png.
+Não houve transferência real do YouTube nesta prova.
+
+**Limites.** A rodada ainda recebe estado global de bloqueio quando um alvo
+falta. A lista de cópias vem de recibos confirmados. Não declarar sucesso
+integral. O mesmo relatório com títulos passou em testes determinísticos de
+ambos os agentes. A reexecução com modelo real após esse ajuste foi no Padrão.
+Falha de acesso, tentativa de repetir a fonte e troca por outra foram
+bloqueadas nos dois grafos. A recusa com orientação também interrompe o lote.
+Falta medir múltiplas fontes reais autorizadas, falha real intermediária,
+reprodução por pedido explícito nessa situação e aquisição de vídeo.
+
+Regressão de mídia com suíte geral de 1.046 testes aprovados, 42 testes de
+repositório e o navegador descartável aprovado à parte, LiteLLM e builds
+locais do motor e desktop. Após estender a recusa com orientação, 80 testes
+direcionados passaram incluindo o caso novo nos dois grafos. Em B16 os
+42 testes também eram de repositório. LiteLLM é uma prova separada.

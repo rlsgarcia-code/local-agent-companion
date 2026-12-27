@@ -22,6 +22,13 @@ export class RunMediaConsent {
   get active() { return !this.signal.aborted && this.current(); }
   snapshot(): MediaPermissions { return { ...this.grants }; }
 
+  // Signal only a known local, pre-commit item failure while an explicit batch remains.
+  // Access restrictions, cancellation and ambiguous failures are never eligible.
+  canSkipTarget(code: string) {
+    return this.active && this.grants.audio !== 0 &&
+      (code === "unavailable" || code === "limit" || code === "conversion");
+  }
+
   revoke() {
     this.epoch++;
     this.grants = { search: 0, audio: 0 };

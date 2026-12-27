@@ -67,6 +67,14 @@ janela mantém o saldo. Reentregar um recibo ou reutilizar uma cópia local
 não consome o limite. Uma tentativa de transferência pode consumi-lo mesmo
 se a fonte recusar a operação.
 
+Quando o agente já selecionou itens independentes numa mesma resposta, o
+serviço processa as transferências uma a uma. Se um estiver indisponível,
+exceder os limites de tamanho ou duração, ou falhar na conversão antes de ser
+salvo, um lote autorizado com saldo permite seguir para o próximo item
+selecionado. A resposta parcial lista as cópias confirmadas (até doze títulos)
+e sinaliza a pendência. Restrições de acesso, recusa, cancelamento e falhas
+de causa incerta interrompem as alterações. Não há troca automática da fonte.
+
 ### Baixar e ouvir áudio autorizado
 
 Na **Home**, peça ao agente padrão ou Deep que pesquise uma gravação sua,
@@ -418,7 +426,15 @@ escopo interrompe a operação. A reprodução continua exigindo um arquivo loca
 A criação manual de uma lista vazia segue disponível. Adições a coleções já
 existentes exigem referências salvas e a revisão atual do destino.
 
-O contrato de retorno admite orientação opcional do host. `refresh_inputs`
+O contrato de retorno admite orientação opcional do host. `skip_target`
+exige uma autorização de áudio em lote ainda válida no desktop. O engine
+confere o código de falha, a mensagem de origem, os identificadores de chamada
+e os alvos distintos previamente observados (2 a 50 na mesma proposta de
+aquisições). Somente chamadas posteriores ainda não disparadas dessa proposta
+podem prosseguir, cada uma sujeita aos controles normais. Uma operação
+dependente ou proposta em outra mensagem não pode aproveitar essa exceção.
+Clientes antigos não emitem o sinal e motores antigos mantêm o bloqueio.
+`refresh_inputs`
 permite corrigir argumentos e exige uma nova leitura bem-sucedida para repetir
 os mesmos argumentos. `inspect_only` permite continuar a consultar fontes,
 mantendo alterações bloqueadas até terminar a rodada. O host só envia essas

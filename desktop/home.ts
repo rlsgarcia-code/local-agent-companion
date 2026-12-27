@@ -192,7 +192,9 @@ export async function initHome(
           e instanceof MissingInputError ? {code:"invalid_input" as const, recovery:"refresh_inputs" as const} :
           e instanceof ConsentDeclined ? {code:"cancelled" as const} :
           e instanceof AcquisitionError ? {code:e.code,
-            ...(["transport","unavailable","limit","dependency","conversion"].includes(e.code)
+            ...(p.tool === "media_acquire" && consent?.canSkipTarget(e.code)
+              ? {recovery:"skip_target" as const}
+              : ["transport","unavailable","limit","dependency","conversion"].includes(e.code)
               ? {recovery:"inspect_only" as const} : {})} : {}),
         error: e instanceof Error ? e.message : "Falha no catálogo." };
     }

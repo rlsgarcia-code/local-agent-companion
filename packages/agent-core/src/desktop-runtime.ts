@@ -419,9 +419,39 @@ export class OllamaDesktopRuntime extends OllamaModels {
       // Never redispatch a change after an ambiguous result or user refusal.
       let failedChange: string | undefined;
       const observedInputs = new Map<string, string>();
+      const confirmedCopies = new Map<string, string>();
+      // Only independent calls proposed together BEFORE the failure may continue.
+      // The installation transfer lane serializes their dispatch. Never let a later
+      // model turn choose a substitute, retry the failed ID or infer a new permission.
+      const proposal = new AsyncLocalStorage<{messageId: string; targets: ReadonlyMap<string, string>}>();
+      let originalMessage: string | undefined;
+      let remainingTargets: Map<string, string> | undefined;
+      const skippedTargets = new Map<string, string>();
+      const mediaBatch = createMiddleware({
+        name: "DesktopMediaProposal",
+        wrapToolCall: (request, handler) => {
+          const call = request.toolCall;
+          if (call.name !== "media_acquire" || !call.id) return handler(request);
+          const message = [...request.state.messages].reverse().find(AIMessage.isInstance);
+          const calls = message?.tool_calls ?? [];
+          if (!message?.id || calls.length < 2 || calls.length > 50) return handler(request);
+          const targets = new Map<string, string>();
+          for (const c of calls) {
+            const input = mediaTools.media_acquire.safeParse(c.args);
+            if (c.name !== call.name || !c.id || !input.success ||
+                !observedInputs.has(input.data.sourceId)) return handler(request);
+            targets.set(c.id, input.data.sourceId);
+          }
+          if (targets.size !== calls.length || new Set(targets.values()).size !== calls.length ||
+              targets.get(call.id) !== call.args.sourceId) return handler(request);
+          return proposal.run({ messageId:message.id, targets }, () => handler(request));
+        },
+      });
       const refreshRequired = new Set<string>();
       let failedInput: string | undefined;
       const deferredReads = new Map<string, string>();
+      const pendingMedia = () => [mediaBlocker ?? failedChange, ...skippedTargets.values()]
+        .filter(Boolean).join(" · ").slice(0, 2400) || undefined;
       const access = libraryAccess(environment,options.mode);
       const mediaGuidance = access.readOnly ? "Read-only catalog. Verify IDs from results. Select Músicas e Vídeos to make changes or control playback." : libraryGuide(Boolean(home?.authorizedAudio));
       let personalContext=home?.context(options.userQuestion??options.request) ?? "";
@@ -442,6 +472,15 @@ export class OllamaDesktopRuntime extends OllamaModels {
             return failure({ok:false,error:mediaBlocker}, mediaBlocker);
           if(!read && failedChange) return failure({ok:false,error:failedChange,
             guidance:"No more changes this turn. Inspect available alternatives if useful and report the unresolved target. Never substitute another target."});
+          const callId = runtime.toolCall?.id;
+          const sourceId = (input as {sourceId?:string}).sourceId;
+          const batch = proposal.getStore();
+          if (!read && remainingTargets) {
+            if (name !== "media_acquire" || !sourceId || !callId ||
+                batch?.messageId !== originalMessage || remainingTargets.get(callId) !== sourceId || batch?.targets.get(callId) !== sourceId)
+              return failure({ok:false,error:"Only outstanding independent targets from the original batch can continue. Never substitute or retry."});
+            remainingTargets.delete(callId);
+          }
           const key = contentHash({name,input});
           if (!read && refreshRequired.has(key)) return failure({ok:false,
             error:"Refresh the missing inputs with a successful read before trying the same arguments."});
@@ -454,7 +493,12 @@ export class OllamaDesktopRuntime extends OllamaModels {
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
               ...(name === "media_acquire" ? { mediaOperation: name } : {}),
               title:mediaLabels[name],detail:JSON.stringify(input).slice(0,600),confirmLabel:"Permitir"}, effect);
-            if(decision!==true)return failure({ok:false,decision}, "Ação não autorizada.");
+            if (decision !== true) {
+              // A redirection is also a refusal of the pending batch. Other
+              // queued calls may already have passed the outer scope check.
+              if (effect) declinedOperations.add(effect);
+              return failure({ok:false,decision}, "Ação não autorizada.");
+            }
           }
           const id=activity("context",mediaLabels[name],undefined,"active","execution",runtime.toolCall?.id);
           try {
@@ -494,6 +538,19 @@ export class OllamaDesktopRuntime extends OllamaModels {
               const reason = redactSensitiveText(detail).slice(0,500);
               if (!read && result.recovery === "refresh_inputs") {
                 refreshRequired.add(key);
+              } else if (name === "media_acquire" && result.recovery === "skip_target" &&
+                  sourceId && callId && batch?.targets.get(callId) === sourceId &&
+                  (result.code === "unavailable" || result.code === "limit" || result.code === "conversion")) {
+                if (!remainingTargets) {
+                  originalMessage = batch.messageId;
+                  remainingTargets = new Map(batch.targets);
+                  for (const id of remainingTargets.keys()) {
+                    remainingTargets.delete(id);
+                    if (id === callId) break;
+                  }
+                }
+                const label = observedInputs.get(sourceId)?.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&");
+                skippedTargets.set(sourceId, [label, sourceId, reason].filter(Boolean).join(" · "));
               } else if (!read && result.recovery === "inspect_only") {
                 failedChange = reason;
               } else if (!read || query.source === "youtube") {
@@ -510,6 +567,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 name === "media_player" && data?.playing ? data.ids?.[data.index ?? 0] : undefined;
               const confirmed = !(name === "media_acquire" || (name === "media_player" && action === "play")) ||
                 (typeof itemId === "string" && /^[a-f0-9]{64}$/.test(itemId));
+              if (confirmed && name === "media_acquire" && sourceId && itemId) {
+                confirmedCopies.set(itemId, observedInputs.get(sourceId) ?? sourceId);
+              }
               if (confirmed && effect && (itemId || collection)) {
                 const entry = resultReferences.safeParse([{ operation: effect, id: itemId ?? collection }]);
                 if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
@@ -643,7 +703,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ...webResearchNames,
           ...gameReads, discoveryName, "browser_inspect", ...memoryToolNames, "media_search","media_get","media_collection","media_player",
         ]),
-        priorWork: workContext, personalContext, mediaBlocker: () => mediaBlocker ?? failedChange, pendingReads: () => [...deferredReads.values()],
+        priorWork: workContext, personalContext, mediaBlocker: pendingMedia, pendingReads: () => [...deferredReads.values()],
         availableTools: report.capabilities,
         environment: environment && catalog ? {id:environment,intrinsicResults:intrinsicResults[environment],role:environmentRoles[environment],index:catalog.index} : undefined,
         conversation: [
@@ -992,7 +1052,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
             return handler({ ...request, messages, systemMessage: context
               ? request.systemMessage.concat(new SystemMessage(context)) : request.systemMessage });
           },
-        })] : []), ...durable, recoverableToolErrors, ...(gameProfile?.middleware ?? []),
+        })] : []), ...durable, ...(home ? [mediaBatch] : []), recoverableToolErrors, ...(gameProfile?.middleware ?? []),
           ...(options.agentRuntime === "standard" ? [{ ...toolErrorMiddleware({
             tools: ["list_workspace", "read_file", "search_text"],
             onError: (error) => signal.aborted ? undefined : boundedToolError(error instanceof Error ? error.message : String(error)),
@@ -1095,9 +1155,14 @@ export class OllamaDesktopRuntime extends OllamaModels {
       if (browserBlocker && gate.completionOutcome === "incomplete") {
         answer = browserBlocker.capability === "browser_internet" ? "Ative o acesso à internet no painel Web para continuar."
           : "Ative o controle do navegador para continuar.";
-      } else if (gate.completionOutcome === "incomplete" && (mediaBlocker || failedChange || deferredReads.size)) {
+      } else if (gate.completionOutcome === "incomplete" && (pendingMedia() || deferredReads.size)) {
         const confirmed = executionEvidence.filter(item => item.effect).length;
         answer = ["A execução foi encerrada com pendências.", failedInput ? "Item selecionado · " + failedInput.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&") : "", report.pending,
+          confirmedCopies.size ? [
+            "Cópias disponíveis na biblioteca (" + confirmedCopies.size + ")",
+            ...Array.from(confirmedCopies.values()).slice(0, 12).map(label => "- " + label.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&")),
+            ...(confirmedCopies.size > 12 ? ["Mais " + (confirmedCopies.size - 12) + " na biblioteca."] : []),
+          ].join("\n") : "",
           "Operações confirmadas com alteração de estado — " + confirmed + ".",
           "Nenhuma operação ficou em andamento nesta rodada."].filter(Boolean).join("\n\n");
       } else if (report.artifacts.length && gate.completionOutcome === "incomplete" && !gate.writtenDeliverable) {
