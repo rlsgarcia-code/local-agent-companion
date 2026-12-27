@@ -26,7 +26,7 @@ import type {
   OllamaModel
 } from "./contracts";
 import { redactSensitiveText } from "../src/redaction";
-import { DesktopRunPaused, OllamaDesktopRuntime } from "./runtime-client";
+import { desktopModelSettings, DesktopRunPaused, OllamaDesktopRuntime, OPENAI_CREDENTIAL_REFERENCE } from "./runtime-client";
 import { openDesktopGameStudio } from "./game-studio";
 import { PreparedEngineUpdateError } from "@companion/client-sdk/bootstrap";
 import { formatDesktopRunFailure } from "./run-failure";
@@ -48,7 +48,6 @@ import { managedDockerImageAliases } from "../src/docker-recommendation";
 let window: BrowserWindow | undefined;
 let store: DesktopStateStore;
 let credentialStore: DesktopCredentialStore;
-const OPENAI_CREDENTIAL_REFERENCE = "openai-platform";
 const runtime = new OllamaDesktopRuntime({
   bundleDirectory: app.isPackaged ? path.join(process.resourcesPath, "companion-engine") : path.join(__dirname, "..", "engine-dist"),
   development: !app.isPackaged,
@@ -110,7 +109,7 @@ else app.whenReady().then(async () => {
     },
   });
   closeInterfaceBroker = broker.close;
-  void withEngineUpdateRecovery(() => runtime.modelConfiguration(store.snapshot().modelRoles)).then(async (configuration) => {
+  void withEngineUpdateRecovery(() => runtime.modelConfiguration(store.snapshot())).then(async (configuration) => {
     if (configuration) await store.update({
       modelRoles: configuration.roles,
       modelProvider: configuration.provider === "openai" ? "openai" : "ollama",
@@ -620,7 +619,7 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
   ipcMain.handle("companion:set-model-context-window",async(_event,alias:unknown,tokens:unknown)=>{
     if(typeof alias!=="string"||!alias||alias.trim()!==alias||alias.length>200||["__proto__","constructor","prototype"].includes(alias))throw Error("Modelo inválido.");
     if(tokens!==null)modelContextWindow.parse(tokens);
-    await runtime.modelRoles(store.snapshot().modelRoles);
+    await runtime.modelConfiguration(store.snapshot());
     await runtime.configureModelContextWindow(alias,tokens as number|null);return publishSnapshot();
   });
   ipcMain.handle("companion:refresh-ollama", async () => publishSnapshot(true));
@@ -974,15 +973,8 @@ async function setWebResearchEnabled(enabled: boolean): Promise<void> {
 
   const previous = state.webResearch;
   const next = webResearchConfiguration.parse({ ...previous, enabled });
-  const configureRuntime = (webResearch: typeof next) => runtime.configureModels({
-    provider: state.modelProvider,
-    endpoint: state.modelProvider === "openai" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434/v1",
-    ...(state.modelProvider === "openai" ? { credentialRef: OPENAI_CREDENTIAL_REFERENCE } : {}),
-    selectionMode: state.modelSelectionMode,
-    optimizationProfile: state.modelOptimizationProfile,
-    roles: state.modelRoles,
-    webResearch,
-  });
+  const configureRuntime = (webResearch: typeof next) =>
+    runtime.configureModels({ ...desktopModelSettings(state), webResearch });
   const localService = {
     composeFile: path.join(__dirname, "ops", "searxng", "compose.yaml"),
     endpoint: next.searxngEndpoint,

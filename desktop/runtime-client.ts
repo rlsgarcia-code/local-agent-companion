@@ -25,6 +25,7 @@ import {
 } from "@companion/client-sdk/contracts";
 import type {
   DesktopActivity,
+  DesktopState,
   DesktopMessage,
   DesktopChange,
   DesktopDockerStatus,
@@ -76,6 +77,21 @@ export type DesktopModelConfiguration = {
   webResearch: WebResearchConfiguration;
   roles: OllamaRoleConfiguration;
 };
+
+export const OPENAI_CREDENTIAL_REFERENCE = "openai-platform";
+type ModelSettings = Pick<DesktopState, "modelProvider" | "modelRoles" | "modelSelectionMode" | "modelOptimizationProfile" | "webResearch">;
+
+export function desktopModelSettings(state: ModelSettings): Omit<DesktopModelConfiguration, "revision"> {
+  return {
+    provider: state.modelProvider,
+    endpoint: state.modelProvider === "openai" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434/v1",
+    ...(state.modelProvider === "openai" ? { credentialRef: OPENAI_CREDENTIAL_REFERENCE } : {}),
+    selectionMode: state.modelSelectionMode,
+    optimizationProfile: state.modelOptimizationProfile,
+    roles: state.modelRoles,
+    webResearch: state.webResearch,
+  };
+}
 
 export class OllamaDesktopRuntime {
   constructor(
@@ -309,9 +325,6 @@ export class OllamaDesktopRuntime {
   async ollamaStatus(): Promise<DesktopOllamaStatus> {
     return (await this.connect()).call("models.list");
   }
-  async modelRoles(initial?: OllamaRoleConfiguration): Promise<OllamaRoleConfiguration | undefined> {
-    return (await this.modelConfiguration(initial))?.roles;
-  }
   async modelContextWindows():Promise<ModelContextWindows|undefined>{
     const client=await this.connect();const info=await client.call<{capabilities:string[]}>("engine.info");if(!info.capabilities.includes("model-context-window-v1"))return undefined;
     const saved=await client.call("models.configuration");return modelContextWindows.parse(saved?modelConfiguration.parse(saved).contextWindows??{}:{});
@@ -328,14 +341,13 @@ export class OllamaDesktopRuntime {
       ? { ...previous, roles }
       : { revision: 0, provider: "ollama", endpoint: "http://127.0.0.1:11434/v1", selectionMode: "custom", optimizationProfile: "balanced", webResearch: DEFAULT_WEB_RESEARCH_CONFIGURATION, roles });
   }
-  async modelConfiguration(initial?: OllamaRoleConfiguration): Promise<DesktopModelConfiguration | undefined> {
+  async modelConfiguration(initial: ModelSettings): Promise<DesktopModelConfiguration | undefined> {
     const client = await this.connect();
     const saved = await client.call<DesktopModelConfiguration | null>("models.configuration");
     if (saved) return saved;
-    if (!initial?.executor) return undefined;
+    if (!initial.modelRoles.executor) return undefined;
     return client.call<DesktopModelConfiguration>("models.configure", {
-      revision: 0, provider: "ollama", endpoint: "http://127.0.0.1:11434/v1",
-      selectionMode: "custom", optimizationProfile: "balanced", webResearch: DEFAULT_WEB_RESEARCH_CONFIGURATION, roles: initial,
+      revision: 0, ...desktopModelSettings(initial),
     });
   }
   async configureModels(input: Omit<DesktopModelConfiguration, "revision">): Promise<DesktopModelConfiguration> {

@@ -599,6 +599,14 @@ export class OllamaDesktopRuntime extends OllamaModels {
           options.saveReport?.(report);
         }
       });
+      // Only retry tool-free model calls before execution. Each invoke goes
+      // through normal budget admission and keeps the original provider.
+      const retryablePreparation = (error: unknown) => {
+        if (signal.aborted || provider.kind !== "openai") return false;
+        const failure = modelFailures.terminalError(error, signal);
+        return failure instanceof ModelTransportError &&
+          (failure.failure.category === "request_timeout" || failure.failure.category === "connection_interrupted");
+      };
       const completionGate = createTaskCompletionMiddleware({
         model: evaluatorModel,
         callbacks,
@@ -697,10 +705,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ? options.gameProduction?.evidence() ?? { changes: [], projects: [] }
           : ({ changes: [], projects: [] }),
         retryInitialInterpretation: provider.kind === "openai" ? (error) => {
-          const failure = modelFailures.terminalError(error, signal);
-          if (!(failure instanceof ModelTransportError) ||
-              !["request_timeout", "connection_interrupted"].includes(failure.failure.category))
-            return false;
+          if (!retryablePreparation(error)) return false;
           if (interpretationActivity)
             updateActivity(interpretationActivity, "thinking", "Tentando interpretar o pedido novamente", evaluatorModel.model, "active", "interpretation");
           return true;
@@ -797,7 +802,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           "active",
         );
         phase = "planning";
-        const planned = await planner.invoke(
+        const plan = () => planner.invoke(
           [
             new SystemMessage(
               "Produce concise planning guidance for the executor based on the requested deliverable. Interpret short follow-ups from the supplied recent conversation. Opening or showing an existing application, page or game means a visible runnable preview unless the user explicitly asks for its source/code/content. Do not claim to run tools or modify files. Return at most 8 bullets.",
@@ -813,6 +818,21 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ],
           { signal, callbacks },
         );
+        let planned;
+        try {
+          try {
+            planned = await plan();
+          } catch (error) {
+            if (!retryablePreparation(error)) throw error;
+            updateActivity(planningActivityId, "thinking", "Tentando planejar novamente", planner.model, "active");
+            signal.throwIfAborted();
+            planned = await plan();
+          }
+        } catch (error) {
+          if (!signal.aborted)
+            updateActivity(planningActivityId, "thinking", `Falha no planejamento · ${providerName}`, planner.model, "failed");
+          throw error;
+        }
         phase = "interpretation";
         const guidance = planned.text.trim().slice(0, 8_000);
         if (guidance)

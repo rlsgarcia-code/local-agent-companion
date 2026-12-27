@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { OllamaDesktopRuntime } from "../desktop/runtime-client";
 import type { AgentClient } from "@companion/client-sdk";
-import { AgentError, engineCapabilities, errors } from "@companion/client-sdk/contracts";
+import { AgentError, DEFAULT_WEB_RESEARCH_CONFIGURATION, engineCapabilities, errors } from "@companion/client-sdk/contracts";
 const session = { id: "session", importedFrom: "desktop:thread" };
 const run = { id: "run", sessionId: session.id, state: "running", createdAt: 1, updatedAt: 1 };
 function fixture(overrides: Record<string, unknown> = {}) {
@@ -22,6 +22,27 @@ function fixture(overrides: Record<string, unknown> = {}) {
   };
   return { runtime, options };
 }
+
+test("a fresh engine inherits desktop provider and roles, an existing configuration wins", async () => {
+  const local = { modelProvider: "openai", modelRoles: { executor: "executor", planner: "planner" },
+    modelSelectionMode: "optimized", modelOptimizationProfile: "quality",
+    webResearch: { ...DEFAULT_WEB_RESEARCH_CONFIGURATION, enabled: true } } as const;
+  const existing = { provider: "ollama", revision: 2, roles: { executor: "local" } };
+  let writes = 0, saved: typeof existing | null = null;
+  const { runtime } = fixture({ call: async (method: string, input: unknown) => {
+    if (method === "models.configuration") return saved;
+    assert.equal(method, "models.configure");
+    writes++;
+    return input;
+  } });
+  assert.deepEqual(await runtime.modelConfiguration(local), {
+    provider: "openai", revision: 0, endpoint: "https://api.openai.com/v1", credentialRef: "openai-platform",
+    roles: local.modelRoles, selectionMode: "optimized", optimizationProfile: "quality", webResearch: local.webResearch,
+  });
+  saved = existing;
+  assert.equal(await runtime.modelConfiguration(local), existing);
+  assert.equal(writes, 1);
+});
 
 test("cancelling during preparation never admits the request afterward", async () => {
   let release!: () => void, called!: () => void, admissions = 0;

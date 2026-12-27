@@ -47,6 +47,65 @@ test("desktop opts into Responses for the documented exact families without chan
   }
 });
 
+for (const scenario of ["recovered", "persistent", "http-error", "cancel"] as const) {
+  test(`Deep planning handles ${scenario} before tools and meters each attempt`, async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), "deep-planning-"));
+    const saver = SqliteSaver.fromConnString(path.join(directory, "graph.sqlite"));
+    const runtime = new OllamaDesktopRuntime(saver);
+    const agent = new MockAgent();
+    agent.disableNetConnect();
+    t.mock.method(ProviderModels.prototype as unknown as { dispatcher: () => MockAgent }, "dispatcher", () => agent);
+    const pool = agent.get(origin);
+    const roles = { executor: model, planner: "gpt-4.1-mini", evaluator: "gpt-4.1" };
+    const plan = { method: "POST", path: "/v1/chat/completions",
+      body: (body: string) => JSON.parse(body).model === roles.planner && !JSON.parse(body).tools };
+    const json = { headers: { "content-type": "application/json" } };
+    if (scenario === "http-error") pool.intercept(plan).reply(401, { error: { message: "fixture" } }, json);
+    else pool.intercept(plan).replyWithError(new UndiciErrors.ConnectTimeoutError());
+    if (scenario === "persistent") pool.intercept(plan).replyWithError(new UndiciErrors.ConnectTimeoutError());
+    if (scenario === "recovered") {
+      pool.intercept(plan).reply(200, { id: "plan", object: "chat.completion", created: 1, model: roles.planner,
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "Answer directly." } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }, json);
+      // Deliberate stop at the next stage proves the planner yielded control once.
+      pool.intercept({ ...plan, body: (body: string) => JSON.parse(body).model === roles.evaluator && body.includes("task_contract") })
+        .reply(400, { error: { message: "fixture stop" } }, json);
+    }
+    const events: Array<{id:string;title:string;status:string}> = [];
+    const admitted = new Set<string>(), finished = new Set<string>();
+    try {
+      const result = runtime.run({
+        thread: { id: "fixture", title: "Deep", messages: [], createdAt: 1, updatedAt: 1 },
+        request: "Explain the project", workspacePath: directory, modelRoles: roles,
+        provider: { ...provider, roles }, credential: "fixture-key", dockerSandboxEnabled: false,
+        mode: "plan", agentRuntime: "deep", assistantMessageId: "answer", contextPages: [],
+        inferenceBudget: { begin: async id => { admitted.add(id); }, finish: id => { finished.add(id); } },
+        openPreview: async () => assert.fail("No preview"),
+        callbacks: { approval: async () => assert.fail("No approval"), activity: event => {
+          events.push(event);
+          if (scenario === "cancel" && event.title === "Tentando planejar novamente") runtime.cancel();
+        }, step: () => {}, reset: () => {}, delta: () => assert.fail("No deltas") },
+      });
+      await assert.rejects(result, (e: unknown) => {
+        if (scenario === "persistent") return e instanceof ModelTransportError && e.failure.category === "request_timeout";
+        if (scenario === "cancel") return e instanceof Error && e.name === "AbortError";
+        return (e as {status?:number}).status === (scenario === "recovered" ? 400 : 401);
+      });
+      const stages = events.filter(e => e.id === events.find(a => a.title === "Planejamento · OpenAI")?.id);
+      assert.equal(stages.filter(a => a.title === "Tentando planejar novamente").length, scenario === "http-error" ? 0 : 1);
+      if (scenario !== "cancel") assert.equal(stages.at(-1)?.status, scenario === "recovered" ? "complete" : "failed");
+      assert.equal(admitted.size, scenario === "recovered" ? 3 : scenario === "persistent" ? 2 : 1);
+      assert.deepEqual(admitted, finished);
+      agent.assertNoPendingInterceptors();
+    } finally {
+      await runtime.shutdown();
+      saver.db.close();
+      await agent.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const scenario of ["recovered", "persistent", "http-error"] as const) {
   test(`Mac OpenAI evaluator on Chat Completions handles ${scenario} interpretation failure`, async t => {
     const directory = await mkdtemp(path.join(tmpdir(), "desktop-interpretation-reset-"));
