@@ -342,6 +342,10 @@ test("collector targets actual controls after resize and refuses ambiguous selec
       const blocker = hint.cloneNode() as HTMLElement;
       blocker.id = "cover";
       blocker.style.left = "79px";
+      const status = document.createElement("div");
+      status.id = "status";
+      status.innerHTML = "Playing<span hidden>Victory</span>";
+      document.body.prepend(status);
       document.body.append(clipped,hint,blocker);
       button.textContent = "Ready";
       button.onpointerdown = e => {button.textContent = e.pointerType};
@@ -362,6 +366,13 @@ test("collector targets actual controls after resize and refuses ambiguous selec
       { action: "expect-separated", selector: "#clipped", other: "#hint" },
       { action: "expect-separated", selector: "#control", other: "#hint" },
       { action: "expect-separated", selector: "#clipped", other: "#cover" },
+      { action: "tap-element", selector: "#control" },
+    ] }, { id: "hidden-text", steps: [
+      { action: "expect-text", selector: "#status", value: "Playing", match: "contains" },
+      { action: "expect-text", selector: "#status", value: "Victory", match: "contains" },
+      { action: "press", key: "Enter" },
+    ] }, { id: "hidden-root", steps: [
+      { action: "expect-text", selector: "#status span", value: "Victory" },
     ] }] }));
     const { job } = await build(f, source);
     const validation = await f.client.startGameValidation("gestures", job.id, f.collector.id);
@@ -378,5 +389,12 @@ test("collector targets actual controls after resize and refuses ambiguous selec
     assert.match(overlap.checks[0]!.detail, /Step 3 \(expect-separated\)/);
     const trace = JSON.parse((await f.client.downloadGameReportFile(overlap.id, "trace.json")).toString());
     assert.match(trace.trace.at(-1).detail, /overlap by 1 x 20 CSS pixels/);
+    const hidden = (await f.client.getGameReports(job.id))[4]!;
+    assert.equal(hidden.checks[0]!.status, "failed");
+    assert.deepEqual(hidden.environment.input, []);
+    assert.deepEqual(overlap.environment.input, []);
+    const hiddenRoot = (await f.client.getGameReports(job.id))[5]!;
+    assert.equal(hiddenRoot.checks[0]!.status, "failed");
+    assert.match(hidden.checks[0]!.detail, /Step 2 \(expect-text\)/);
   } finally { await f.close(); }
 });

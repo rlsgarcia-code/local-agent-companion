@@ -7,14 +7,16 @@ import { pathToFileURL } from "node:url";
 const base = process.argv[2];
 if (!base) throw Error("Supply a directory with both games.");
 delete process.env.OPENAI_API_KEY;
+const next = process.argv.includes("--b25");
 const browser = await chromium.launch({ channel:"chrome", headless:true, chromiumSandbox:true, args:["--mute-audio"] });
 const report = { chrome:browser.version(), results:[] };
 const sizes = [[390,844],[844,390],[320,568],[568,320],[1031,580]];
 try {
   for (const [name,path,start,energy] of [
-    ["Companion","Companion/Jardim-B10/jogar","#primary","#energy"],
+    next ? ["Companion","Companion/Jardim-B25/jogar","#go","#energy-text"] : ["Companion","Companion/Jardim-B10/jogar","#primary","#energy"],
     ["Codex","Codex/Jardim","#go","#wind"],
   ]) {
+    const framed = energy==="#energy-text";
     const c = await browser.newContext({locale:"pt-BR",offline:true,hasTouch:true,viewport:{width:390,height:844}});
     const result = {name,checks:[],errors:[]};
     report.results.push(result);
@@ -27,7 +29,7 @@ try {
       await p.waitForSelector(start);
       async function observe(stage,selectors){
         await p.waitForTimeout(250);
-        const snapshot=await p.evaluate(selectors=>{
+        const snapshot=await p.evaluate(({selectors,framed})=>{
           const controls=selectors.map(selector=>{
             const e=document.querySelector(selector);
             const {left,top,right,bottom,width,height}=e.getBoundingClientRect();
@@ -36,9 +38,10 @@ try {
               hit:!!hit && e.contains(hit),size:Math.min(width,height)>=44};
           });
           const canvas=document.querySelector("canvas").getBoundingClientRect();
+          const frame=framed?document.querySelector("#board").getBoundingClientRect():{left:0,top:0,right:innerWidth,bottom:innerHeight};
           const overlap=[];
           if (selectors.includes("#boost")) {
-            const ui=Array.from(document.querySelectorAll("#fieldnote,.stat,#pause,#boost,#energy,#values,#wind,#burst"))
+            const ui=Array.from(document.querySelectorAll(framed?"#tip,#hud,#deck":"#fieldnote,.stat,#pause,#boost,#energy,#values,#wind,#burst"))
                 .filter(el=>el.getBoundingClientRect().width && Number(getComputedStyle(el).opacity)>0);
             for(const [i,el] of ui.entries())for(const other of ui.slice(i+1)){
               const a=el.getBoundingClientRect(),b=other.getBoundingClientRect();
@@ -47,12 +50,14 @@ try {
               if(dx>0 && dy>0)overlap.push([el.id||el.className,other.id||other.className,dx,dy]);
             }
           }
-          return {w:innerWidth,h:innerHeight,controls,overlap,canvasFit:Math.abs(canvas.width-innerWidth)<=1 &&
-            Math.abs(canvas.height-innerHeight)<=1 && Math.abs(canvas.x)<=1 && Math.abs(canvas.y)<=1};
-        },selectors);
+          const canvasFit=framed
+            ? canvas.width>0 && canvas.height>0 && Math.min(canvas.left-frame.left,canvas.top-frame.top,frame.right-canvas.right,frame.bottom-canvas.bottom)>=-1
+            : Math.abs(canvas.width-innerWidth)<=1 && Math.abs(canvas.height-innerHeight)<=1 && Math.abs(canvas.x)<=1 && Math.abs(canvas.y)<=1;
+          return {w:innerWidth,h:innerHeight,controls,overlap,canvasFit,canvas:canvas.toJSON()};
+        },{selectors,framed});
         const pass=!snapshot.overlap.length && snapshot.canvasFit && snapshot.controls.every(v=>v.inside&&v.hit);
         result.checks.push({stage,...snapshot,pass});
-        await p.screenshot({path:resolve(base,"Jardim-"+name+"-"+stage+"-"+snapshot.w+".png")});
+        await p.screenshot({path:resolve(base,(next?"B25-Jardim-":"Jardim-")+name+"-"+stage+"-"+snapshot.w+".png")});
       }
       await observe("menu",[start]);
       await p.tap(start);
@@ -70,7 +75,8 @@ try {
       const box=await p.locator("#boost").boundingBox();
       const session=await c.newCDPSession(p);
       // Keep one finger steering toward the far edge throughout the boost.
-      const direction={x:880,y:290,id:1};
+      const pad=framed?await p.locator('[data-dir="r"]').boundingBox():null;
+      const direction=pad?{x:pad.x+pad.width/2,y:pad.y+pad.height/2,id:1}:{x:880,y:290,id:1};
       await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[direction]});
       await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[direction,{x:box.x+box.width/2,y:box.y+box.height/2,id:2}]});
       await p.waitForTimeout(400);
@@ -85,5 +91,5 @@ try {
   }
 } finally {
   await browser.close();
-  await writeFile(resolve(base,"Jardim-B24.json"),JSON.stringify(report,null,2));
+  await writeFile(resolve(base,next?"Jardim-B25.json":"Jardim-B24.json"),JSON.stringify(report,null,2));
 }

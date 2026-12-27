@@ -76,6 +76,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       const beforeErrors = errors.length;
       const opened = await openCase(browser, access, viewport, errors, blocked, signal, resources);
       const held=new Set<string>();
+      const inputs = new Set<GameObservation["environment"]["input"][number]>();
       let passed = true, failedStep: number | undefined;
       try {
         for (const [stepIndex, step] of scenario.steps.entries()) {
@@ -120,11 +121,18 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
             }
             else if (step.action === "expect-visible") await opened.page.locator(`css=${step.selector}`).first().waitFor({ state: "visible", timeout: step.timeoutMs ?? 2000 });
             else if (step.action === "expect-text") {
-              const locator = opened.page.locator(`css=${step.selector}`).first();
+              // innerText falls back to textContent for a hidden root. Require
+              // one visible match too, so dormant result screens cannot pass.
+              const locator = opened.page.locator(`css=${step.selector}`);
               let found = false;
               for (let i = 0; i < 20; i++) {
-                const text = await locator.textContent({ timeout: 2000 });
-                if (step.match === "exact" ? text === step.value : text?.includes(step.value)) { found = true; break; }
+                if (await locator.isVisible()) {
+                  const text = await locator.innerText({ timeout: 2000 });
+                  if ((step.match === "exact" ? text === step.value : text.includes(step.value)) && await locator.isVisible()) {
+                    found = true;
+                    break;
+                  }
+                }
                 await delay(100, signal);
               }
               if (!found) throw new Error("The externally observed DOM text did not match the saved expectation.");
@@ -138,6 +146,10 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
                   throw new Error(`Observed pixel difference ${changedRatio.toFixed(6)} did not meet ${step.comparison} threshold ${step.threshold}.`);
               }
             }
+            // Only completed dispatches are evidence of an input modality.
+            if (step.action === "press" || step.action === "key-down" || step.action === "key-up") inputs.add("keyboard");
+            if (step.action === "click" || step.action === "click-element") inputs.add("pointer");
+            if (step.action === "tap" || step.action === "tap-element") inputs.add("touch");
             trace.push({ action: step, status: "passed", elapsedMs: Date.now() - started, ...(changedRatio === undefined ? {} : { changedRatio }) });
           } catch (error) { passed = false; failedStep = stepIndex; trace.push({ action: step, status: "failed", elapsedMs: Date.now() - started, detail: detail(error) }); break; }
         }
@@ -145,7 +157,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       passed &&= errors.length === beforeErrors;
       evidence(files, "trace.json", Buffer.from(JSON.stringify({ suite: suitePath, scenarioId: scenario.id, trace,
         errors: errors.slice(beforeErrors), observation: "DOM/input/pixel observations; not semantic certification or human acceptance" }, null, 2)), "application/json");
-      reports.push({ category: "runtime", environment: { ...environment, input: [...new Set(scenario.steps.flatMap((step) => ["press","key-down","key-up"].includes(step.action) ? ["keyboard" as const] : step.action === "click" || step.action === "click-element" ? ["pointer" as const] : step.action === "tap" || step.action === "tap-element" ? ["touch" as const] : []))] },
+      reports.push({ category: "runtime", environment: { ...environment, input: [...inputs] },
         testCase: { suite: suitePath, id: scenario.id }, checks: [{ id: "scenario", status: passed ? "passed" : "failed", detail: passed ? "Saved actions and external assertions were observed; trace/screenshots attached." : failedStep === undefined
           ? "A browser runtime error was observed. Inspect trace.json."
           : `Step ${failedStep + 1} (${scenario.steps[failedStep]!.action}) failed. Inspect trace.json before changing the game or test.` }],

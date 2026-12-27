@@ -1,4 +1,4 @@
-import {HumanMessage,SystemMessage} from "@langchain/core/messages";
+import {HumanMessage,SystemMessage,ToolMessage,isToolMessage,type BaseMessage} from "@langchain/core/messages";
 import type {GameImageReviewer} from "../../game-production/src/image-review";
 import type {GameImageReview} from "../../contracts/src/game-image-review";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
@@ -30,6 +30,35 @@ function studioIndex(result: object) {
     });
   }
   return { ...result, capabilities };
+}
+
+const embeddedGuide = "See the identical production guide in your system instructions.";
+
+// A build closes the authoring step. Keep the collector manual and all
+// capabilities for diagnosis. A later explicit request always gets full detail.
+export function studioHistoryAfterBuild(messages: BaseMessage[]): BaseMessage[] {
+  let built = false;
+  const view = messages.slice();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (!isToolMessage(m) || m.status !== "success" || typeof m.content !== "string" ||
+        (m.name !== "game_build" && !(built && m.name === "game_studio"))) continue;
+    let value;
+    try { value = JSON.parse(m.content); } catch { continue; }
+    if (!value || value.error || value.denied) continue;
+    if (m.name === "game_build") {
+      if (value.kind === "build" && value.state === "completed" && value.artifactId) built = true;
+    } else if (value.module?.id === "game-production" && value.guide === embeddedGuide) {
+      const content = JSON.stringify(studioIndex(value));
+      // Spreading a LangChain message copies lc_kwargs, including the full
+      // original payload, into the serialized request used for admission.
+      if (content.length < m.content.length) view[i] = new ToolMessage({
+        content, id:m.id, name:m.name, status:m.status, tool_call_id:m.tool_call_id,
+        metadata:m.metadata, artifact:m.artifact, additional_kwargs:m.additional_kwargs, response_metadata:m.response_metadata,
+      });
+    }
+  }
+  return view;
 }
 
 /** Supplied only by the service owner. Never deserialized from client/model input. */
@@ -81,7 +110,7 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
           (outcome === "game_delivery" || outcome === "game_project_change") &&
           result && typeof result === "object" && "guide" in result && result.guide === profile.guide) {
         const view = (input as { detailedGuides?: boolean }).detailedGuides ? result : studioIndex(result);
-        return JSON.stringify({ ...view, guide: "See the identical production guide in your system instructions." });
+        return JSON.stringify({ ...view, guide: embeddedGuide });
       }
       return JSON.stringify(result);
     }
@@ -98,8 +127,10 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
   const guidance = createMiddleware({ name: "GameProductionGuidance", stateSchema: z.object({ taskContract: executionContract.optional() }), wrapModelCall: (request, handler) => {
     const outcome = request.state.taskContract?.outcome;
     if (outcome !== undefined && outcome !== "game_delivery" && outcome !== "game_project_change") return handler(request);
-    const messages = options.compact && request.tools.some(t => t.name === "game_read_file")
+    const sources = options.compact && request.tools.some(t => t.name === "game_read_file")
       ? projectCommittedGameSources(request.messages) : request.messages;
+    const messages = options.compact && request.tools.some(t => t.name === "game_studio")
+      ? studioHistoryAfterBuild(sources) : sources;
     return handler({ ...request, messages, systemMessage: request.systemMessage.concat(
       `\n\nGame production guidance. Apply only the steps relevant to the user's actual scope; a bounded edit does not authorize a full rewrite or claim game delivery. Tool names in this guide do not grant capabilities or permissions: consult the installed catalog through game_studio.\n${profile.guide}`,
     ) });

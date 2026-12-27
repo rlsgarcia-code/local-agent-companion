@@ -183,6 +183,25 @@ fonte, sem certificar qualidade. Não inclui receitas ou bytes. Retomar uma conv
 não exige adivinhar IDs: o artefato e o job têm identidades distintas. Uma edição
 posterior exige outro build para testar esses novos arquivos.
 
+Na visão compacta do executor, após um build concluído com artefato,
+as respostas anteriores do Studio podem exibir manuais dos adaptadores e
+processadores de recursos por referência. A lista de capacidades, versões,
+restrições, disponibilidade e instruções do coletor permanece disponível.
+Consulte `game_studio({detailedGuides:true})` outra vez para obter os manuais.
+O histórico persistido e os recibos permanecem completos.
+
+Na validação web, `environment.input` lista apenas modalidades com ao menos
+um envio concluído pelo navegador até a interrupção do cenário. A lista
+não comprova que o jogo reagiu. Confira a consequência em outro passo.
+`expect-text` exige um único elemento visível e compara seu `innerText`.
+O texto com `display:none` não conta, e maiúsculas aplicadas por CSS e
+quebras de linha podem alterar a comparação em receitas anteriores.
+A comparação padrão é exata. Para conferir um fragmento de uma mensagem
+maior, indique `"match":"contains"`. Prefira igualdade em placares numéricos
+para evitar aceitar 100 quando o valor esperado é 10.
+Visibilidade usa a definição do Playwright. Sozinha não garante contraste,
+opacidade, posição dentro da tela ou ausência de camadas sobre o resultado.
+
 Em receitas web, use `expect-in-viewport` com um `selector` CSS único após
 `resize` e antes de tocar, clicar ou capturar. Uma caixa parcialmente fora
 da tela reprova mesmo quando `expect-visible` passa. A verificação geométrica

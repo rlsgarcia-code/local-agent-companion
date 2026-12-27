@@ -1054,3 +1054,105 @@ O objetivo de qualidade de portal continua em avaliação. Os casos acima
 são critérios mínimos para avançar à prova humana de clareza, diversão,
 dificuldade e vontade de jogar novamente. Sem instalação, publicação ou
 alteração de perfil do usuário nesta rodada.
+
+## B25 · O agente chega a diagnosticar o próprio jogo 2D?
+
+**Objetivo e condição de aceite.** Repetir o pedido G2 de
+[cases-v1.json](cases-v1.json) num projeto vazio. O próprio agente deve
+produzir o jogo, observar o comportamento, corrigir falhas e demonstrar
+vitória, derrota, reinício e controles utilizáveis em telas estreitas.
+Manter a mesma prova externa de B24 e comparar com a referência Codex.
+Uma correção do avaliador nunca conta como entrega autônoma.
+
+**Resultado do agente · incompleto.** Base 287f238, motor local 1.1.20,
+SDK desktop em perfil isolado, Deep, OpenAI gpt-6.2-sol, planejamento e
+avaliação configurados com gpt-4.1-mini-2025-04-14. Sem pesquisa externa.
+Em 204,8 s produziu Jardim dos Ventos, Phaser r3. Build e validação terminaram.
+O agente escreveu cinco cenários, incluindo o novo teste de sobreposição.
+A primeira falha geométrica interrompeu aquele cenário antes da comparação
+de caixas. Inicialização, console, teclado e um movimento passaram. Campanha
+por toque, inatividade e layout falharam. O agente leu os relatórios,
+três rastros e os arquivos relevantes. O próximo pedido ao modelo foi barrado
+pela reserva de inferência. A execução terminou em falha com o aviso do
+build salvo e os totais corretos de B21. Nenhuma edição posterior ou renovação.
+
+**O que o jogador viu.** Exportei pelo SDK os sete arquivos do build,
+com conferência dos hashes. Três repetições offline dos gestos da campanha
+chegaram à vitória nas três etapas, com oito fitas e 1.250 pontos em cada
+partida. Sem comandos, o primeiro dano apareceu em 3,46 s e a derrota em
+5,76 s. A receita do modelo esperava igualdade entre um fragmento e uma
+frase completa. Isso ocorreu no placar final e na mensagem de impacto.
+Na [receita independente](g2-b25-observer.json), usei comparação por
+fragmento somente nessas mensagens narrativas, mantendo placares e títulos
+exatos. Acrescentei seis cenários independentes para que o primeiro erro
+não cancele as outras medidas. Reconstruí uma cópia com os mesmos hashes
+de código e estilo e a nova receita. Campanha com reinício e derrota
+com reinício passaram. A pausa saiu da tela em dois tamanhos, confirmando
+a falha original. As doze comparações de separação passaram nessa cópia.
+
+| Medida independente | Companion B25 | Codex |
+|---|---|---|
+| Menu, jogo e pausa em cinco dimensões, impulso com dois dedos | 11/12, contra 9/12 em B10 | 12/12 |
+| 320 × 568 | Pausa cortada em 31,34 px e dica truncada | Pausa inteira, mas alvo de apenas 33 × 42 px |
+| 360 × 740 adicional no Studio | Pausa cortada em 10,14 px | Não medido |
+| Sem comandos por 8 s | Derrota, zero pontos | Permaneceu na etapa inicial, zero pontos |
+| Direita por 1,1 s, observar até 8 s | 100 pontos, primeira etapa, três vidas | Zero pontos, primeira etapa, duas vidas |
+| Impulso sem direção por 400 ms | Energia de 100% a 81% | Energia de 100% a 83% |
+
+As cinco dimensões do comparador são 320 × 568, 390 × 844, 568 × 320,
+844 × 390 e 1031 × 580. O canvas precisa ocupar a janela nos jogos de tela
+inteira. Em B25 ele ocupa um campo entre duas barras, por isso avaliei
+contenção no campo. O teste de dois dedos usa o direcional de B25 e um
+destino no campo da referência. Em 960 × 540 apliquei o mesmo teclado e os
+mesmos tempos aos dois. A evolução de 9 para 11 é descritiva. Mudaram o jogo e
+a composição da tela. Um teste curto sem avançar não prova resistência a
+estratégias cegas. As coordenadas de vitória vieram da receita do Companion.
+A referência continua sem vitória comprovada. O Companion tem alvos maiores
+e demonstra melhor o ciclo completo da campanha. A referência acomoda melhor
+os controles. Ambos gastam energia sem direção. A captura de B25 também
+mostra a cena esticada na horizontal em paisagem. Ainda faltam revisão das
+proporções, experiência em aparelho físico e avaliação humana da dificuldade.
+
+**Correções incorporadas ao motor depois da geração.**
+
+1. Uma cena mínima reproduziu dois falsos positivos do coletor. Texto oculto
+   aprovado como vitória e toque listado depois de uma etapa que já falhara.
+   O coletor agora compara texto renderizado de um elemento visível e único e
+   registra apenas modalidades de entrada despachadas com sucesso. As receitas
+   anteriores que dependiam de texto oculto, capitalização bruta ou seletores
+   ambíguos podem falhar. Documentei a distinção entre texto integral e trecho
+   no guia enviado ao agente. Os testes incluem elemento e descendente ocultos.
+2. O agente usou 13 chamadas, 215.450 tokens de entrada e 14.499 de saída.
+   Dos 520.000 tokens do ensaio restaram 290.051. A admissão também exige
+   margem para a próxima resposta e uma estimativa conservadora do pedido
+   em bytes. O crescimento após as seis leituras foi de 43.598 bytes na
+   reconstrução das mensagens. O limite era do ensaio, sem evidência de
+   esgotamento da conta OpenAI. Após um build concluído com artefato, a
+   visão compacta mantém o manual do coletor e substitui manuais antigos de
+   adaptadores e processadores por referências consultáveis. Preserva
+   disponibilidade, restrições, recibos, dados do projeto e solicitações
+   explícitas posteriores. Sem mudança de autorização, limites ou checkpoint.
+   A primeira tentativa copiou metadados internos do LangChain e aumentou a
+   parcela das mensagens para 154.107 bytes. Corrigi a serialização e medi
+   125.027 contra 137.605 bytes no mesmo histórico, menos 9,1%. Somente a
+   mensagem de game_studio mudou. É uma medida parcial, sem catálogo,
+   instruções do sistema ou reserva de saída. Não comprova economia faturada
+   nem que a próxima rodada conseguirá terminar o reparo.
+
+**Reprodução.** No diretório de evidências, abrir index.html. O painel
+foi conferido em 390 e 1130 px, sem estouro horizontal, com 47 referências
+locais, 10 imagens carregadas e 12 entregas inicializadas sem erro de página.
+Ver Companion/Jardim-B25, g2v25-77e494f1, G2-controle25, B25-replay.json,
+B25-contexto.json, B25-controles.json e Jardim-B25.json.
+Com Chrome e playwright-core, executar
+`node scripts/qualify-jardim.mjs DIRETORIO --b25` e
+`node scripts/qualify-jardim-controls.mjs DIRETORIO`. O primeiro retorna
+código 1 pelo recorte observado. O segundo registra estados para análise.
+
+**Regressão final B25.** Passaram 1.058 testes da suíte principal, 42 de
+repositório e a prova de navegador descartável executada separadamente
+após ser omitida na suíte padrão. Total de 1.101, zero falhas. Tipos do
+motor e desktop, build e roteamento local LiteLLM aprovados. Sem instalação,
+publicação ou alteração no Alien. A próxima prova de autonomia precisa
+demonstrar nova geração, diagnóstico, reparo e nova validação dentro de um
+bloco. Mantêm-se os demais critérios pendentes de B24.

@@ -14,7 +14,7 @@ import { AgentService, type GraphExecutor } from "../packages/agent-service/src/
 import { Store } from "../packages/agent-service/src/store";
 import { Transfers } from "../packages/agent-service/src/transfers";
 import { executeGraph, type ExecutionContext } from "../packages/agent-core/src/index";
-import { gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
+import { studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
 import { createTaskCompletionMiddleware, completionGateResult, taskContractSchema } from "../packages/agent-core/src/task-completion";
 import { prepareGameProduction, gameProductionModule } from "../packages/game-design/src/index";
 import { GAME_AGENT_TOOLS } from "../packages/agent-service/src/game-agent-tools";
@@ -823,4 +823,30 @@ test("the compact Studio index preserves availability and retrieves installation
   assert.deepEqual(index.collectors, capabilities.collectors);
   assert.equal(details.adapters[0].projectGuide, "adapter manual");
   assert.deepEqual(details, capabilities);
+});
+
+test("only older compact Studio manuals yield space after confirmed build, retaining browser validation guidance", () => {
+  const capabilities = { adapters:[{available:true, id:"game",projectGuide:"a".repeat(5000)}],
+    assetProcessors:[{available:false, reason:"offline",projectGuide:"b".repeat(3000)}],
+    collectors:[{id:"runtime",projectGuide:"Keep the test protocol"}] };
+  const studio = { module:{id:"game-production"}, guide:"See the identical production guide in your system instructions.", capabilities };
+  const source = new ToolMessage({tool_call_id:"studio",name:"game_studio",status:"success",content:JSON.stringify(studio)});
+  const build = {kind:"build",state:"completed",artifactId:"artifact"};
+  const result = (value:object) => new ToolMessage({tool_call_id:"build",name:"game_build",status:"success",content:JSON.stringify(value)});
+  for (const patch of [{state:"failed"},{state:"running"},{artifactId:null},{denied:true},{kind:"validate"}])
+    assert.equal(studioHistoryAfterBuild([source,result({...build,...patch})])[0], source);
+  const next = new ToolMessage({...source,tool_call_id:"again"});
+  const receipt = result(build);
+  const [old, kept, recent] = studioHistoryAfterBuild([source, receipt, next]);
+  assert.equal(recent, next);
+  assert.equal(kept, receipt);
+  assert.ok(old instanceof ToolMessage);
+  assert.equal(old.tool_call_id, source.tool_call_id);
+  assert.ok(JSON.stringify(old).length < JSON.stringify(source).length / 2);
+  assert.ok(!JSON.stringify(old).includes("a".repeat(5000)));
+  const view = JSON.parse(String(old.content)).capabilities;
+  assert.deepEqual(view.collectors, capabilities.collectors);
+  assert.equal(view.assetProcessors[0].reason,"offline");
+  assert.match(view.adapters[0].projectGuide,/detailedGuides/);
+  assert.deepEqual(JSON.parse(String(source.content)), studio);
 });
