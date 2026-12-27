@@ -373,3 +373,29 @@ Verificar `npm run check`, `npm test`, `npm run build`, `npm run engine:build` e
 smoke local de leitura. `test/engine-game-agent.test.ts` usa inferência simulada
 com o grafo oficial e builds reais em pastas temporárias: não é uma avaliação de
 qualidade de jogos gerados por modelos reais ou das interfaces instaladas.
+
+### Leituras recuperáveis e edição antes do consentimento
+
+Em produção compacta com acesso a `game_read_file`, a mensagem enviada ao
+modelo pode referenciar uma leitura já utilizada nesta rodada. A leitura
+precisa ser UTF-8 integral, fixada em revisão, com caminho, tamanho e SHA-256
+conferidos. O resultado serializado deve ter pelo menos 2.048 caracteres e
+a substituição deve ser menor. Ela preserva metadados e os argumentos para
+recuperar o arquivo. Não altera a mensagem persistida.
+
+A substituição requer uma edição posterior confirmada em revisão mais nova
+do projeto ou uma coleta completa e aprovada da mesma revisão. Na coleta,
+a chamada e o recibo precisam corresponder, com todos os relatórios presentes
+e todas as verificações aprovadas. Isso não confere qualidade de publicação.
+Releituras posteriores continuam disponíveis por inteiro. Em `game_quality`
+de revisão superada por edição confirmada, só resumir relatórios aprovados,
+vinculados ao build e recuperáveis por `game_report`. Manter bloqueios e
+relatórios com falhas ou verificações inconclusivas. O histórico e a memória
+do workspace continuam íntegros.
+
+Antes de solicitar aprovação de `game_edit_file`, o serviço confere a revisão e
+prepara o lote inteiro em memória. Rejeita hash divergente, substituição sem
+efeito ou correspondência inválida sem criar pedido de consentimento. Após
+aprovação repete as verificações dentro da transação de gravação. Se outro
+cliente alterar a revisão durante a decisão, o lote fica sem efeito e exige
+releitura. O pré-processamento não autoriza gravações nem inicia coletores.

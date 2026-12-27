@@ -1539,3 +1539,109 @@ navegador descartável omitida na suíte padrão passou separadamente. Total
 Sem implantação, versão assinada, alteração no Alien ou acesso a dados pessoais.
 Os critérios de 1D, 2D, Code e Músicas e Vídeos continuam abertos conforme
 B25 a B28.
+
+## B30 · Revisar, compilar e jogar a revisão entregue
+
+**Objetivo.** Game Design e engine, árvore home-media, branch
+test/environment-product-quality, base 85c6b63. Verificar se o agente
+corrige um jogo existente, faz o build da última revisão, comprova a
+jogabilidade e explica os limites dentro do orçamento. Uma entrega sem
+relatório ou sem verificação pelo agente reprova o ciclo, mesmo quando
+o jogo passa em testes externos. A qualidade de portal continua pendente.
+
+**Protocolo.** Duas cópias novas dos mesmos sete arquivos B16, hashes
+conferidos pelo SDK, pedido [g3-repair.json](g3-repair.json) idêntico sem
+revelar a falha. Mac, engine de desenvolvimento 1.1.20, Deep, gpt-6.2-sol,
+planejamento e avaliação gpt-4.1-mini-2025-04-14. Um bloco de até 40 chamadas
+e 520.000 tokens por perfil, sem renovação. Autorizações limitadas ao projeto
+sintético, sem edição manual do produto. B30 passou a substituir leituras
+antigas e relatórios recuperáveis no contexto de produção. B30b estendeu
+a medida às leituras da própria revisão após coleta completa e refinou o guia.
+
+| Medida | B30 | B30b |
+|---|---|---|
+| Rodada | 020a2166-d85e-427e-9e64-124c5a44a23a | 096d04e0-be96-4056-b5a8-d2b9f589cd28 |
+| Classificação | game_delivery | game_project_change |
+| Tempo e chamadas | 156,12 s · 11 | 96,20 s · 12 |
+| Entrada, da qual em cache | 222.371 · 176.134 | 242.321 · 161.335 |
+| Saída | 5.152 | 7.282 |
+| Saldo e última reserva aceita | 292.477 · 277.865 | 270.397 · 294.021 |
+| Última revisão salva | 2 · c3e864a6 | 3 · 9b9e9aa6 |
+| Build e coleta pelo agente | 469225a3 · fc70641a | nenhum |
+| Verificações do agente | 2 de inicialização e 7 cenários aprovados | nenhuma |
+| Resultado da rodada | falhou antes de relatar | falhou antes de compilar |
+
+**O que funcionou.** Na B30 o agente editou lógica, percurso, estilo e
+receita juntos. Consultou o mesmo trabalho de validação após o primeiro
+período de espera, sem iniciar outra coleta. Conferiu qualidade e três
+relatórios. A coleta incluiu rota de teclado, derrota e reinício, pausa e
+som, retrato, um movimento isolado e abandono na segunda e terceira etapas.
+O aviso preservou a situação do build e os nove resultados. Na B29b só
+tínhamos quatro cenários válidos na coleta principal executada externamente.
+
+**Onde parou.** Nas duas rodadas a estimativa da próxima chamada excedeu o
+saldo. Última reserva aceita e custo real da próxima chamada são grandezas
+distintas. Na B30b o agente explorou ferramentas adicionais e propôs uma
+substituição literal idêntica na quarta edição de src/main.ts. O sistema
+pediu aprovação antes de rejeitar o lote. A proposta corrigida veio cerca
+de 15 s depois. O agente releu arquivos, revisou a receita e gravou outra
+revisão. A mensagem genérica em inglês omitiu o progresso salvo. O tempo
+menor reflete uma interrupção mais cedo. O mesmo pedido gerou contratos
+diferentes. Duas amostras não isolam a causa dessa variação.
+
+**Correção B30c após as duas gerações.** O serviço agora valida o lote
+antes de pedir autorização e repete a validação na transação. Os testes
+cobrem zero pedidos para hash, correspondência ou substituição inválidos
+e um pedido para cada caso válido, recusado ou invalidado por outro cliente
+durante a decisão. Sem aprovação automática de gravação. A validação prévia
+evita a interrupção desnecessária do usuário. Ainda cabe ao modelo corrigir
+o lote. Esta última alteração foi exercitada localmente, sem nova inferência.
+
+**Contexto.** Ao reprocessar o histórico B30, a estimativa local de mensagens
+caiu de 171.721 para 144.859 bytes na primeira versão e 113.482 na segunda
+(−33,9% no total). Na B30b foram de 165.598 para 110.656. Não inclui instruções,
+ferramentas ou margem da próxima chamada. A B30b não chegou a coletar, então
+a regra pós-coleta só foi exercitada em replay da B30 e testes controlados.
+Não há comprovação de economia faturada nem de conclusão com o novo contexto.
+Ver [critérios de recuperação](../GAME_AGENT_PRODUCTION.md) e Arcos-contexto30.json.
+
+**Prova independente.** Para B30 usei a saída gerada pelo agente. Para
+B30b compilei separadamente no SDK a revisão 3 já salva e executei a receita
+sem modificações (build 1e6d1297, coleta baab19b2). As nove verificações
+passaram. Esse trabalho externo não conta como sucesso do agente. Conferi
+o hash do JavaScript de cada voo com a entrega exportada.
+
+| Mesmo ensaio de voo | B16 | B30 | B30b | Codex |
+|---|---:|---:|---:|---:|
+| Vitórias indevidas em posição fixa | 6/9 | 0/9 | 0/9 | 0/9 |
+| Vitórias abandonando a pilotagem | 2/2 | 0/2 | 0/2 | 0/2 |
+| Vitórias pilotando por teclado e toque | 2/2 | 2/2 | 2/2 | 2/2 |
+| Movimentos do piloto perfeito | 12 | 12 | 12 | 38 |
+| Segundos no teclado | 23,04 | 23,03 | 23,01 | 29,66 |
+| Casos atendidos | 5/13 | 13/13 | 13/13 | 13/13 |
+| Telas com alvos de pelo menos 48×48 px | 4/4 | 4/4 | 4/4 | 0/4 |
+
+O Companion tem controles maiores. Na referência há mais espaço para ver
+a trajetória da nave e mais mudanças de direção. Falta avaliar variedade,
+legibilidade em movimento, diversão e fluidez em dispositivos físicos.
+Toque emulado e áudio silenciado. Próximo teste de autonomia deve conferir
+se o agente preserva o pedido de validação e o estado comprovado do trabalho
+nas duas classificações, inclusive ao interromper por orçamento.
+
+**Reprodução.** Com o diretório do painel local, Chrome e playwright-core,
+usar `node scripts/qualify-arcos-flight.mjs DIRETORIO B30` e repetir para
+B30b ou Codex. `node scripts/qualify-arcos-layout.mjs DIRETORIO` mede quatro
+dimensões por variante e reprova a referência por tamanho. Arcos-voos30.json
+agrega 78 voos de seis versões incluindo as anteriores. Ver Arcos-layout30.json,
+g3v30-469225a3/reports.json e g3v30b-1e6d1297/reports.json. O painel abriu
+19 entregas e conferiu 79 referências locais incluindo 12 imagens, sem
+erros de página ou largura excedida em 390 e 1.130 px.
+
+**Regressão final B30c.** Passaram os tipos do desktop e do engine, builds
+local e do engine de desenvolvimento, roteamento LiteLLM local, 1.084 testes
+principais e 42 de repositório. O teste de navegador descartável omitido por
+padrão passou à parte. Total de 1.127. Permanece o aviso de empacotamento de
+@resvg/resvg-wasm. Nenhuma mudança no contrato público, no provedor ou nos
+limites de inferência. A verificação prévia vale para clientes desse serviço
+de produção de jogos. Os demais ambientes mantêm a avaliação anterior.
+Sem assinatura, instalação no Mac ou no Alien ou publicação.

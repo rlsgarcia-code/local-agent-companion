@@ -1,4 +1,9 @@
-import { AIMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { identifier } from "../../contracts/src/schema";
+import { gameFile } from "../../contracts/src/games";
+import type { GameValidationReport } from "../../contracts/src/game-production";
+import { AIMessage, ToolMessage, isToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { isDeepStrictEqual } from "node:util";
 import { gameAgentSchemas } from "../../contracts/src/game-agent";
 
@@ -42,4 +47,120 @@ export function projectCommittedGameSources(messages: BaseMessage[]): BaseMessag
     return new AIMessage({ id: message.id, name: message.name, content, tool_calls: [compact],
       response_metadata: message.response_metadata, usage_metadata: message.usage_metadata });
   });
+}
+
+// This is eligibility for projecting source, never a quality verdict. Keep
+// incomplete, failed, omitted and ambiguous observations at full fidelity.
+const collected = z.object({
+  id:identifier, projectId:identifier, buildId:identifier,
+  adapterId:identifier, revision:z.number().int().positive(), sourceHash:z.string().regex(/^[a-f0-9]{64}$/),
+  kind:z.literal("validate"), state:z.literal("completed"), omittedReports:z.literal(0),
+  reportIds:z.array(identifier).min(1).max(16),
+  reports:z.array(z.object({
+    id:identifier, failures:z.array(z.never()).max(0),
+    counts:z.object({ checks:z.number().int().positive(), passed:z.number().int().positive(),
+      failed:z.literal(0), unverified:z.literal(0) }),
+  })).min(1).max(16),
+}).refine(job => job.reportIds.length === job.reports.length && new Set(job.reportIds).size === job.reports.length &&
+  job.reports.every((r,i) => r.id === job.reportIds[i] && r.counts.passed === r.counts.checks));
+
+// A completed edit or collection closes a phase. Walk backwards so a later
+// explicit re-read always stays visible. Stop at the previous user turn.
+export function projectGameReadHistory(messages: BaseMessage[], canInspectReports: boolean): BaseMessage[] {
+  const tested = new Map<string, string | null>();
+  const key = (projectId:string, revision:number) => JSON.stringify([projectId, revision]);
+  const view = messages.slice();
+  const edits = new Map<string, number>();
+  let end = messages.length;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const turn = messages[i]!;
+    if (isToolMessage(turn)) continue;
+    if (!(turn instanceof AIMessage)) break;
+    const results = messages.slice(i + 1, end) as ToolMessage[];
+    end = i;
+    const calls = turn.tool_calls;
+    if (!calls?.length || calls.length !== results.length || turn.invalid_tool_calls?.length) continue;
+    const byId = new Map(calls.map(call => [call.id, call]));
+    if (byId.size !== calls.length || byId.has(undefined) ||
+        new Set(results.map(m => m.tool_call_id)).size !== results.length ||
+        results.some(m => !m.tool_call_id || byId.get(m.tool_call_id)?.name !== m.name)) continue;
+    for (const [offset, result] of results.entries()) {
+      if (!isToolMessage(result) || result.status !== "success" || typeof result.content !== "string") continue;
+      const call = byId.get(result.tool_call_id);
+      if (!call?.id || call.name !== result.name ||
+          !["game_edit_file", "game_read_file", "game_quality", "game_validate", "game_job"].includes(call.name)) continue;
+      let value;
+      try { value = JSON.parse(result.content); } catch { continue; }
+      if (!value || value.ok === false || value.error || value.denied) continue;
+      if (call.name === "game_edit_file" && calls.length === 1) {
+        const parsed = gameAgentSchemas.game_edit_file.safeParse(call.args);
+        if (parsed.success && value.id === parsed.data.projectId &&
+            Number.isSafeInteger(value.revision) && value.revision === parsed.data.expectedRevision + 1 &&
+            typeof value.contentHash === "string" && /^[a-f0-9]{64}$/.test(value.contentHash))
+          edits.set(value.id, Math.max(edits.get(value.id) ?? 0, value.revision));
+        continue;
+      }
+      if (call.name === "game_validate" || call.name === "game_job") {
+        if (value.kind !== "validate") continue;
+        const id = key(value.projectId, value.revision);
+        if (tested.has(id)) continue;
+        const job = collected.safeParse(value);
+        const args = gameAgentSchemas[call.name].safeParse(call.args);
+        const matched = args.success && ("id" in args.data ? args.data.id === value.id :
+          args.data.buildId === value.buildId && args.data.collectorId === value.adapterId &&
+          args.data.testSuite === value.testSuite);
+        tested.set(id, calls.length === 1 && matched && job.success ? job.data.sourceHash : null);
+        continue;
+      }
+      if ((!edits.size && !tested.size) || result.content.length < 2048) continue;
+      let projected;
+      if (call.name === "game_read_file") {
+        const parsed = gameAgentSchemas.game_read_file.safeParse(call.args);
+        if (!parsed.success) continue;
+        const { projectId, revision, textPage, path } = parsed.data;
+        const pinned = textPage?.revision ?? revision;
+        const newer = edits.get(projectId);
+        const file = gameFile.safeParse(value.file);
+        if (!pinned) continue;
+        const superseded = newer !== undefined && pinned < newer;
+        const testedHash = tested.get(key(projectId, pinned));
+        if (!superseded && (!testedHash || (textPage && testedHash !== value.sourceHash))) continue;
+        if (!file.success || file.data.path !== path ||
+            value.encoding !== "utf-8" || typeof value.content !== "string" ||
+            Buffer.byteLength(value.content) !== file.data.size ||
+            createHash("sha256").update(value.content).digest("hex") !== file.data.sha256) continue;
+        if (textPage ? (value.kind !== "text-source-page" || value.projectId !== projectId ||
+            value.revision !== pinned || (revision !== undefined && revision !== pinned) ||
+            textPage.sha256 !== file.data.sha256 || textPage.cursor !== 0 || value.offset !== 0 ||
+            value.cursor !== file.data.size || value.totalBytes !== file.data.size || value.hasMore !== false)
+          : Object.keys(value).some(k => !["content", "encoding", "file"].includes(k))) continue;
+        const { content, ...binding } = value;
+        projected = { ...binding, historicalRevision:pinned,
+          ...(superseded ? {newerRevision:newer} : {sourceHash:testedHash}),
+          note:"Source omitted from history. Read the current revision before editing.",
+          recover:{ tool:"game_read_file", args:call.args } };
+      } else if (call.name === "game_quality" && canInspectReports) {
+        const parsed = gameAgentSchemas.game_quality.safeParse(call.args);
+        const newer = edits.get(value.projectId);
+        if (!parsed.success || !newer || value.projectId !== parsed.data.projectId ||
+            value.revision !== parsed.data.revision || !value.revision || value.revision >= newer ||
+            !Array.isArray(value.reports)) continue;
+        const reports = value.reports.map((r: GameValidationReport) => {
+          if (!r?.id || r.projectId !== value.projectId || r.revision !== value.revision ||
+              r.buildId !== value.buildId || r.sourceHash !== value.sourceHash || r.artifactHash !== value.artifactHash ||
+              !Array.isArray(r.checks) || !r.checks.length || !r.checks.every(c => c?.status === "passed")) return r;
+          return { id:r.id, jobId:r.jobId, category:r.category, testCase:r.testCase,
+            scope:r.environment?.scope, passed:r.checks.length, recover:{tool:"game_report", reportId:r.id} };
+        });
+        projected = { ...value, reports, newerRevision:newer, note:"Historical checks only. Rebuild and test the latest revision." };
+      } else continue;
+      const content = JSON.stringify(projected);
+      if (content.length < result.content.length) view[i+1+offset] = new ToolMessage({
+        content, id:result.id, name:result.name, status:result.status, tool_call_id:result.tool_call_id,
+        metadata:result.metadata, artifact:result.artifact, additional_kwargs:result.additional_kwargs,
+        response_metadata:result.response_metadata,
+      });
+    }
+  }
+  return view;
 }

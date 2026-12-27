@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { AIMessage, ToolMessage } from "@langchain/core/messages";
-import { projectCommittedGameSources } from "../packages/agent-core/src/game-source-context";
+import { projectCommittedGameSources, projectGameReadHistory } from "../packages/agent-core/src/game-source-context";
 import { mkdtemp, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
@@ -865,12 +865,14 @@ test("related edits reject ambiguous targets, empty groups and aggregate overflo
     assert.equal(accepts(group),false);
 });
 
-for (const decision of ["approve","deny","concurrent","bad-match","bad-hash"] as const)
+for (const decision of ["approve","deny","concurrent","bad-match","bad-hash","no-op"] as const)
   test("review and commit related game edits together: " + decision,async()=>{
     const paths=["src/model.ts","data/check.json"];
     const targets=paths.map((path,i)=>({path,baseSha256:createHash("sha256").update("old"+i).digest("hex"),
       edits:[{before:"old"+i,after:"new"+i}]}));
     if(decision==="bad-match") targets[1]!.edits[0]!.before="absent";
+    if(decision==="no-op") targets[1]!.edits[0]!.after="old1";
+    const invalid = ["bad-match","bad-hash","no-op"].includes(decision);
     if(decision==="bad-hash") targets[1]!.baseSha256="e".repeat(64);
     let project: GameProject;
     const f=await fixture(async(_,context)=>{
@@ -879,6 +881,8 @@ for (const decision of ["approve","deny","concurrent","bad-match","bad-hash"] as
       const edit=()=>port.invoke("game_edit_file",args,"atomic-edit");
       const first=await edit();
       assert.deepEqual(await edit(),first);
+      if (invalid) assert.equal((first as {rejectedBeforeExternalDispatch?:boolean}).rejectedBeforeExternalDispatch,true);
+      if (decision==="no-op") assert.match(JSON.stringify(first),/does not change text/);
       if(decision==="approve") {
         assert.equal((first as GameProject).revision,2);
         assert.deepEqual(port.evidence().changes.map(c=>c.filesChanged),[paths]);
@@ -920,7 +924,7 @@ for (const decision of ["approve","deny","concurrent","bad-match","bad-hash"] as
       }
       const result=f.store.run(reg,run.id);
       assert.equal(result.state,"completed",result.error);
-      assert.equal(approvals,1);
+      assert.equal(approvals,invalid?0:1);
       const current=await f.service.dispatch(reg,"games.projects.get",{id:project.id},"client") as GameProject;
       assert.equal(current.revision,decision==="approve"||decision==="concurrent"?2:1);
       if(decision==="concurrent")assert.equal(current.title,"Other");
@@ -958,4 +962,104 @@ test("game recipe receipts diagnose invalid references on save, pin replay and s
     const result=await done(f.service, await start(f.service,f.session.id,"check-draft"));
     assert.equal(result.state,"completed",result.error);
   } finally {await f.close();}
+});
+
+test("after a confirmed edit the executor can recover pinned reads without losing failures, evidence or later reads", () => {
+  const projectId = "p", revision = 2, path = "src/main.ts";
+  const content = "abç".repeat(1500), size = Buffer.byteLength(content);
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  const file = { path, size, sha256, mime:"text/plain", transferId:"ref" };
+  const read = { id:"r", name:"game_read_file", args:{ projectId, path, revision } };
+  const quality = { id:"q", name:"game_quality", args:{ projectId, revision } };
+  const edit = { id:"e", name:"game_edit_file", args:{ projectId, expectedRevision:revision,
+    path, baseSha256:sha256, edits:[{ before:content, after:"x" }] } };
+  const result = (call:{id:string; name:string}, data:object) =>
+    new ToolMessage({ id:call.id+"-result", name:call.name, tool_call_id:call.id, status:"success", content:JSON.stringify(data) });
+  const data = { content, encoding:"utf-8", file };
+  const source = result(read,data);
+  const binding = {projectId, revision, sourceHash:sha256, buildId:"b", artifactHash:"f".repeat(64)};
+  const passed = {...binding, id:"a", checks:[{ status:"passed", detail:"ok" }], evidence:[{path:"trace.json"}],
+    environment:{ scope:"automated" }, metrics:{ measurement:"x".repeat(3500) }};
+  const failed = {...passed, id:"b", checks:[{status:"failed",detail:"lost input"}]};
+  const report = result(quality,{...binding, ready:false, blockers:["human"], reports:[passed,failed]});
+  const receipt = { id:projectId, revision:3, contentHash:"c".repeat(64) };
+  const saved = result(edit,receipt);
+  const history = [new AIMessage({content:"", tool_calls:[read,quality]}), report,source,
+    new AIMessage({content:"", tool_calls:[edit]}), saved];
+  const original = JSON.stringify(history);
+  const again = {...read, id:"again"};
+  const reread = result(again,data);
+  const view = projectGameReadHistory([...history, new AIMessage({content:"",tool_calls:[again]}), reread], true);
+  assert.equal(view.at(-1), reread);
+  assert.equal(view[4], saved);
+  assert.equal(view[3], history[3]);
+  const projected = JSON.parse(view[2]!.text);
+  assert.deepEqual(projected.recover, {tool:read.name,args:read.args});
+  assert.deepEqual(projected.file,file);
+  assert.equal(projected.content,undefined);
+  assert.equal(projected.newerRevision,3);
+  assert.equal(view[2]!.id,source.id);
+  const q = JSON.parse(view[1]!.text);
+  assert.equal(q.reports[0].recover.reportId,passed.id);
+  assert.deepEqual(q.blockers,["human"]);
+  assert.equal(q.ready,false);
+  assert.deepEqual(q.reports[1],failed);
+  assert.equal(projectGameReadHistory(history,false)[1], report);
+  assert.equal(JSON.stringify(history),original);
+
+  const page = {...read, args:{projectId,path,textPage:{revision,sha256,limit:8192}}};
+  const pageRequest = new AIMessage({content:"", tool_calls:[page]});
+  const pageData = {...data, projectId, revision, kind:"text-source-page", offset:0, cursor:size, totalBytes:size, hasMore:false};
+  const withPage = (patch:object) => [pageRequest,result(page,{...pageData,...patch}),...history.slice(3)];
+  assert.deepEqual(JSON.parse(projectGameReadHistory(withPage({}),true)[1]!.text).recover.args,page.args);
+  for (const patch of [{offset:1},{cursor:42},{hasMore:true},{revision:1},{projectId:"wrong"},{encoding:"base64"},
+    {content:"b".repeat(size)}, {error:"not authorized"}, {file:{...file,path:"other"}}]) {
+    const input = withPage(patch);
+    assert.equal(projectGameReadHistory(input,true)[1],input[1]);
+  }
+  for (const wrong of [result(edit,{...receipt,id:"other"}),result(edit,{...receipt,revision:2}),
+    result(edit,{...receipt,denied:true}),result(edit,{...receipt,contentHash:"bad"}),
+    result({name:edit.name,id:"wrong"},receipt),new ToolMessage({...saved,status:"error"})]) {
+    const input = [...history.slice(0,-1),wrong];
+    assert.deepEqual(projectGameReadHistory(input,true),input);
+  }
+  for (const args of [{projectId,path},{...read.args,revision:3},{...read.args,projectId:"other"}]) {
+    const input = [new AIMessage({content:"",tool_calls:[{...read,args}]}),source,...history.slice(3)];
+    assert.equal(projectGameReadHistory(input,true)[1],source);
+  }
+});
+
+test("only complete passing collections can retire pinned reads from the current revision", () => {
+  const path="src/game.ts", projectId="project", revision=2, content="z".repeat(6000);
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  const file={path, sha256, size:content.length, mime:"text/plain", transferId:"ref"};
+  const read={id:"file", name:"game_read_file",args:{projectId,path,revision}};
+  const source=new ToolMessage({tool_call_id:read.id, name:read.name, status:"success",
+    content:JSON.stringify({file,content,encoding:"utf-8"})});
+  const step = [new AIMessage({content:"",tool_calls:[read]}),source];
+  const counts = {checks:2, passed:2, failed:0, unverified:0};
+  const report = {id:"r",counts,failures:[]};
+  const job = {id:"job", kind:"validate", state:"completed", projectId, revision, sourceHash:"b".repeat(64),
+    buildId:"build", adapterId:"adapter", reportIds:["r"], reports:[report], omittedReports:0};
+  const observe=(patch:object, direct=false) => {
+    const call = {id:"v",name:direct?"game_validate":"game_job",args:direct?
+      {buildId:"build",collectorId:"adapter"}:{id:"job"}};
+    return [new AIMessage({content:"",tool_calls:[call]}),new ToolMessage({name:call.name,tool_call_id:call.id,
+      status:"success",content:JSON.stringify({...job,...patch})})];
+  };
+  for (const direct of [true,false]) {
+    const batch=observe({},direct);
+    const view=projectGameReadHistory([...step,...batch,...step],false);
+    assert.equal(JSON.parse(view[1]!.text).sourceHash,job.sourceHash);
+    assert.equal(view[3],batch[1]);
+    assert.equal(view[5],source);
+    const other=direct?{buildId:"other"}:{id:"other"};
+    assert.equal(projectGameReadHistory([...step,...observe(other,direct)],true)[1],source);
+  }
+  for (const patch of [{projectId:"other"},{revision:3},{kind:"build"},{state:"running"},{state:"failed"},
+    {reportIds:["x"]},{reports:[]},{omittedReports:1},{reports:[{...report,failures:[{id:"bad"}]}]},
+    ...[{failed:1},{unverified:1},{passed:1}].map(c=>({reports:[{...report,counts:{...counts,...c}}]}))]){
+    assert.equal(projectGameReadHistory([...step,...observe(patch)],true)[1],source);
+  }
+  assert.equal(projectGameReadHistory([...step,...observe({}),...observe({state:"failed"})],true)[1],source);
 });

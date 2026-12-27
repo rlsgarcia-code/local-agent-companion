@@ -121,8 +121,15 @@ export class GameAgentTools {
       return { path: original.path, mime: original.mime, data: bytes };
     });
   }
+  private checkedEdit(reg: Registration, request: z.infer<typeof gameAgentSchemas.game_edit_file>) {
+    const revision = this.projects.revision(reg, request.projectId);
+    if (request.expectedRevision !== revision.revision)
+      throw new AgentError(errors.conflict, "Refresh the game revision before editing its file.");
+    return { revision, changes: this.prepareTextEdits(reg, revision.document, request) };
+  }
   /** Pure installed-target checks, before consent; never probe, reserve or run a collector. */
   preflight(reg: Registration, name: string, input: unknown): void {
+    if (name === "game_edit_file") this.checkedEdit(reg, gameAgentSchemas.game_edit_file.parse(input));
     if (name === "game_create_files") this.creationBase(reg, gameAgentSchemas.game_create_files.parse(input));
     if (name === "game_validate") this.production.preflightValidation(reg, this.prepare(name, input) as z.infer<typeof gameAgentSchemas.game_validate>);
   }
@@ -289,9 +296,9 @@ export class GameAgentTools {
         return this.fileReceipt(saved, revision.document.design, [{path:request.path,data}]);
       })();
       case "game_edit_file": return this.store.db.transaction(() => {
-        const request = args as z.infer<typeof gameAgentSchemas.game_edit_file>, revision = this.projects.revision(reg, request.projectId);
-        if (request.expectedRevision !== revision.revision) throw new AgentError(errors.conflict, "Refresh the game revision before editing its file.");
-        const changes = this.prepareTextEdits(reg, revision.document, request);
+        const request = args as z.infer<typeof gameAgentSchemas.game_edit_file>;
+        // A concurrent commit can invalidate the preflight during consent.
+        const { revision, changes } = this.checkedEdit(reg, request);
         const updated = new Map(this.blobs.store(reg, changes).map(file => [file.path, file]));
         const saved = this.projects.commit(reg, { requestId: key, projectId: request.projectId, expectedRevision: request.expectedRevision,
           document: { ...revision.document, files: revision.document.files.map(file => updated.get(file.path) ?? file) },

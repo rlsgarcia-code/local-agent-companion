@@ -8,7 +8,7 @@ import { interrupt } from "@langchain/langgraph";
 import { z } from "zod";
 import { AgentError, errors, type ToolSpec } from "../../contracts/src/index";
 import { prepareGameProduction } from "../../game-design/src/index";
-import { projectCommittedGameSources } from "./game-source-context";
+import { projectCommittedGameSources, projectGameReadHistory } from "./game-source-context";
 import { graphOperationId } from "./operations";
 import type { GameCompletionEvidence, GameToolInputRejection, GameTaskProjectContext } from "../../contracts/src/game-agent";
 import { gameArgumentValidation } from "./game-argument-validation";
@@ -128,7 +128,8 @@ export function gameProductionProfile(port: GameAgentPort | undefined, options: 
     const outcome = request.state.taskContract?.outcome;
     if (outcome !== undefined && outcome !== "game_delivery" && outcome !== "game_project_change") return handler(request);
     const sources = options.compact && request.tools.some(t => t.name === "game_read_file")
-      ? projectCommittedGameSources(request.messages) : request.messages;
+      ? projectGameReadHistory(projectCommittedGameSources(request.messages), request.tools.some(t => t.name === "game_report"))
+      : request.messages;
     const messages = options.compact && request.tools.some(t => t.name === "game_studio")
       ? studioHistoryAfterBuild(sources) : sources;
     return handler({ ...request, messages, systemMessage: request.systemMessage.concat(

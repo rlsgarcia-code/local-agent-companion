@@ -8,7 +8,7 @@ const root=path.resolve(process.argv[2]);
 const browser=await chromium.launch({channel:"chrome",chromiumSandbox:true,headless:true,args:["--mute-audio"]});
 const rows=[];
 try {
-  for(const variant of ["B16","B29b","Codex"]){
+  for(const variant of ["B16","B29b","B30","B30b","Codex"]){
     const ref=variant==="Codex";
     const url=pathToFileURL(path.join(root,ref?"Codex/Arcos":"Companion/Arcos-"+variant+"/jogar","index.html")).href;
     for(const [width,height] of [[320,568],[390,844],[640,360],[1031,580]]){
