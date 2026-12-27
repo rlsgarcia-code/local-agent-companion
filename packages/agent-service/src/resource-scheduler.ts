@@ -49,15 +49,22 @@ export class ResourceScheduler {
   }
 }
 
-// Only a typed pre-dispatch refusal is safe to retry. Never retry exceptions,
+// Only typed, retryable read failures. A fresh dispatch repeats host permission checks. Never retry exceptions,
 // ambiguous receipts, user refusals or mutations.
 export async function dispatchHost<T extends {ok:boolean; code?:string}>(
   readOnly: boolean, signal: AbortSignal, send: () => Promise<T>,
 ): Promise<T> {
+  let retriedTransport = false;
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     const result = await send();
-    if (!readOnly || result.ok !== false || result.code !== "busy_before_dispatch" || attempt >= 3) return result;
+    if (!readOnly || result.ok !== false || attempt >= 3) return result;
+    // A transient read may have reached the provider. Permit only one fresh
+    // attempt, with its own consent. Busy replies have not dispatched anything.
+    if (result.code === "transient_read") {
+      if (retriedTransport) return result;
+      retriedTransport = true;
+    } else if (result.code !== "busy_before_dispatch") return result;
     await delay(250 * 2 ** attempt, undefined, {signal});
   }
 }

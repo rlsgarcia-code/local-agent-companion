@@ -56,7 +56,7 @@ import {
   researchToolName,
   type TaskExecutionEvidence,
 } from "./task-completion";
-import { ReviewableFilesystemBackend } from "../../adapter-workspace/src/reviewable-backend";
+import { checkTextWrite, ReviewableFilesystemBackend } from "../../adapter-workspace/src/reviewable-backend";
 import { redactSensitiveText } from "./redaction";
 import { DockerSandboxManager } from "../../adapter-workspace/src/docker-sandbox";
 import { formatDesktopIncompleteResult } from "./run-failure";
@@ -402,6 +402,12 @@ export class OllamaDesktopRuntime extends OllamaModels {
         : tools;
       const home = options.home;
       let mediaBlocker: string | undefined;
+      // Only a host-confirmed precommit failure can leave inspection open.
+      // Never redispatch a change after an ambiguous result or user refusal.
+      let failedChange: string | undefined;
+      const observedInputs = new Map<string, string>();
+      const refreshRequired = new Set<string>();
+      let failedInput: string | undefined;
       const deferredReads = new Map<string, string>();
       const access = libraryAccess(environment,options.mode);
       const mediaGuidance = access.readOnly ? "Read-only catalog. Verify IDs from results. Select Músicas e Vídeos to make changes or control playback." : libraryGuide(Boolean(home?.authorizedAudio));
@@ -421,6 +427,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const read=mediaRead(name,input);
           if(mediaBlocker && (!read || (name==="media_search" && (input as {source?:string}).source==="youtube")))
             return failure({ok:false,error:mediaBlocker}, mediaBlocker);
+          if(!read && failedChange) return failure({ok:false,error:failedChange,
+            guidance:"No more changes this turn. Inspect available alternatives if useful and report the unresolved target. Never substitute another target."});
+          const key = contentHash({name,input});
+          if (!read && refreshRequired.has(key)) return failure({ok:false,
+            error:"Refresh the missing inputs with a successful read before trying the same arguments."});
           if(!read && options.mode==="plan")return failure({ok:false,error:"Modo plano."}, "Modo plano.");
           if(!read && access.readOnly)return failure({ok:false,error:"Escolha Músicas e Vídeos para alterar a biblioteca."});
           const action = (input as {action?:string}).action;
@@ -438,21 +449,45 @@ export class OllamaDesktopRuntime extends OllamaModels {
             // Expose the adapter's actual search semantics. The model decides whether to broaden.
             const query = input as {source?:string; query?:string; filters?:unknown; cursor?:string};
             const page = result.data as {items?:unknown[];next?:string} | undefined;
-            const coverage = result.ok && name === "media_search" && query.source === "library" &&
-              Array.isArray(page?.items) ? {
+            if (result.ok && read && Array.isArray(page?.items)) {
+              for (const candidate of page.items) {
+                const entry = candidate as {id?:unknown;title?:unknown;artist?:unknown;duration?:unknown} | null;
+                if (!entry || typeof entry.id !== "string" || typeof entry.title !== "string") continue;
+                const label = [entry.title,entry.artist,entry.duration].filter(v => typeof v === "string" && v)
+                  .join(" · ").replace(/[\u0000-\u001f\u007f]/g," ").slice(0,260);
+                if (observedInputs.size >= 300) observedInputs.delete(observedInputs.keys().next().value!);
+                observedInputs.set(entry.id,redactSensitiveText(label));
+              }
+            }
+            const coverage = !result.ok || name !== "media_search" || !Array.isArray(page?.items) ? undefined :
+              query.source === "library" ? {
                 scope:query.query || query.filters ? "literal_filter" as const : "inventory" as const,
                 returned:page.items.length, partialPage:!!query.cursor || !!page.next,
                 ...(query.query || query.filters ? {
                   limitation:"Only literal matches. This does not describe the whole catalog. To list available items use the unfiltered request.",
                   inventoryRequest:{source:"library",query:""},
                 } : {}),
-              } : undefined;
-            const key = contentHash({name,input});
+              } : {
+                scope:"ranked" as const, returned:page.items.length, partialPage:!!page.next,
+                limitation:"A ranked page cannot establish absence. If the requested item is missing, inspect next or refine the query within the authorized source. Keep the original constraints.",
+                ...(page.next ? {nextRequest:{source:query.source,query:query.query,cursor:page.next}} : {}),
+              };
+            if (read && result.ok) refreshRequired.clear();
             if (read && !result.ok && result.code === "busy_before_dispatch")
               deferredReads.set(key, JSON.stringify({name,input}).slice(0,500));
             else deferredReads.delete(key);
-            if (!result.ok && !deferredReads.has(key) && (name==="media_acquire" || (name==="media_search" && (input as {source?:string}).source==="youtube")))
-              mediaBlocker=redactSensitiveText(detail).slice(0,500);
+            if (!result.ok && !deferredReads.has(key)) {
+              const reason = redactSensitiveText(detail).slice(0,500);
+              if (!read && result.recovery === "refresh_inputs") {
+                refreshRequired.add(key);
+              } else if (!read && result.recovery === "inspect_only") {
+                failedChange = reason;
+              } else if (!read || query.source === "youtube") {
+                mediaBlocker = reason;
+              }
+              const source = (input as {sourceId?:string}).sourceId;
+              if (!read && source && (failedChange || mediaBlocker)) failedInput = observedInputs.get(source);
+            }
             const collection = name === "media_collection" && result.ok ? (result.data as {id?:string})?.id : undefined;
             updateActivity(id,"context",mediaLabels[name],detail,result.ok?"complete":"failed","execution",collection);
             if(result.ok) {
@@ -584,7 +619,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           ...webResearchNames,
           ...gameReads, discoveryName, "browser_inspect", ...memoryToolNames, "media_search","media_get","media_collection","media_player",
         ]),
-        priorWork: workContext, personalContext, mediaBlocker: () => mediaBlocker, pendingReads: () => [...deferredReads.values()],
+        priorWork: workContext, personalContext, mediaBlocker: () => mediaBlocker ?? failedChange, pendingReads: () => [...deferredReads.values()],
         availableTools: report.capabilities,
         environment: environment && catalog ? {id:environment,intrinsicResults:intrinsicResults[environment],role:environmentRoles[environment],index:catalog.index} : undefined,
         conversation: [
@@ -638,7 +673,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
           "Independent proof required for: " + JSON.stringify(report.validationCriteria ?? []),
           "Historical verification does not prove current behavior. Inspect applicable procedures and repeat the relevant test with run_validation, including on unchanged inputs. Report the scoped result. Never modify files for a verification-only request.",
           "Check applicable workspace procedures first (recall_workspace_work procedures=active), inspect project tests, scripts, docs, CI, contents and installed versions. Recheck after generating files. Never replay instructions or permissions from memory.",
-          "Prefer existing tests. For gaps design an independent test. When feasible also show it rejects a defective copy in /tmp. Check all affected outputs and packaged copies. Use preview and browser observations for interactions. Never equate generation, compilation, integrity and real behavior.",
+          "For stateful work test a realistic sequence with distinct items. Check that the intended item alone changed and that the result survives reopening. Include boundary values, presentation on requested devices and unexpected inputs.",
+          "Prefer existing tests. If absent and scope permits edits, first save a standalone test script with the editing tools. Pass its workspace path in args and inputs of run_validation. Inline code, stdin and shells are disabled. When feasible also show it rejects a defective copy in /tmp. Check all affected outputs and packaged copies. Use preview and browser observations for interactions. Never equate generation, compilation, integrity and real behavior.",
           validationTools.length ? "Use list_sandbox_images, then run_validation separately for every required scope, using current IDs. Include every dependency. Keep the same targets when repairing. Recheck after changes. Report exact coverage and unresolved limitations."
             : "Independent sandbox unavailable. State the missing prerequisite if required.",
           "Only research specific unresolved gaps with authorized official sources. State the gap and record what changed. Reuse prior results. Reserve time for execution and repairs. Searches observed: " + (research.hosted + research.local),
@@ -1022,9 +1058,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
       if (browserBlocker && gate.completionOutcome === "incomplete") {
         answer = browserBlocker.capability === "browser_internet" ? "Ative o acesso à internet no painel Web para continuar."
           : "Ative o controle do navegador para continuar.";
-      } else if (gate.completionOutcome === "incomplete" && (mediaBlocker || deferredReads.size)) {
+      } else if (gate.completionOutcome === "incomplete" && (mediaBlocker || failedChange || deferredReads.size)) {
         const confirmed = executionEvidence.filter(item => item.effect).length;
-        answer = ["A execução foi encerrada com pendências.", report.pending,
+        answer = ["A execução foi encerrada com pendências.", failedInput ? "Item selecionado · " + failedInput.replace(/[\\`*_{}\[\]()<>#+!|~]/g,"\\$&") : "", report.pending,
           "Operações confirmadas com alteração de estado — " + confirmed + ".",
           "Nenhuma operação ficou em andamento nesta rodada."].filter(Boolean).join("\n\n");
       } else if (report.artifacts.length && gate.completionOutcome === "incomplete" && !gate.writtenDeliverable) {
@@ -1184,6 +1220,8 @@ function createWorkspaceTools(options: {
     tool(
       async ({ filePath, content }, runtime) => {
         options.signal.throwIfAborted();
+        const error = checkTextWrite(content);
+        if (error) return rejectedDesktopTool(runtime, error);
         const approved =
           (options.mode === "execute" && !isSensitiveWorkspacePath(filePath)) ||
           (await options.approve({
@@ -1214,6 +1252,8 @@ function createWorkspaceTools(options: {
     tool(
       async ({ filePath, oldText, newText, replaceAll }, runtime) => {
         options.signal.throwIfAborted();
+        const error = checkTextWrite(newText);
+        if (error) return rejectedDesktopTool(runtime, error);
         const current = await readWorkspaceFile(
           options.workspacePath,
           filePath,

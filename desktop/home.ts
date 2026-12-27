@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile, realpath, lstat, chmod } from "node:fs/promises";
 import * as path from "node:path";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
-import { MediaLibrary, overlaps, type Queue } from "./media-library";
-import { downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
-import { BrowserBusyError, MediaBrowser } from "./media-browser";
+import { ConsentDeclined, MissingInputError, MediaLibrary, overlaps, type Queue } from "./media-library";
+import { AcquisitionError, downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
+import { BrowserBusyError, TransientReadError, MediaBrowser } from "./media-browser";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
@@ -53,6 +53,20 @@ export async function initHome(
   let downloading = false;
   const library = new MediaLibrary(root, {
     allowed,
+    confirmReferences: async (title, items) => {
+      const owner = window(), before = store.mediaPolicy();
+      if (!owner || !allowed()) return false;
+      const answer = await dialog.showMessageBox(owner, {
+        type:"question", title:"Biblioteca", message:"Salvar a playlist e suas referências?",
+        detail: [JSON.stringify(title), items.length + " links do YouTube. Nenhum áudio será baixado.",
+          ...items.map(item => [item.title, item.artist, sourceURL(item.id)].filter(Boolean).join(" · "))].join("\n"),
+        buttons:["Salvar playlist","Cancelar"], cancelId:1, defaultId:1, noLink:true,
+      });
+      const current = store.mediaPolicy();
+      return answer.response === 0 && allowed() && owner === window() && !owner.isDestroyed() &&
+        before.activeThreadId === current.activeThreadId && before.workspacePath === current.workspacePath &&
+        (!before.webResearch.enabled || current.webResearch.enabled);
+    },
     acquire: async (source, directory, cancel) => {
       const owner = window();
       if (!owner || importing) throw Error("Abra a biblioteca e aguarde a importação atual.");
@@ -150,7 +164,13 @@ export async function initHome(
     try {
       return await invoke(p.tool, p.input, id, false);
     } catch (e) {
-      return { ok: false, ...(e instanceof BrowserBusyError ? { code: "busy_before_dispatch" as const } : {}),
+      return { ok: false, ...(e instanceof BrowserBusyError ? { code: "busy_before_dispatch" as const } :
+          e instanceof TransientReadError ? { code: "transient_read" as const } :
+          e instanceof MissingInputError ? {code:"invalid_input" as const, recovery:"refresh_inputs" as const} :
+          e instanceof ConsentDeclined ? {code:"cancelled" as const} :
+          e instanceof AcquisitionError ? {code:e.code,
+            ...(["transport","unavailable","limit","dependency","conversion"].includes(e.code)
+              ? {recovery:"inspect_only" as const} : {})} : {}),
         error: e instanceof Error ? e.message : "Falha no catálogo." };
     }
   };

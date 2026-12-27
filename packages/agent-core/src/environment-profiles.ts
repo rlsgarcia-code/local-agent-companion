@@ -138,7 +138,7 @@ export function environmentGroups(id: EnvironmentId, guide: string): Group[] {
     },
     {
       id: "assets",
-      purpose: "Inspect or produce game assets",
+      purpose: "Inspect or process existing asset files on demand. Omit for procedural graphics or unspecified assets",
       tools: [
         "game_assets",
         "game_libraries",
@@ -190,7 +190,7 @@ export function delegatePolicy(authorized: ReadonlySet<string>) {
 
 export function libraryGuide(authorizedAudio: boolean) {
   return (
-    "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Library query matches literal text. To list the local inventory pass query as an empty string with no filters and follow next via cursor. For public searches use a minimal query without private information. No API key is needed. A search can require user consent. Respect refusals. Report only observed results and their links. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
+    "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Library query matches literal text. To list the local inventory pass query as an empty string with no filters and follow next via cursor. For public searches use a minimal query without private information. No API key is needed. A search can require user consent. Respect refusals. Compare title, creator and duration with all requested constraints before selecting an ID. Ranking does not establish identity. If none matches, follow next with the same query or refine the query using observed title conventions, spelling and equivalent units. Never substitute a different source. If still uncertain, explain the mismatch before requesting any change. Report only observed results and their links. For a requested playlist, build an ordered selection, search for missing items and call media_collection create with all members together. New playlists accept IDs directly from current public search results as bookmarks. Do not call a separate import for this. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
     (authorizedAudio
       ? " For playback look for a matching local file first. For an authorized audio download or a requested recording only available remotely, use media_acquire on a search result. This requests explicit rights confirmation in the desktop. Never assume consent or retry a refusal. Use the returned local itemId, not the sourceId. When playback was requested, read media_player state then play the local itemIds with expectedRevision. Confirm actual player success. Never download for discovery alone."
       : " External audio acquisition is unavailable.")

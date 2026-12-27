@@ -72,6 +72,20 @@ export class GameProduction {
   get busy(): boolean {
     return this.tasks.size > 0 || this.inspections.size > 0 || Boolean(this.store.db.prepare("SELECT id FROM game_production_jobs WHERE state NOT IN ('completed','cancelled','failed') LIMIT 1").get());
   }
+  authoringContext(reg: Registration, engine: GameProductionAdapter["engine"]) {
+    const guide = this.adapters.find(item => item.engine === engine && item.products.includes(reg.product))?.authoringGuide;
+    return guide ? { authoringGuide: guide.slice(0, 1500) } : {};
+  }
+  // Static routing hints only. Validation still requires a completed build,
+  // permission, admission and the collector's normal availability checks.
+  collectorHints(reg: Registration, engine: GameProductionJob["engine"]) {
+    return this.collectors.filter(c => c.engines.includes(engine) && c.products.includes(reg.product) &&
+      (reg.product !== "kidos" || c.authority === "kidos-core")).map(c => ({
+      collectorId: c.id, categories: c.categories, ...(c.testSuiteFormat === "browser-v1" ? {
+        usage: "For an initial boot check omit testSuite. With no default data/playtests.json this observes startup only. For scenarios check the recipe with game_check_tests before building."
+      } : {})
+    }));
+  }
   async capabilities(reg: Registration) {
     const adapters = await Promise.all(this.adapters.filter((adapter) => adapter.products.includes(reg.product)).map(async (adapter) => {
       try {

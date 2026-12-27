@@ -352,3 +352,39 @@ de busca continuam informativos. O aceite inclui medir duração, avanço,
 posição, reprodução local e persistência após reabrir um perfil descartável.
 Não há migração de catálogo. Reversão com o aplicativo e motor anteriores,
 preservando as pastas de dados. Outros clientes mantêm seus contratos.
+
+## Pré-requisitos e falhas de aquisição · 27/12/2026
+
+Blocos engine, contracts-sdk e companion-macos, base f67387d em
+`test/environment-product-quality`. A meta é entregar o objeto solicitado
+com o escopo concedido e comprovar o resultado pelo recibo do host.
+A interpretação e a revisão são comuns a ReAct e Deep. A leitura pode
+sustentar uma resposta ou um plano. Nenhum desses resultados autoriza escrita.
+A seleção de entradas e da operação cabe ao modelo a partir do catálogo.
+
+A biblioteca aceita IDs de itens locais e resultados públicos recentes em
+`media_collection.create` do tipo `playlist`. Para novos links, o desktop
+apresenta os títulos, canais e URLs para confirmação. Revalida a seleção e o
+escopo e grava referências, ordem e recibo em uma transação. Recusar ou perder o
+escopo interrompe a operação. A reprodução continua exigindo um arquivo local.
+A criação manual de uma lista vazia segue disponível. Adições a coleções já
+existentes exigem referências salvas e a revisão atual do destino.
+
+O contrato de retorno admite orientação opcional do host. `refresh_inputs`
+permite corrigir argumentos e exige uma nova leitura bem-sucedida para repetir
+os mesmos argumentos. `inspect_only` permite continuar a consultar fontes,
+mantendo alterações bloqueadas até terminar a rodada. O host só envia essas
+orientações quando sabe que a operação falhou antes de gravar. Uma recusa
+ou um resultado incerto não aciona repetição ou troca de destino. Uma leitura
+com falha temporária identificada pelo host pode ter uma nova tentativa,
+sujeita a nova permissão. Nenhuma dessas decisões usa palavras do pedido.
+
+O adaptador de áudio classifica diagnósticos em memória e descarta o texto
+bruto. Uma falha temporária de conexão permite uma única nova tentativa
+da transferência no diretório privado, após descartar o arquivo parcial e
+mantendo a mesma origem e o prazo original. O host mantém a autorização
+explícita e a restrição a fontes públicas. Falhas de acesso, conversão,
+limite, dependência, cancelamento e causa desconhecida não são repetidas.
+O teste de falha no recibo cobre o rollback também no índice de busca.
+Não há migração de dados. Clientes anteriores preservam o protocolo e não
+ganham novas permissões. É preciso o desktop novo para salvar links na criação.

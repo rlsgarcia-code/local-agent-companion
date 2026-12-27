@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, session } from "electron";
-import { navigationFailure, readResults, references, resultsURL, searchResource, type VideoReference } from "./youtube-results";
+import { transientNavigationFailure, navigationFailure, readResults, references, resultsURL, searchResource, type VideoReference } from "./youtube-results";
 
+export class TransientReadError extends Error {}
 export class BrowserBusyError extends Error {}
 
 // Separate from tabs with a login or form control. A grant covers one public search only.
@@ -58,14 +59,16 @@ export class MediaBrowser {
         view.on("closed", () => controller.abort());
         const stopped = new Promise<never>((_, reject) => {
           signal.addEventListener("abort", () => reject(Error("Pesquisa do YouTube interrompida.")), {once:true});
-          timer = setTimeout(() => reject(Error("O YouTube não mostrou resultados a tempo. Confira a conexão ou restrições de acesso.")), 20000);
+          timer = setTimeout(() => reject(new TransientReadError("O YouTube não mostrou resultados a tempo. Confira a conexão ou restrições de acesso.")), 20000);
         });
         const collect = async () => {
           try {
             await contents.loadURL(target);
           } catch (error) {
             active();
-            throw Error("Não foi possível abrir a busca do YouTube. " + navigationFailure(error));
+            const detail = "Não foi possível abrir a busca do YouTube. " + navigationFailure(error);
+            if (transientNavigationFailure(error)) throw new TransientReadError(detail);
+            throw Error(detail);
           }
           for (let i = 0; ; i++) {
             active();

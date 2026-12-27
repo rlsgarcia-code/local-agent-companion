@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.21
+
+- Save confirmed playlist references atomically and report transfer failures without exposing provider diagnostics.
+- Engine 1.1.20 supports bounded recovery for partial reads, scoped execution and earlier validation of project and game artifacts.
+
 ## 0.13.20
 
 - Switch conversation environments from the desktop sidebar, including when collapsed. Game Studio remains a separate project shortcut. Uses engine 1.1.19.

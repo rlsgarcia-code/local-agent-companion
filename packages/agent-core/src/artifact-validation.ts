@@ -197,8 +197,11 @@ export class ArtifactReview {
     if (!receipts.length && !issues.length) issues.push("Falta verificação atual.");
     if (issues.length) {
       const detail = issues.join("\n").slice(0, 3200);
-      const status = this.previousFailure === detail || receipts.some(v => v.status === "blocked") ? "blocked" : "failed";
-      this.previousFailure = detail;
+      // A new deliverable can still have the same missing proof IDs. Give the
+      // existing bounded repair loop a chance to test it before stopping.
+      const evidence = digest([detail, [...changed].sort(), receipts.map(v => v.proof?.targetHash)]);
+      const status = this.previousFailure === evidence || receipts.some(v => v.status === "blocked") ? "blocked" : "failed";
+      this.previousFailure = evidence;
       return { status, detail };
     }
     return { status: "passed", detail: "Verificações executadas",

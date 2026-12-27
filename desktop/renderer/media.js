@@ -533,7 +533,7 @@ export function libraryPanel(open, report, discuss) {
         ["Filtro para coleção dinâmica", "text", query.value],
       ],
       async (v) => {
-        if (selected.size && source.value === "youtube") throw Error("Guarde as referências primeiro.");
+        if (selected.size && source.value === "youtube" && v.kind !== "playlist") throw Error("Guarde as referências primeiro.");
         await tool("media_collection", {
           action: "create",
           title: v.title,

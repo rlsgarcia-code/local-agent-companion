@@ -56,6 +56,14 @@ export const readResults = `(() => {
     blocked: !!document.querySelector('form[action*="/sorry/"], #captcha, iframe[src*="recaptcha"], ytd-consent-bump-v2-lightbox') };
 })()`;
 
+// Only transport failures from loading a read-only public page qualify.
+// No matching on the displayed error message, URL or user input.
+export function transientNavigationFailure(error: unknown): boolean {
+  const code = (error as {code?: unknown} | null)?.code;
+  return code === "ERR_CONNECTION_RESET" || code === "ERR_NETWORK_CHANGED" ||
+    code === "ERR_TIMED_OUT" || code === "ERR_CONNECTION_TIMED_OUT";
+}
+
 // Electron errors also include the full URL and search terms. Retain only the network code.
 export function navigationFailure(error: unknown): string {
   const info = error as { code?: unknown; errno?: unknown } | undefined;

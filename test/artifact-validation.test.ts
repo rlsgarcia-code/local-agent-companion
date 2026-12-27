@@ -113,3 +113,10 @@ test("internal validators and retagged copies cannot be selected as command imag
   assert.equal(isExecutionImage("retagged", digest, digest), false);
   assert.equal(isExecutionImage("node", "b".repeat(12), digest), true);
 });
+
+test("a newly written artifact gets a proof opportunity, repeated unchanged gaps still stop", async t => {
+  const { review } = await fixture(t);
+  assert.equal((await review.review([]))?.status, "failed");
+  assert.equal((await review.review(["data/count"]))?.status, "failed");
+  assert.equal((await review.review(["data/count"]))?.status, "blocked");
+});

@@ -43,3 +43,23 @@ test("only explicit pre-dispatch busy reads can retry and abort interrupts backo
   assert.deepEqual(await dispatchHost(true,new AbortController().signal,async()=>{attempts++;return busy;}),busy);
   assert.equal(attempts,4);
 });
+
+test("retry one typed transport read through the host, preserving refusal and excluding mutations", async () => {
+  const signal = new AbortController().signal;
+  const transient = { ok:false, code:"transient_read" };
+  const denied = { ok:false, code:"denied" };
+  for (const reply of [transient, denied, {ok:true}]) {
+    let calls = 0;
+    assert.deepEqual(await dispatchHost(true, signal, async () => ++calls === 1 ? transient : reply), reply);
+    assert.equal(calls, 2);
+  }
+  const sequence = [{ok:false,code:"busy_before_dispatch"}, transient, {ok:true}];
+  assert.deepEqual(await dispatchHost(true, signal, async () => sequence.shift()!), {ok:true});
+  let writes = 0;
+  await dispatchHost(false, signal, async () => { writes++; return transient; });
+  assert.equal(writes, 1);
+  const abort = new AbortController();
+  const result = dispatchHost(true, abort.signal, async () => transient);
+  abort.abort();
+  await assert.rejects(result, {name:"AbortError"});
+});

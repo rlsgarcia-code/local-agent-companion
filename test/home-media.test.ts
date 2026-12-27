@@ -1,5 +1,5 @@
-import { downloadArgs, requireAudioConsent, sourceURL } from "../desktop/audio-acquisition";
-import { navigationFailure, references, resultsURL, searchResource } from "../desktop/youtube-results";
+import { AcquisitionError, acquisitionFailure, stageTransfer, downloadArgs, requireAudioConsent, sourceURL } from "../desktop/audio-acquisition";
+import { transientNavigationFailure, navigationFailure, references, resultsURL, searchResource } from "../desktop/youtube-results";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
@@ -348,20 +348,27 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download"])
+  for (const action of ["extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
-      const cancelled = action === "cancel-download";
+      const transferError = action === "transfer-error";
+      const cancelled = action === "cancel-download" || transferError;
       const refusedPlay = action === "decline-play";
-      const audio = action === "audio" || refusedPlay || cancelled;
+      const ranked = action === "ranked-page";
+      const audio = action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
-      const steps = [
+      const steps: {name:string;args:Record<string,unknown>;data:Record<string,unknown>}[] = [
         { name: "media_search", args: { source: "youtube", query: "aula" }, data: { items: [{ id: sourceId, title: "Aula" }] } },
         { name: "media_acquire", args: { sourceId }, data: { itemId, duplicate: false, sourceId } },
         { name: "media_player", args: { action: "state" }, data: { revision: 3, playing: false, ids: [] } },
         { name: "media_player", args: { action: "play", expectedRevision: 3, itemIds: [itemId] },
           data: { revision: 4, ids: [itemId], index: 0, playing: true } },
       ];
+      if (ranked) {
+        steps.unshift({name:"media_search", args:{source:"youtube",query:"aula"},
+          data:{items:[],next:"cursor-x"}});
+        Object.assign(steps[1]!.args,{cursor:"cursor-x"});
+      }
       const regression = action === "regression";
       const blocked = action === "blocked";
       const choice = action === "choice";
@@ -375,7 +382,7 @@ for (const agentRuntime of ["standard", "deep"])
         url: "https://example.org/lesson/" + i, extra: "x".repeat(400) }));
       const initial = "Aulas " + items.map(item => item.url).join(" ");
       const lookupOnly = action === "lookup-only";
-      const searching = discovery || lookupOnly || action === "search";
+      const searching = discovery || lookupOnly || action === "search" || action === "plan-read";
       let reviewed = false;
       const directory = await fixture(t),
         store = new Store(":memory:"),
@@ -389,7 +396,7 @@ for (const agentRuntime of ["standard", "deep"])
         hostTools: [],
       };
       const api = (method: string, input: unknown = {}) => service.dispatch(reg, method, input, "mac");
-      let calls = 0;
+      let calls = 0, stalled = false;
       class Executor extends BaseChatModel {
         _llmType() {
           return "home-fixture";
@@ -452,6 +459,16 @@ for (const agentRuntime of ["standard", "deep"])
           }
           if (audio) {
             if (!calls) assert.match(_messages.at(-1)!.text,/required lookup first/);
+            if (ranked && calls === 1) {
+              if (!stalled) {
+                stalled = true;
+                const result = JSON.parse(_messages.find(m=>m.name==="media_search")!.text);
+                assert.deepEqual(result.coverage.nextRequest,steps[1]!.args);
+                const message = new AIMessage("Resultado ausente na primeira página.");
+                return {generations:[{message,text:message.text}]};
+              }
+              assert.match(_messages.at(-1)!.text,/ranked search is partial/);
+            }
             const step = cancelled && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
               content: "",
@@ -537,7 +554,7 @@ for (const agentRuntime of ["standard", "deep"])
               assert.match(JSON.stringify(messages), /media_collection.create/);
               return { outcome: "answer", objective: "wrong text scope", requiredEvidence: "media_read" };
             }
-            if (name === "continuation_destination" && discovery)
+            if (name === "continuation_destination" && (discovery || action === "plan-read"))
               return {goal:"Procurar",primary:"information",lookup:"media_read",additional:[],inputs:[]};
             if (name === "continuation_destination") {
               assert.match(JSON.stringify(messages), new RegExp(itemId));
@@ -569,7 +586,7 @@ for (const agentRuntime of ["standard", "deep"])
             }
             if (name === "task_contract" || name === "delivery_intent_review")
               return searching
-                ? { outcome: "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
+                ? { outcome: action === "plan-read" ? "plan" : "answer", objective: "Encontrar aula", requiredEvidence: "media_read" }
                 : { outcome: "execution", objective: "Criar coleção", requiredEvidence: "media_effect" };
             if (name === "completion_verdict" && batch) {
               const evidence = JSON.parse(messages.at(-1)!.text);
@@ -680,7 +697,8 @@ for (const agentRuntime of ["standard", "deep"])
               assert.equal(w.payload.tool, step.name);
               assert.deepEqual(w.payload.input, step.args);
               const value = cancelled && step.name === "media_acquire"
-                ? { ok: false, error: "Download cancelado. Nenhuma cópia foi feita." }
+                ? transferError ? {ok:false, code:"transport", recovery:"inspect_only", error:"Conexão interrompida"}
+                  : { ok: false, error: "Download cancelado. Nenhuma cópia foi feita." }
                 : { ok: true, data: step.data, detail: step.name };
               await api("host.respond", { id: w.id, value });
               continue;
@@ -729,6 +747,7 @@ for (const agentRuntime of ["standard", "deep"])
           await new Promise((r) => setTimeout(r, 10));
         }
         if (lookupOnly) assert.ok(resolved);
+        if (ranked) assert.ok(stalled);
         if (choice) { assert.equal(decisions,1); assert.equal(resolved,true); }
         assert.equal(reviewed, discovery);
         assert.equal(approvals, cancelled ? 1 : audio ? 2 : searching ? 0 : 1);
@@ -745,7 +764,7 @@ for (const agentRuntime of ["standard", "deep"])
           .map(e => e.data as { id: string; status: string; title: string; detail?: string });
         if (blocked || searching || audio) {
           const search = events.filter(a => a.title === "Pesquisar na biblioteca ou no YouTube");
-          assert.deepEqual(search.map(a => a.status), Array.from({length:batch ? 10 : lookupOnly ? 2 : 1}, () => ["active", blocked ? "failed" : "complete"]).flat());
+          assert.deepEqual(search.map(a => a.status), Array.from({length:batch ? 10 : lookupOnly || ranked ? 2 : 1}, () => ["active", blocked ? "failed" : "complete"]).flat());
           assert.equal(search[0]!.id, search[1]!.id);
           assert.ok(!events.some(a => a.title === "Media search" && a.status === "complete"));
           if (blocked) assert.match(search[1]!.detail!, /ERR_CONNECTION_RESET/);
@@ -762,7 +781,8 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(final.state, "failed");
           assert.equal(message.outcome, "blocked");
           assert.equal(message.outputs?.report?.references, undefined);
-          assert.match(message.text, /Download cancelado/);
+          assert.match(message.text, transferError ? /Conexão interrompida/ : /Download cancelado/);
+          assert.match(message.text,/Item selecionado · Aula/);
           const transfer = events.filter(a => a.id === "audio2");
           assert.equal(transfer.at(-1)?.status, "failed");
           assert.ok(!transfer.some(a => a.status === "complete"));
@@ -916,4 +936,120 @@ test("interleaved cursors stay bound to each query until cleared", async t => {
     library.clearSearch();
     await assert.rejects(search("beta",b.next),/expirada/);
   } finally { library.close(); }
+});
+
+test("only typed transient navigation errors are eligible for a fresh read", () => {
+  assert.equal(transientNavigationFailure({code:"ERR_CONNECTION_RESET"}), true);
+  for (const failure of [new Error("ERR_CONNECTION_RESET"), {code:"ERR_ABORTED"},
+    {code:"ERR_BLOCKED_BY_CLIENT"}, {code:"ERR_CERT_INVALID"}, undefined, null]) {
+    assert.equal(transientNavigationFailure(failure), false);
+  }
+});
+
+test("playlist atomically saves confirmed live references in order, including across replay", async t => {
+  const dir = await fixture(t);
+  const ids = ["yt-0123456789a", "yt-0123456789b"];
+  let consent = 0;
+  const lib = new MediaLibrary(dir, {
+    allowed: () => true,
+    search: async () => ids.map(id => ({id:id.slice(3),title:id})),
+    confirmReferences: async (title, items) => {
+      consent++;
+      assert.equal(title,"Seleção");
+      assert.deepEqual(items.map(i=>i.id),[ids[1],ids[0]]);
+      return true;
+    }
+  });
+  try {
+    const input = {action:"create",kind:"playlist",title:"Seleção",members:[ids[1],...ids]};
+    await lib.invoke("media_search",{source:"youtube",query:"test"},"query");
+    const [created,replay] = await Promise.all(["save","save"].map(id=>lib.invoke("media_collection",input,id)));
+    const value = created!.data as {id:string;members:string[];items:{mode:string}[]};
+    assert.deepEqual(value.members,[ids[1],ids[0]]);
+    assert.deepEqual(value.items.map(i=>i.mode),["reference","reference"]);
+    assert.deepEqual(replay!.data,{id:value.id,revision:1,replayed:true});
+    assert.equal(consent,1);
+    lib.clearSearch();
+    const saved = await lib.invoke("media_collection",{action:"get",id:value.id},"check");
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.data)),JSON.parse(JSON.stringify(created!.data)));
+    await assert.rejects(lib.invoke("media_player",{action:"play",itemIds:ids,expectedRevision:0},"play"),/local item IDs/);
+    assert.deepEqual(lib.queue().ids,[]);
+  } finally { lib.close(); }
+});
+
+test("unknown, declined or revoked playlist references never leave partial results", async t => {
+  const dir = await fixture(t);
+  let consent = 0;
+  const lib = new MediaLibrary(dir,{
+    allowed:()=>true, search:async()=>[{id:"0123456789a",title:"Teste"}],
+    confirmReferences:async()=>{ if (++consent === 1) return false; lib.clearSearch(); return true; }
+  });
+  try {
+    const input = {action:"create",kind:"playlist",title:"Teste",members:["yt-0123456789a"]};
+    await lib.invoke("media_search",{source:"youtube",query:"test"},"q");
+    await assert.rejects(lib.invoke("media_collection",{...input,members:[...input.members,"yt-0123456789b"]},"x"),/indisponível/);
+    assert.equal(consent,0);
+    await assert.rejects(lib.invoke("media_collection",input,"a"),/cancelada/);
+    await assert.rejects(lib.invoke("media_collection",input,"b"),/seleção mudou/);
+    assert.deepEqual((await lib.invoke("media_collection",{action:"list"},"list")).data,[]);
+    assert.deepEqual((await lib.invoke("media_search",{source:"library",query:""},"l")).data,{items:[],next:undefined});
+    await assert.rejects(lib.invoke("media_collection",{...input,members:[]},"empty"),/Selecione/);
+    assert.ok((await lib.invoke("media_collection",{...input,members:[]},"manual",true)).ok);
+  } finally { lib.close(); }
+});
+
+test("downloader exposes only closed failure categories, including through library cleanup", async t => {
+  const dir = await fixture(t);
+  for (const [text,code] of [
+    ["HTTP Error 403: Forbidden, timed out","restricted"],["Video unavailable","unavailable"],
+    ["requested format is not available","unavailable"],["HTTP Error 503","transport"],
+    ["no supported JavaScript runtime","dependency"],["maximum file size","limit"],["unexpected","unknown"]
+  ]) {
+    const e=acquisitionFailure(text+" https://example.invalid/?token=secret /private/test");
+    assert.equal(e.code,code);
+    assert.doesNotMatch(e.message,/secret|private|example/);
+  }
+  const error=acquisitionFailure("HTTP Error 403");
+  const library = new MediaLibrary(dir,{allowed:()=>true,search:async()=>[{id:"0123456789a",title:"Demo"}],
+    acquire:async()=>{ throw error; }});
+  try {
+    await library.invoke("media_search",{source:"youtube",query:"Demo"},"q");
+    await assert.rejects(library.invoke("media_acquire",{sourceId:"yt-0123456789a"},"x"),e=>e===error);
+    assert.deepEqual(await readdir(path.join(dir,"staging")),[]);
+  } finally { library.close(); }
+});
+
+test("staging retries one transient transfer only after discard, never a refusal or abort", async () => {
+  for(const code of ["restricted","unknown","unavailable","dependency","conversion","limit","cancelled","transport"] as const) {
+    const events:string[]=[];
+    await assert.rejects(stageTransfer(new AbortController().signal,async()=>{
+      events.push("attempt");throw new AcquisitionError(code);
+    },async()=>{events.push("discard");}),AcquisitionError);
+    assert.deepEqual(events,code==="transport"?["attempt","discard","attempt"]:["attempt"]);
+  }
+  const controller=new AbortController();
+  let count=0;
+  await assert.rejects(stageTransfer(controller.signal,async()=>{
+    count++;throw new AcquisitionError("transport");
+  },async()=>controller.abort()),{name:"AbortError"});
+  assert.equal(count,1);
+});
+
+test("failed receipt rolls back both playlist and new references", async t => {
+  const dir = await fixture(t);
+  const lib = new MediaLibrary(dir, {
+    allowed:()=>true, search:async()=>[{id:"0123456789a",title:"Demo"}],confirmReferences:async()=>true,
+  });
+  const {DatabaseSync}=await import("node:sqlite");
+  const db=new DatabaseSync(path.join(dir,"catalog.sqlite"));
+  try {
+    db.exec("CREATE TRIGGER refuse BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT, 'receipt failure'); END");
+    await lib.invoke("media_search",{source:"youtube",query:"Demo"},"query");
+    const input={action:"create",kind:"playlist",title:"Teste",members:["yt-0123456789a"]};
+    await assert.rejects(lib.invoke("media_collection",input,"save"),/receipt failure/);
+    for(const table of ["operations","entries","collections","search_items"])
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM "+table).get()!.n,0);
+    db.exec("DROP TRIGGER refuse");
+    assert.equal((await lib.invoke("media_collection",input,"save")).ok,true);
+  } finally { db.close(); lib.close(); }
 });

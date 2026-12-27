@@ -21,6 +21,12 @@ export type FilesystemMutationRequest = {
 
 export type FilesystemActivitySink = (kind: string, title: string, detail?: string) => void;
 
+// Raw NULs are not a valid source representation for the text tools.
+// Reject before prompting or changing the workspace. Never rewrite user data.
+export function checkTextWrite(text: string): string | undefined {
+  if (text.includes("\0")) return "Text contains a NUL character. Send literal UTF-8 text or escape control characters in source code. Nothing was written.";
+}
+
 export class ReviewableFilesystemBackend extends FilesystemBackend {
   public constructor(
     options: { rootDir: string; virtualMode: boolean; maxFileSizeMb: number },
@@ -143,6 +149,8 @@ export class ReviewableFilesystemBackend extends FilesystemBackend {
   }
 
   public override async write(filePath: string, content: string): Promise<WriteResult> {
+    const error = checkTextWrite(content);
+    if (error) return { error };
     this.activity("files", `Writing file · ${filePath}`);
     if (!await this.approveMutation({ operation: "write", filePath })) {
       return { error: `Writing was not approved for ${filePath}.` };
@@ -159,6 +167,8 @@ export class ReviewableFilesystemBackend extends FilesystemBackend {
     newString: string,
     replaceAll = false
   ): Promise<EditResult> {
+    const error = checkTextWrite(newString);
+    if (error) return { error };
     this.activity("files", `Editing file · ${filePath}`);
     if (!await this.approveMutation({ operation: "edit", filePath })) {
       return { error: `Editing was not approved for ${filePath}.` };

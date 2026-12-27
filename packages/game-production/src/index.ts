@@ -35,6 +35,8 @@ export type GameProductionAdapter = {
   resources?: GameProductionResources;
   /** Installed adapter guidance; not client-provided authority or a shell command. */
   projectGuide?: string;
+  /** Small, static authoring contract from the adapter. No probe or grant. */
+  authoringGuide?: string;
   probe(registration: Registration): Promise<{ available: boolean; reason?: string }>;
   /** Installed authority hooks, persisted by the service before resource waiting. */
   admission?: {

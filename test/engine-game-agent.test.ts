@@ -586,9 +586,21 @@ test("shared-agent tools persist modular files and queue a real offline web buil
     gameProduction: { ...context.gameProduction!, invoke: async (name, input, callId) => {
       const value = await context.gameProduction!.invoke(name, input, callId) as { id?: string };
       if (name === "game_create") { projectId = value.id; for (const step of steps) for (const call of step) if ("projectId" in call.args) call.args.projectId = projectId!; }
-      if (name === "game_build") buildId = value.id;
+      if (name === "game_build") {
+        buildId = value.id;
+        const hints = (value as { collectors: {collectorId:string;usage:string}[] }).collectors;
+        assert.deepEqual(hints.map(c => c.collectorId), ["runtime-test"]);
+        assert.match(hints[0]!.usage, /omit testSuite/);
+      }
       return value;
-    } } }), {}, { gameAdapters: createWebGameAdapters(path.resolve("packages/adapter-game-web/runtimes")) });
+    } } }), {}, { gameAdapters: createWebGameAdapters(path.resolve("packages/adapter-game-web/runtimes")),
+    gameCollectors: ["runtime-test", "other-engine", "other-product"].map(id => ({
+      id, products: [id === "other-product" ? "companion-mac" : "companion-vscode"],
+      engines: [id === "other-engine" ? "babylon" : "phaser"], authority: "workspace",
+      categories: ["runtime"], testSuiteFormat: "browser-v1",
+      toolchain: {id,version:"1",sha256:"a".repeat(64)},
+      async validate() { throw Error("Collector hints must never start a test"); }
+    })) });
   try {
     const session = store.createSession(reg, "Real build");
     const run = await start(service, session.id, "web-build");

@@ -1,4 +1,4 @@
-import { sourceURL } from "./audio-acquisition";
+import { AcquisitionError, sourceURL } from "./audio-acquisition";
 import type { VideoReference } from "./youtube-results";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
@@ -96,9 +96,12 @@ export function overlaps(a: string, b: string) {
 }
 type WebOptions = {
   allowed: () => boolean;
+  confirmReferences?: (title: string, items: readonly Readonly<Item>[]) => Promise<boolean>;
   acquire?: (source: Readonly<Item>, directory: string, signal: AbortSignal) => Promise<void>;
   search: (query:string) => Promise<VideoReference[]>;
 };
+export class MissingInputError extends Error {}
+export class ConsentDeclined extends Error {}
 export class MediaLibrary {
   private db: DatabaseSync;
   private candidates = new Map<string, Item>();
@@ -413,6 +416,28 @@ export class MediaLibrary {
   private saveCollection(c: Collection) {
     this.db.prepare("INSERT OR REPLACE INTO collections VALUES(?,?)").run(c.id, JSON.stringify(c));
   }
+  // Resolve only the explicitly selected, still-live results. Never trust a
+  // model-supplied URL, or open a database transaction during UI consent.
+  private async prepareReferences(q: MediaInput<"media_collection">, manual: boolean) {
+    if (q.action !== "create" || q.kind !== "playlist") return [];
+    if (manual && q.members?.length === 0) return [];
+    if (!q.members?.length) throw new MissingInputError("Selecione os itens da playlist.");
+    if (!q.title || q.id) throw Error("Informe título e tipo.");
+    if (this.collections().some(c => c.title.toLowerCase() === q.title!.toLowerCase()))
+      throw new MissingInputError("Coleção já existente. Confira a biblioteca antes de continuar.");
+    const missing = [...new Set(q.members)].filter(id => !this.get(id));
+    if (!missing.length) return [];
+    const items = missing.map(id => {
+      const item = this.candidates.get(id);
+      if (!item || item.mode !== "reference" || item.url !== sourceURL(id))
+        throw new MissingInputError("Referência indisponível. Consulte novamente a origem e use os IDs retornados.");
+      return item;
+    });
+    if (!this.web.allowed() || !this.web.confirmReferences ||
+        !await this.web.confirmReferences(q.title, items.map(item => ({...item}))))
+      throw new ConsentDeclined("A inclusão de referências foi cancelada.");
+    return items;
+  }
   private collection(q: MediaInput<"media_collection">) {
     const list = this.collections();
     if (q.action === "list")
@@ -577,7 +602,7 @@ export class MediaLibrary {
     const source = this.get(sourceId)?.item ?? this.candidates.get(sourceId);
     const confirm = this.web.acquire;
     if (!confirm || !source || source.mode !== "reference" || source.url !== sourceURL(sourceId))
-      throw Error("Escolha uma referência da biblioteca ou de uma pesquisa recente.");
+      throw new MissingInputError("Escolha uma referência da biblioteca ou de uma pesquisa recente.");
     if (!this.web.allowed()) throw Error("Domínio não permitido.");
     const receipt = (itemId: string, duplicate: boolean) => {
       const reply = ok({itemId, sourceId, duplicate}, duplicate ? "Áudio já disponível na biblioteca" : "Áudio salvo na biblioteca");
@@ -654,6 +679,7 @@ export class MediaLibrary {
     } catch (error) {
       if (created) await unlink(created).catch(() => {});
       if (signal.aborted) throw Error("Download cancelado.");
+      if (error instanceof AcquisitionError) throw error;
       if ((error as NodeJS.ErrnoException).code) throw Error("Falha ao importar o áudio. Confira o espaço disponível.");
       throw error;
     } finally {
@@ -686,6 +712,7 @@ export class MediaLibrary {
       // Never hold a SQLite transaction across IPC or filesystem I/O.
       const player =
         name === "media_player" ? await this.control(mediaTools.media_player.parse(parsed), send) : undefined;
+      const references = name === "media_collection" ? await this.prepareReferences(mediaTools.media_collection.parse(parsed), manual) : [];
       let reply: MediaReply;
       if (!read) this.db.exec("BEGIN IMMEDIATE");
       try {
@@ -760,7 +787,14 @@ export class MediaLibrary {
           item.revision++;
           this.put(entry);
           reply = ok(item, "Metadados atualizados");
-        } else reply = this.collection(mediaTools.media_collection.parse(parsed));
+        } else {
+          for (const item of references) {
+            if (!this.web.allowed() || this.candidates.get(item.id) !== item || !(item.expires! > Date.now()))
+              throw Error("A seleção mudou. Nenhuma referência foi salva.");
+            if (!this.get(item.id)) this.put({item});
+          }
+          reply = this.collection(mediaTools.media_collection.parse(parsed));
+        }
         if (!read) {
           // Receipts never retain provider metadata or a full collection of personal items.
           const value = reply.data as Record<string, unknown>;

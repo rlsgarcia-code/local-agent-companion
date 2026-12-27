@@ -9,7 +9,7 @@ import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ChatResult } from "@langchain/core/outputs";
 import { CompositeBackend, createDeepAgent, StateBackend } from "deepagents";
 import { z } from "zod";
-import { createAgent, FakeToolCallingModel, tool } from "langchain";
+import { createAgent, createMiddleware, FakeToolCallingModel, tool } from "langchain";
 import { consumeAssistantMessageStreams } from "../src/assistant-stream";
 import { completionGateResult, createTaskCompletionMiddleware, parseAnswerDeliveryReview, parseTaskContract, parseTaskVerdict, parseUncertaintyReview, parseWorkspaceScopeReview } from "../src/task-completion";
 import type { ChangeTracker } from "../src/change-tracker";
@@ -652,8 +652,15 @@ test("a direct text edit still needs an observed change, while execution checks 
         assert.equal(contract.requiredEvidence, directEdit ? "none" : "command_success");
       }
     });
-    const result = await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[middleware]})
+    const prompts: string[] = [];
+    const inspect = createMiddleware({name:"ObserveProjectContext", wrapModelCall(request,handler) {
+      prompts.push(request.systemMessage.text);
+      return handler(request);
+    }});
+    const result = await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[middleware,inspect]})
       .invoke({messages:[{role:"user",content:"Update it."}]});
+    assert.match(prompts[0]!, /use the available project tools now/);
+    assert.doesNotMatch(prompts[0]!, /outside the listed operations/);
     assert.equal(completionGateResult(result).completionOutcome,"incomplete");
   }
 });
@@ -806,4 +813,13 @@ test("a review cannot add a redundant operation to a complete independent sequen
     .invoke({messages:[{role:"user",content:request}]});
   assert.deepEqual(accepted,original);
   assert.equal(writes,0);
+});
+
+test("text tools reject embedded NUL before requesting consent or changing a file", async t => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "text-input-"));
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const backend = new ReviewableFilesystemBackend({rootDir, virtualMode:true, maxFileSizeMb:1}, tracker(0),
+    async () => assert.fail("unexpected approval"));
+  assert.match((await backend.write("/new.txt", "bad\0data")).error!, /NUL/);
+  assert.match((await backend.edit("/new.txt", "old", "bad\0data")).error!, /NUL/);
 });

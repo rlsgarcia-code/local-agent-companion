@@ -97,11 +97,11 @@ export const mediaTools = {
       id: id.optional(),
       cursor: z.number().int().nonnegative().optional(),
       title: label.optional(),
-      members: ids.optional().describe("Required on create, add and replace for playlists and fixed collections. Supply local library itemId values. Create can include all initial members."),
+      members: ids.optional().describe("Required on create, add and replace for playlists and fixed collections. Use catalog IDs. A new playlist can also include exact IDs from recent search results as references. No URL or invented ID."),
       filters: filters.optional(),
       revision: z.number().int().positive().optional(),
     })
-    .strict().describe("create requires title, kind and members (local itemId array) for a playlist or fixed collection. create includes membership in one operation. add is only for an existing collection with id and revision."),
+    .strict().describe("Create a playlist with title, kind=playlist and ordered members in one call. Accepts library IDs and recent public search IDs, saved together as bookmarks after confirmation. No separate import or download. For an existing collection use add with id and revision."),
   media_player: z
     .object({
       action: z.enum(["state", "play", "pause", "next", "enqueue"]),
@@ -122,7 +122,16 @@ export function mediaRead(name: MediaTool, input: unknown) {
     (name === "media_player" && action === "state")
   );
 }
-export type MediaReply = { ok: boolean; code?: "busy_before_dispatch"; error?: string; data?: unknown; detail?: string };
+export type MediaReply = {
+  ok: boolean;
+  code?: "busy_before_dispatch" | "transient_read" | "invalid_input" | "unavailable" | "restricted" |
+    "transport" | "dependency" | "limit" | "conversion" | "cancelled" | "unknown";
+  /** Only for a confirmed precommit failure. Never implies permission to retry a change. */
+  recovery?: "refresh_inputs" | "inspect_only";
+  error?: string;
+  data?: unknown;
+  detail?: string;
+};
 export type HomePort = {
   authorizedAudio?: boolean;
   context: (query: string) => string;

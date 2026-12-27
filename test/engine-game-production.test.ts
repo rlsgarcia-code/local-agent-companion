@@ -425,3 +425,18 @@ test('shared production-policy schema accepts legacy and validation-capable auth
   }
   assert.throws(()=>coreProductionPolicy.parse({...base,production_kinds:['validate','human-approved']}));
 });
+
+test("web adapter authoring instructions declare a valid pinned manifest and an existing canvas", async () => {
+  const { createWebGameAdapters } = await import("../packages/adapter-game-web/src/index");
+  const { gameWebProjectConfig } = await import("../packages/contracts/src/game-web-compiler");
+  const adapters = createWebGameAdapters(path.resolve("packages/adapter-game-web/runtimes"));
+  assert.equal(adapters.length, 2);
+  for (const adapter of adapters) {
+    const guide = adapter.authoringGuide!;
+    assert.ok(guide.length < 1500);
+    assert.match(guide, /canvas#game/);
+    const manifest = gameWebProjectConfig.parse(JSON.parse(guide.match(/\{"schemaVersion":1,[^}]+\}/)![0]));
+    assert.equal(manifest.engineVersion, adapter.toolchain.version.split("+")[0]);
+    assert.ok(guide.includes(manifest.entry));
+  }
+});
