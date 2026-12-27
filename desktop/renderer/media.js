@@ -123,7 +123,64 @@ export async function renderPersonal(tree, query, valid, reload) {
   await page(tree, { mode: query.trim() ? "search" : "overview", query });
 }
 
+function audioDiagnostics() {
+  const panel = $("audio-diagnostics"), report = $("audio-report"), help = $("audio-help");
+  const local = $("audio-check"), online = $("audio-update-check");
+  const cacheKey = "companion.homebrew.yt-dlp";
+  function showRelease(info) {
+    if (!info.homebrew) return;
+    const current = info.stable && { version: info.stable, checked: Date.now() };
+    let release = current;
+    try {
+      if (current) localStorage.setItem(cacheKey, JSON.stringify(current));
+      else release = JSON.parse(localStorage.getItem(cacheKey));
+    } catch { /* Local storage is optional. */ }
+    if (!release || !/^20\d\d\.\d{1,2}\.\d{1,2}$/.test(release.version) ||
+        !Number.isSafeInteger(release.checked) || release.checked <= 0 || release.checked > Date.now()) return;
+    const time = new Date(release.checked).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+    const result = node("div", "Homebrew " + release.version +
+      (info.update ? " · Atualização disponível" : current && info.version ? " · Sem versão mais recente" : ""));
+    result.dataset.release = "";
+    result.append(node("small", "Última consulta em " + time));
+    report.append(result);
+  }
+  async function refresh(remote) {
+    if (local.disabled) return;
+    local.disabled = online.disabled = true;
+    help.textContent = remote ? "Consultando formulae.brew.sh…" : "Verificando neste dispositivo…";
+    try {
+      const info = await request(remote ? "audio-update-check" : "audio-check");
+      online.hidden = !info.homebrew;
+      const summary = info.blocked ? "Aquisição indisponível" : info.issues.length ? "Verifique as ferramentas" : "Ferramentas prontas";
+      report.replaceChildren(node("strong", summary),
+        node("div", "yt-dlp " + (info.version || "—") + " · Testado com " + info.testedRelease),
+        node("div", (info.runtime === "node" ? "Node " : "Deno ") + (info.js || "—") +
+          " · EJS " + (info.ejs || "—") + " · FFmpeg " + (info.ffmpeg || "—") + (info.mp3 ? " · MP3 ✓" : "")));
+      for (const issue of info.issues) report.append(node("div", issue));
+      showRelease(info);
+      help.textContent = info.homebrew
+        ? "A consulta acessa formulae.brew.sh. Para atualizar no Terminal, use"
+        : "Para atualizar as ferramentas, atualize o aplicativo pelo Flatpak.";
+      if (info.homebrew) help.append(node("code", info.version ? "brew upgrade --formula yt-dlp" : "brew install yt-dlp"));
+    } catch (error) {
+      if (!remote) report.replaceChildren();
+      else if (report.firstChild) {
+        // Keep the local inventory and label the previous lookup as historical.
+        report.querySelector("[data-release]")?.remove();
+        showRelease({ homebrew: true });
+      }
+      help.textContent = String(error.message || error).replace(/^Error invoking remote method 'home:request': Error:\s*/i, "");
+    } finally {
+      local.disabled = online.disabled = false;
+    }
+  }
+  panel.ontoggle = () => { if (panel.open) void refresh(false); };
+  local.onclick = () => refresh(false);
+  online.onclick = () => refresh(true);
+}
+
 export function libraryPanel(open, report, discuss) {
+  audioDiagnostics();
   const panel = $("home-library"),
     results = $("home-results"),
     status = $("home-status"),

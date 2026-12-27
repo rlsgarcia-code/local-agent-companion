@@ -6,6 +6,7 @@ import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion
 import { ConsentDeclined, MissingInputError, MediaLibrary, overlaps, type Queue } from "./media-library";
 import { AcquisitionError, downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
 import { BrowserBusyError, TransientReadError, MediaBrowser } from "./media-browser";
+import { checkHomebrew, inspectAudio, releaseNumber } from "./media-diagnostics";
 import { playerWindow } from "./player-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
@@ -200,6 +201,19 @@ export async function initHome(
     };
     const id = String(args.id ?? "");
     switch (operation) {
+      case "audio-check": {
+        const local = await inspectAudio();
+        fresh();
+        return local;
+      }
+      case "audio-update-check": {
+        if (process.platform !== "darwin") throw Error("Atualize o aplicativo pelo Flatpak.");
+        const local = await inspectAudio();
+        fresh();
+        const stable = await checkHomebrew(store.mediaPolicy().webResearch.allowedDomains);
+        fresh();
+        return { ...local, stable, update: local.version && releaseNumber(local.version)! < releaseNumber(stable)! };
+      }
       case "detach":
         return deck.open();
       case "control-result":

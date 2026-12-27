@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync } from "node:fs";
+import { audioEnvironment, audioPrograms, inspectAudio } from "./media-diagnostics";
+import { createWriteStream } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
@@ -10,7 +11,7 @@ const reasons = {
   restricted: "A fonte exige acesso ou restringiu a transferência. Nenhuma cópia foi salva.",
   unavailable: "A fonte ou o formato de áudio solicitado não está disponível publicamente.",
   transport: "Ocorreu uma falha de conexão durante a transferência. Nenhum áudio foi salvo.",
-  dependency: "Confira a instalação do yt-dlp, do runtime JavaScript e do FFmpeg.",
+  dependency: "Confira yt-dlp, JavaScript e FFmpeg em Biblioteca → Diagnóstico de áudio.",
   limit: "O áudio excede os limites de uma hora ou 128 MiB.",
   conversion: "O FFmpeg não conseguiu converter o áudio.",
   unknown: "O yt-dlp não retornou áudio utilizável. A causa não foi identificada.",
@@ -32,7 +33,9 @@ const restrictions = {
 export class AcquisitionError extends Error {
   constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions) {
     super(code === "restricted" && restriction
-      ? restrictions[restriction] + " Nenhuma cópia foi salva. Se você já tem o arquivo autorizado, use Biblioteca → Importar."
+      ? restrictions[restriction] + " Nenhuma cópia foi salva."
+        + (restriction === "forbidden" ? " Confira a versão em Biblioteca → Diagnóstico de áudio." : "")
+        + " Se você já tem o arquivo autorizado, use Biblioteca → Importar."
       : reasons[code]);
   }
 }
@@ -68,17 +71,6 @@ export function requireAudioConsent(answer: { response: number; checkboxChecked:
   if (answer.checkboxChecked !== true) throw Error("O direito de guardar o áudio não foi confirmado. Nenhuma cópia foi feita.");
 }
 
-// Only the host chooses programs and arguments. Never inherit a project PATH,
-// browser session, proxy credentials, plugin, config or shell command.
-function programs() {
-  if (process.platform === "linux" && process.env.FLATPAK_ID) {
-    return { downloader: "/app/bin/yt-dlp", ffmpeg: "/usr/bin/ffmpeg",
-      js: "node:/app/lib/companion/resources/companion-engine/node" };
-  }
-  const dir = process.arch === "arm64" ? "/opt/homebrew/bin" : "/usr/local/bin";
-  return { downloader: dir + "/yt-dlp", ffmpeg: dir + "/ffmpeg", js: "deno:" + dir + "/deno" };
-}
-
 export function downloadArgs(id: string, runtime: string) {
   return ["--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist",
     "--no-remote-components", "--no-js-runtimes", "--js-runtimes", runtime,
@@ -94,8 +86,7 @@ async function run(bin: string, args: string[], cwd: string, output: string, sig
   signal.throwIfAborted();
   const proc = spawn(bin, args, {
     cwd, shell: false, detached: true, stdio: ["ignore", "pipe", "pipe"],
-    env: { PATH: "/usr/bin:/bin:/app/bin:/opt/homebrew/bin:/usr/local/bin", HOME: cwd, TMPDIR: cwd,
-      LANG: "en_US.UTF-8", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1" },
+    env: audioEnvironment(cwd),
   });
   // Kill the private group, including a JS runtime started by yt-dlp.
   const cancel = () => {
@@ -159,11 +150,13 @@ export async function stageTransfer(signal: AbortSignal, attempt: () => Promise<
 
 // The private directory is owned and removed by the caller, including on failure.
 export async function downloadAudio(id: string, dir: string, signal: AbortSignal, progress: (text: string) => void) {
-  const { downloader, ffmpeg, js } = programs();
-  for (const file of [downloader, ffmpeg, js.slice(js.indexOf(":")+1)]) {
-    if (!existsSync(file)) throw new AcquisitionError("dependency");
-  }
-  progress("Obtendo áudio autorizado…");
+  signal.throwIfAborted();
+  const { downloader, ffmpeg, js } = audioPrograms();
+  progress("Verificando ferramentas de áudio…");
+  const check = await inspectAudio();
+  signal.throwIfAborted();
+  if (check.blocked) throw new AcquisitionError("dependency");
+  progress("Obtendo áudio autorizado… · yt-dlp " + (check.version ?? "sem versão identificada"));
   const raw = path.join(dir, "input");
   const args = downloadArgs(id, js);
   await stageTransfer(signal, () => run(downloader, args, dir, raw, signal, progress, true), async () => {

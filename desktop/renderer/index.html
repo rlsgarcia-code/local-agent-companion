@@ -232,6 +232,14 @@
               <label><input id="home-folder" type="checkbox"> Selecionar pasta inteira</label>
               <small>O YouTube abre em uma janela isolada. A busca guarda apenas os links que você selecionar.</small>
             </details>
+            <details id="audio-diagnostics"><summary>Diagnóstico de áudio</summary>
+              <div id="audio-report" aria-live="polite"></div>
+              <div class="home-row">
+                <button id="audio-check">Verificar de novo</button>
+                <button id="audio-update-check" hidden>Consultar Homebrew ↗</button>
+              </div>
+              <small id="audio-help"></small>
+            </details>
             <form id="home-search" class="home-row"><select id="home-source" aria-label="Fonte"><option value="library">Acervo</option><option value="youtube">YouTube</option></select><input id="home-query" type="search" placeholder="Buscar mídia" maxlength="240" aria-label="Buscar mídia"><button>Buscar</button></form>
             <div class="home-row"><select id="home-list" aria-label="Coleção"><option value="">Todas as mídias</option></select><button id="home-queue">Fila</button></div>
             <div id="home-selected" class="home-row hidden"><button id="home-discuss">Conversar sobre a seleção</button><button id="home-save">Guardar</button><button id="home-add">Adicionar à coleção</button><button id="home-enqueue">＋ Fila</button></div>

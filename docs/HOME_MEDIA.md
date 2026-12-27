@@ -71,6 +71,25 @@ No macOS, o adaptador procura yt-dlp, FFmpeg com libmp3lame e Deno em
 Alien usa /app/bin/yt-dlp, o Node do motor e o FFmpeg do runtime. O adaptador
 não instala ferramentas nem executa um comando sugerido pelo agente.
 
+### Diagnóstico de áudio
+
+Em **Biblioteca → Diagnóstico de áudio**, confira a versão instalada do yt-dlp,
+o runtime reconhecido, EJS e o codificador MP3 do FFmpeg. A checagem também
+ocorre após o consentimento de aquisição, antes da transferência. Ela é local,
+sem URLs de mídia, e não armazena saídas brutas. A referência de teste do Mac
+é 2026.12.12. Uma versão anterior ou metadados não reconhecidos geram aviso.
+A ausência do executável, do runtime ou do codificador impede a transferência.
+Uma recusa HTTP 403 pode ocorrer mesmo com as ferramentas em dia.
+
+No Mac, **Consultar Homebrew** solicita uma vez a versão estável em
+`https://formulae.brew.sh/api/formula/yt-dlp.json`, respeitando a lista de
+domínios. Não envia consultas, arquivos, versões instaladas ou credenciais.
+A interface guarda apenas a versão pública e a data da última consulta para
+referência offline. Para aplicar uma atualização execute `brew upgrade --formula yt-dlp` no
+Terminal e clique em **Verificar de novo**. O Homebrew pode atualizar outras
+dependências da máquina. No Flatpak, use o canal de atualização do aplicativo.
+Nenhum desses controles fica disponível como ferramenta do agente.
+
 ### Abrir links da conversa
 
 O botão **Web** controla a pesquisa. O navegador tem permissão própria.
