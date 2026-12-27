@@ -54,11 +54,12 @@ Cada pesquisa pública e cada download autorizado têm escopos independentes.
 Na primeira janela de cada tipo, mantenha a opção de uma vez ou escolha
 **Até 5 nesta execução** ou **Todas nesta execução**. O limite de cinco
 inclui a ação atual. A sexta volta a pedir confirmação. A escolha cobre
-qualquer consulta ou áudio do YouTube solicitado pelo agente nessa execução.
+apenas o tipo selecionado nessa execução. Pesquisa, áudio e vídeo têm saldos
+separados. Uma autorização para áudio não permite baixar um vídeo.
 Ações manuais da Biblioteca continuam individuais.
 
 O painel **Biblioteca** mostra as permissões e o saldo do lote. **Revogar**
-volta a pedir autorização para as próximas ações dos dois tipos. Para
+volta a pedir autorização para as próximas ações dos três tipos. Para
 interromper uma transferência já iniciada, use **Cancelar download**.
 A autorização só existe na memória da janela, vinculada à execução e conversa
 na Home. Terminar, interromper, fechar a janela ou iniciar a recuperação após
@@ -75,16 +76,16 @@ selecionado. A resposta parcial lista as cópias confirmadas (até doze títulos
 e sinaliza a pendência. Restrições de acesso, recusa, cancelamento e falhas
 de causa incerta interrompem as alterações. Não há troca automática da fonte.
 
-### Baixar e ouvir áudio autorizado
+### Baixar e reproduzir mídia autorizada
 
 Na **Home**, peça ao agente padrão ou Deep que pesquise uma gravação sua,
 baixe o áudio autorizado e toque a cópia. Também é possível escolher **Baixar
-áudio** ou **Baixar e ouvir** em um resultado do YouTube ou em uma referência
+áudio**, **Baixar e ouvir** ou **Baixar vídeo** em um resultado do YouTube ou em uma referência
 guardada. Confira o título, o canal e o endereço na janela nativa. Marque a
-confirmação dos direitos sobre todos os áudios autorizados. Para uma única
-cópia clique em **Baixar áudio**. Em **Revisar**, a primeira ação passa
+confirmação dos direitos sobre as cópias do formato selecionado. Para uma única
+cópia clique em **Baixar áudio** ou **Baixar vídeo**. Em **Revisar**, a primeira ação passa
 também pela revisão. Um lote confirmado cobre as próximas revisões de
-aquisição e preserva as de reprodução, playlists e demais operações.
+aquisição daquele formato e preserva as de reprodução, playlists e demais operações.
 O campo opcional `ApprovalRequest.mediaOperation` identifica a aquisição no
 motor. Sem esse campo o desktop mantém a revisão individual. Só a caixa
 nativa marcada pelo usuário permite um lote de downloads. Pesquisar ou
@@ -94,7 +95,15 @@ Cada transferência aceita um vídeo público por vez, sem login, cookies, lista
 transmissões ao vivo ou componentes remotos de execução. O limite é de uma
 hora, 128 MiB e cinco minutos de espera. A Biblioteca mostra o progresso e
 permite cancelar. A cópia MP3 a 192 kb/s fica no acervo local desta instalação.
-Se já existe uma cópia para a mesma referência, a Biblioteca a reutiliza.
+Para vídeo, o desktop aceita uma única versão HTTPS de até 720p, em MP4 com
+H.264 e AAC juntos. O FFmpeg reempacota as duas trilhas sem recodificar.
+Se a fonte só oferecer faixas separadas, a operação pode ficar indisponível.
+Não há substituição automática por áudio. O catálogo distingue a duração
+anunciada pela fonte da duração que o player mede ao abrir a cópia.
+
+Se já existe uma cópia para a mesma referência e formato, a Biblioteca a
+reutiliza mesmo se a pesquisa expirou. A política de domínio permanece ativa.
+Áudio e vídeo da mesma fonte podem coexistir com IDs locais distintos.
 O player também pode tocar a cópia sem rede.
 
 No macOS, o adaptador procura yt-dlp, FFmpeg com libmp3lame e Deno em
@@ -102,14 +111,15 @@ No macOS, o adaptador procura yt-dlp, FFmpeg com libmp3lame e Deno em
 Alien usa /app/bin/yt-dlp, o Node do motor e o FFmpeg do runtime. O adaptador
 não instala ferramentas nem executa um comando sugerido pelo agente.
 
-### Diagnóstico de áudio
+### Diagnóstico de mídia
 
-Em **Biblioteca → Diagnóstico de áudio**, confira a versão instalada do yt-dlp,
+Em **Biblioteca → Diagnóstico de mídia**, confira a versão instalada do yt-dlp,
 o runtime reconhecido, EJS e o codificador MP3 do FFmpeg. A checagem também
 ocorre após o consentimento de aquisição, antes da transferência. Ela é local,
 sem URLs de mídia, e não armazena saídas brutas. A referência de teste do Mac
 é 2026.12.12. Uma versão anterior ou metadados não reconhecidos geram aviso.
-A ausência do executável, do runtime ou do codificador impede a transferência.
+A ausência do executável ou do runtime impede a transferência. Apenas a
+conversão de áudio exige o codificador MP3.
 Uma recusa HTTP 403 pode ocorrer mesmo com as ferramentas em dia.
 
 No Mac, **Consultar Homebrew** solicita uma vez a versão estável em
@@ -158,7 +168,7 @@ Não há migração de credenciais. Chaves antigas permanecem inativas no disco.
 - A ferramenta recall_home_context navega por overview, children, search e get.
   media_search, media_get, media_import, media_acquire, media_update,
   media_collection e media_player trabalham com IDs. media_import guarda
-  referências. media_acquire pede autorização ao desktop, obtém um MP3 e
+  referências. media_acquire pede autorização ao desktop, obtém um MP3 ou MP4 e
   devolve o itemId local. Aceita apenas um sourceId do catálogo ou da busca. Arquivos locais dependem do seletor nativo. Alterações
   exigem contrato media_effect. O modo Plano bloqueia efeitos e Revisar usa
   o fluxo de aprovação. O player confirma a ação pelo renderer.
@@ -234,12 +244,20 @@ Aceite com perfis descartáveis, busca simulada e local, falha de navegação,
 reparo regressivo, recusa, reconexão e reprodução de um arquivo local sintético.
 O par Mac e Linux usa o engine assinado 1.1.12 e o cliente 0.13.12.
 
-## Integração de aquisição de áudio
+## Integração de aquisição de mídia
 
 Base 42504bb na branch feat/home-media, blocos engine, contracts-sdk e desktop.
 O serviço anuncia desktop-authorized-audio-v1. O cliente indica authorizedAudio
 ao iniciar uma rodada com a ponte da Home conectada. Sem negociação, o agente
-não recebe a ferramenta. O modelo define os efeitos necessários na interpretação
+não recebe a ferramenta. Para vídeo também são necessários o anúncio
+`desktop-authorized-video-v1` e o campo `authorizedVideo`. O esquema de
+`media_acquire` então aceita `format` com `audio` ou `video`. Omitir o campo
+mantém o comportamento de áudio. Clientes sem negociação de vídeo recebem o
+esquema original. A revisão inclui `mediaFormat`. O recibo de vídeo precisa
+confirmar o formato, o ID de origem exato e o ID local. Uma operação iniciada
+em um formato não pode ser reenviada em outro com o mesmo ID.
+
+O modelo define os efeitos necessários na interpretação
 do pedido. Para baixar e ouvir, a revisão exige o recibo de aquisição e a
 confirmação do player para o mesmo ID. O agente lê a revisão atual da fila
 antes de enviar media_player.play. Uma busca ou referência não satisfaz o par.
@@ -427,7 +445,7 @@ A criação manual de uma lista vazia segue disponível. Adições a coleções 
 existentes exigem referências salvas e a revisão atual do destino.
 
 O contrato de retorno admite orientação opcional do host. `skip_target`
-exige uma autorização de áudio em lote ainda válida no desktop. O engine
+exige uma autorização do formato em lote ainda válida no desktop. O engine
 confere o código de falha, a mensagem de origem, os identificadores de chamada
 e os alvos distintos previamente observados (2 a 50 na mesma proposta de
 aquisições). Somente chamadas posteriores ainda não disparadas dessa proposta
@@ -469,7 +487,7 @@ ganham novas permissões. É preciso o desktop novo para salvar links na criaç�
 
 ## Lote com uma gravação fora dos limites
 
-As concessões de pesquisa e áudio são independentes. Na primeira solicitação
+As concessões de pesquisa, áudio e vídeo são independentes. Na primeira solicitação
 de cada tipo, escolha uma vez, **Até 5 nesta execução** ou **Todas nesta execução**.
 O limite de cinco inclui a primeira operação. A revisão inicial da ação e a
 decisão de substituir a fila após uma entrega parcial são separadas.

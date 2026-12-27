@@ -151,7 +151,8 @@ function audioDiagnostics() {
     try {
       const info = await request(remote ? "audio-update-check" : "audio-check");
       online.hidden = !info.homebrew;
-      const summary = info.blocked ? "Aquisição indisponível" : info.issues.length ? "Verifique as ferramentas" : "Ferramentas prontas";
+      const summary = info.blocked && info.videoBlocked ? "Aquisição indisponível" :
+        info.blocked ? "Áudio indisponível" : info.issues.length ? "Verifique as ferramentas" : "Ferramentas prontas";
       report.replaceChildren(node("strong", summary),
         node("div", "yt-dlp " + (info.version || "—") + " · Testado com " + info.testedRelease),
         node("div", (info.runtime === "node" ? "Node " : "Deno ") + (info.js || "—") +
@@ -228,12 +229,12 @@ export function libraryPanel(open, report, discuss) {
     $("home-save").hidden = source.value !== "youtube";
     $("home-add").hidden = $("home-enqueue").hidden = source.value === "youtube";
   };
-  async function acquire(item, play) {
+  async function acquire(item, play, format = "audio") {
     const expectedRevision = queue?.revision;
-    const result = await tool("media_acquire", {sourceId:item.id});
+    const result = await tool("media_acquire", {sourceId:item.id,format});
     reset();
     await load();
-    status.textContent = result.duplicate ? "Áudio já disponível no acervo." : "Áudio salvo no acervo.";
+    status.textContent = (format === "video" ? "Vídeo" : "Áudio") + (result.duplicate ? " já disponível no acervo." : " salvo no acervo.");
     if (play) await tool("media_player", {action:"play",itemIds:[result.itemId],expectedRevision});
   }
   function renderItem(item) {
@@ -254,10 +255,10 @@ export function libraryPanel(open, report, discuss) {
         [
           item.available === false
             ? "Indisponível"
-            : { copy: "Copiado", link: "Vinculado", reference: "YouTube · Link" }[item.mode],
+            : { copy: item.type === "video" ? "Vídeo local" : "Áudio local", link: "Vinculado", reference: "YouTube · Link" }[item.mode],
           item.artist,
           item.year,
-          item.duration,
+          item.duration && item.sourceId ? "Fonte · " + item.duration : item.duration,
           ...(item.tags ?? []),
           item.inferred?.length ? "Sugestão da IA" : "",
         ]
@@ -313,7 +314,8 @@ export function libraryPanel(open, report, discuss) {
     if (item.mode === "reference") {
       const download = btn("Baixar áudio", () => acquire(item, false));
       const listen = btn("Baixar e ouvir", () => acquire(item, true));
-      wrap.append(row(download, listen));
+      const video = btn("Baixar vídeo", () => acquire(item, false, "video"));
+      wrap.append(row(download, listen, video));
     }
     if (source.value !== "youtube") wrap.append(actions);
     results.append(wrap);
@@ -382,7 +384,17 @@ export function libraryPanel(open, report, discuss) {
     }
   }
   let observing = false;
+  function clock(seconds) {
+    const ticks = Math.round(seconds * 10);
+    return Math.floor(ticks / 600) + ":" + String(Math.floor(ticks / 10) % 60).padStart(2,"0") + "," + ticks % 10;
+  }
+  function updateTime() {
+    const known = loadedId && loadedId === queue?.ids[queue.index] && Number.isFinite(video.duration);
+    $("home-time").textContent = known ? clock(video.currentTime) + " / " + clock(video.duration) : "";
+  }
+  video.addEventListener("durationchange", updateTime);
   const meter = () => {
+    updateTime();
     $("home-loop").setAttribute("aria-pressed", String(video.loop));
     $("home-volume").value = String(Math.round(video.volume * 100));
     if (!observing || !queue) return;
@@ -515,11 +527,12 @@ export function libraryPanel(open, report, discuss) {
       void saveTime().catch(fail);
     }
   };
-  function renderPermissions({ search, audio }) {
+  function renderPermissions({ search, audio, video }) {
     const box = $("home-permissions");
     const parts = [];
     if (search) parts.push(search === "all" ? "Todas as pesquisas" : "Pesquisas restantes · " + search);
-    if (audio) parts.push(audio === "all" ? "Todos os downloads" : "Downloads restantes · " + audio);
+    if (audio) parts.push(audio === "all" ? "Todos os áudios" : "Áudios restantes · " + audio);
+    if (video) parts.push(video === "all" ? "Todos os vídeos" : "Vídeos restantes · " + video);
     box.querySelector("span").textContent = ["YouTube · Nesta execução", ...parts].join("\n");
     box.classList.toggle("hidden", !parts.length);
   }

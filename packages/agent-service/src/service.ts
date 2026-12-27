@@ -8,7 +8,7 @@ import { desktopResource } from "./desktop-resources";
 import { desktopReport } from "../../contracts/src/desktop";
 import { WorkMemory, roundProofs } from "./work-memory";
 import { PersonalMemory } from "./personal-memory";
-import { audioCapability, homeCapability, mediaRead, type MediaReply } from "../../contracts/src/home";
+import { audioCapability, videoCapability, homeCapability, mediaRead, type MediaReply } from "../../contracts/src/home";
 import { workMemoryMessages, workMemorySynthesis, workWithPersonal } from "../../agent-core/src/work-memory";
 import { workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "../../contracts/src/work-memory";
 import type { WorkspaceMemoryRange } from "../../contracts/src/workspace-memory";
@@ -775,7 +775,7 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
-            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1",homeCapability,audioCapability,environmentCapability] : []),
+            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability] : []),
             "installed-tool-invocation-v1",
             "installed-tool-inspection-v1",
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
@@ -1805,6 +1805,7 @@ export class AgentService {
             : undefined,
           ...(this.homeScope(reg,run.id) ? {home: {
             authorizedAudio: spec.spec.authorizedAudio === true,
+            authorizedVideo: spec.spec.authorizedVideo === true,
             context:query=>this.personal.context(this.homeScope(reg,run.id)!,query),
             recall:input=>this.personal.query(this.homeScope(reg,run.id)!,input),
             invoke:async (tool,input)=>{

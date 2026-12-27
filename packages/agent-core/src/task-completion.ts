@@ -190,6 +190,7 @@ export function createTaskCompletionMiddleware(options: {
   conversation: readonly { role: "user" | "assistant"; content: string }[];
   /** Executor-owned inventory; context for intent, never tool authority/evidence. */
   availableTools?: readonly string[];
+  authorizedVideo?: boolean;
   environment?:{id:import("../../contracts/src/desktop").EnvironmentId;intrinsicResults?:readonly string[];role:string;index:{id:string;purpose:string}[]};
   priorWork?: string;
   personalContext?:string;
@@ -245,7 +246,7 @@ export function createTaskCompletionMiddleware(options: {
   const english = options.responseLanguage === "en";
   const inspectionTools = options.workspaceInspectionTools;
   const media = options.availableTools?.includes("media_search");
-  const mediaPolicy = media ? [new SystemMessage(libraryPolicy(Boolean(options.availableTools?.includes("media_acquire")),options.environment?.id))] : [];
+  const mediaPolicy = media ? [new SystemMessage(libraryPolicy(Boolean(options.availableTools?.includes("media_acquire")),options.environment?.id,options.authorizedVideo))] : [];
   const delivery = options.deliveryContext;
   const capabilities = delivery?.effects.filter(effect =>
     options.availableTools?.includes(effect.name.split(".")[0]!)) ?? [];

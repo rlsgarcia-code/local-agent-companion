@@ -42,6 +42,8 @@ export function describeAudio(versionOutput: string, debug: string, encoders: st
   const mp3 = /^\s*A\S+\s+libmp3lame\s/m.test(encoders);
   // Missing verbose metadata alone must not disable working Flatpak or custom builds.
   const blocked = !candidate || !mp3 || !executable;
+  // Video is remuxed, so it does not depend on an MP3 encoder.
+  const videoBlocked = !candidate || !encoders.trim() || !executable;
   const issues: string[] = [];
   if (!candidate) issues.push("yt-dlp indisponível.");
   else if (!version) issues.push("Versão do yt-dlp não identificada.");
@@ -49,7 +51,7 @@ export function describeAudio(versionOutput: string, debug: string, encoders: st
   if (!executable) issues.push("Runtime JavaScript indisponível.");
   else if (!js || !ejs) issues.push("Suporte JavaScript não confirmado pelo yt-dlp.");
   if (!mp3) issues.push(encoders ? "Codificador MP3 ausente." : "FFmpeg indisponível.");
-  return { version, runtime, js, ejs, ffmpeg, mp3, blocked, issues, testedRelease,
+  return { version, runtime, js, ejs, ffmpeg, mp3, blocked, videoBlocked, issues, testedRelease,
     homebrew: process.platform === "darwin" };
 }
 

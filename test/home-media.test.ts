@@ -348,7 +348,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["video", "wrong-format", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -363,7 +363,9 @@ for (const agentRuntime of ["standard", "deep"])
       const restricted = action === "restricted-copies";
       const redirect = action === "redirect-copies";
       const copies = partial || restricted || redirect;
-      const audio = copies || action === "audio" || ranked || refusedPlay || cancelled;
+      const wrongFormat = action === "wrong-format";
+      const video = action === "video" || wrongFormat;
+      const audio = copies || video || action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
       const steps: {name:string;args:Record<string,unknown>;data:Record<string,unknown>}[] = [
@@ -373,6 +375,10 @@ for (const agentRuntime of ["standard", "deep"])
         { name: "media_player", args: { action: "play", expectedRevision: 3, itemIds: [itemId] },
           data: { revision: 4, ids: [itemId], index: 0, playing: true } },
       ];
+      if (video) {
+        steps[1]!.args.format = "video";
+        if (!wrongFormat) steps[1]!.data.format = "video";
+      }
       const ids = ["a","b","c","d"].map(suffix => "yt-0123456789" + suffix);
       if (copies) {
         steps[0]!.data.items = ids.map(id => ({id,title:"Aula "+id}));
@@ -511,7 +517,7 @@ for (const agentRuntime of ["standard", "deep"])
               calls++;
               return {generations:[{message,text:message.text}]};
             }
-            const step = cancelled && calls >= 2 ? undefined : steps[calls++];
+            const step = (cancelled || wrongFormat) && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
               content: "",
               tool_calls: [{ name: step.name, args: step.args, id: "audio" + calls, type: "tool_call" }],
@@ -627,7 +633,7 @@ for (const agentRuntime of ["standard", "deep"])
             if (audio && name === "delivery_intent_review") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect written hypothesis/);
               assert.match(JSON.stringify(messages), /media_player.play/);
-              assert.match(JSON.stringify(messages), /Baixe e toque/);
+              assert.match(JSON.stringify(messages), video ? /Baixe e reproduza o vídeo autorizado/ : /Baixe e toque/);
               assert.match(JSON.stringify(messages), /media_acquire/);
               return { outcome: "execution", objective: "Baixar e ouvir a aula", requiredEvidence: "media_effect",
                 requiredEffects: playAvailable ? ["media_acquire","media_acquire","media_acquire","media_player.play"]
@@ -719,8 +725,9 @@ for (const agentRuntime of ["standard", "deep"])
                 outputs: { report: { references: [{ operation: "media_collection.create", id: itemId }] } } }
             ] : [], createdAt: 0, updatedAt: 0 },
             ...(audio ? { authorizedAudio: true } : {}),
+            ...(video ? { authorizedVideo: true } : {}),
             request:
-              (continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : video ? "Baixe e reproduza o vídeo autorizado da minha aula." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -759,7 +766,7 @@ for (const agentRuntime of ["standard", "deep"])
           const waiting = (await api("host.poll")) as {
             id: string;
             kind: string;
-            payload: { tool: string; input: { source?:string }; mediaOperation?: string };
+            payload: { tool: string; input: { source?:string }; mediaOperation?: string; mediaFormat?: string };
           }[];
           if (batch) assert.ok(waiting.length <= 1);
           for (const w of waiting) {
@@ -771,6 +778,7 @@ for (const agentRuntime of ["standard", "deep"])
                 await api("approvals.respond",{id:w.id,value:playApproved || mismatch});
                 continue;
               }
+              if (video && approvals===1) assert.equal(w.payload.mediaFormat,"video");
               assert.equal(w.payload.mediaOperation, audio && (copies || approvals === 1) ? "media_acquire" : undefined);
               await api("approvals.respond", { id: w.id, value: redirect && approvals===2
                 ? {approved:false,guidance:"Pare após a primeira aula."}
@@ -845,7 +853,7 @@ for (const agentRuntime of ["standard", "deep"])
             });
           }
           const state = store.run(reg, run.id);
-          if ((copies || blocked || cancelled || refusedPlay || action === "decline") && state.state === "failed") break;
+          if ((copies || blocked || cancelled || wrongFormat || refusedPlay || action === "decline") && state.state === "failed") break;
           if (action === "invalid-arguments") assert.notEqual(state.state, "awaiting_reconciliation");
           assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
@@ -860,12 +868,12 @@ for (const agentRuntime of ["standard", "deep"])
         if (ranked) assert.ok(stalled);
         if (choice) { assert.equal(decisions,1); assert.equal(resolved,true); }
         assert.equal(reviewed, discovery);
-        assert.equal(approvals, mismatch ? 1 : playAvailable ? 4 : copies ? partial ? 3 : 2 : cancelled ? 1 : audio ? 2 : searching ? 0 : 1);
+        assert.equal(approvals, mismatch ? 1 : playAvailable ? 4 : copies ? partial ? 3 : 2 : cancelled || wrongFormat ? 1 : audio ? 2 : searching ? 0 : 1);
         if (batch) {
           assert.equal(queries[0],queries[1]);
           assert.equal(new Set(queries).size,10);
         }
-        assert.equal(hosts, playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(hosts, playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -922,6 +930,13 @@ for (const agentRuntime of ["standard", "deep"])
           assert.match(message.text,/confirmadas.*media_acquire/);
           assert.doesNotMatch(message.text,/Nenhuma alteração/);
           assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
+          return;
+        }
+        if (wrongFormat) {
+          assert.equal(final.state, "failed");
+          assert.equal(message.outcome,"blocked");
+          assert.equal(message.outputs?.report?.references,undefined);
+          assert.match(message.text,/não confirmou uma cópia de vídeo/);
           return;
         }
         if (cancelled) {
@@ -1271,7 +1286,7 @@ test("agent batches do not authorize manual actions or count redeliveries and ex
     }
     assert.equal(prompts, 2);
     assert.equal(manual, 2);
-    assert.deepEqual(run.snapshot(), { search:3, audio:3 });
+    assert.deepEqual(run.snapshot(), { search:3, audio:3, video:0 });
   } finally { lib.close(); }
 });
 
@@ -1316,7 +1331,7 @@ test("a failed transfer counts once in a five-item grant, preserves other receip
     }
     assert.deepEqual([searches, reviews], [1, 2]);
     assert.deepEqual(attempts, Array.from("abcde", id => "yt-0123456789" + id));
-    assert.deepEqual(run.snapshot(), { search: "all", audio: 0 });
+    assert.deepEqual(run.snapshot(), { search: "all", audio: 0, video: 0 });
     assert.deepEqual(await readdir(path.join(dir, "staging")), []);
     assert.equal((await readdir(path.join(dir, "media"))).length, 4);
     const reply = await lib.invoke("media_player", { action: "play", itemIds: ids, expectedRevision: 0 },
@@ -1324,4 +1339,58 @@ test("a failed transfer counts once in a five-item grant, preserves other receip
     assert.ok(reply.ok && lib.queue().playing);
     assert.equal(lib.queue().ids.length, 4);
   } finally { run.close(); lib.close(); }
+});
+
+test("one reference can have both formats, with independent grants, replays and local reuse after restart",async t=>{
+  const dir=await fixture(t);
+  await mkdir(path.join(dir,"media"));
+  const sourceId="yt-0123456789a";
+  const calls:string[]=[];
+  let allow=true;
+  function create() {
+    return new MediaLibrary(dir,{
+      allowed:()=>allow,
+      search:async()=>references([{href:"/watch?v=0123456789a",title:"Sinal",artist:"Laboratório"}]),
+      acquire:async(_,folder,signal,consent,format)=>{
+        calls.push(format);
+        signal.throwIfAborted();
+        const video=format==="video";
+        await writeFile(path.join(folder,video?"video.mp4":"audio.mp3"),
+          Buffer.concat([Buffer.from(video?"0000ftypisom":"ID3"),Buffer.alloc(1024)]));
+      }
+    });
+  }
+  let lib=create();
+  const copy=(id:string, format?:string)=>lib.invoke("media_acquire",{sourceId,format},id);
+  try {
+    await lib.invoke("media_search",{source:"youtube",query:"Sinal"},"search");
+    await assert.rejects(copy("bad","movie"));
+    const movie=copy("movie","video");
+    await assert.rejects(copy("movie","audio"),/andamento/);
+    const result=await movie;
+    const video=result.data as {itemId:string;format:string};
+    assert.equal(video.format,"video");
+    assert.equal((await lib.resolve(video.itemId)).mime,"video/mp4");
+    await assert.rejects(copy("movie","audio"),/incompatível/);
+    const audio=(await copy("sound")).data as {itemId:string};
+    assert.notEqual(video.itemId,audio.itemId);
+    assert.equal((await lib.resolve(audio.itemId)).mime,"audio/mpeg");
+    await assert.rejects(copy("sound","video"),/incompatível/);
+    lib.close();lib=create();
+    assert.deepEqual(await copy("movie","video"),result);
+    assert.deepEqual((await copy("another","video")).data,{...video,duplicate:true});
+    assert.deepEqual((await copy("another-sound","audio")).data,{...audio,duplicate:true});
+    assert.deepEqual(calls,["video","audio"]);
+    allow=false;
+    await assert.rejects(copy("denied","video"),/permitido/);
+    assert.deepEqual(await readdir(path.join(dir,"staging")),[]);
+  } finally {lib.close();}
+});
+
+test("video download only selects one directly multiplexed H264/AAC MP4 with the same restrictions",()=>{
+  const video=downloadArgs("yt-0123456789a","node:/app/bin/node","video");
+  const audio=downloadArgs("yt-0123456789a","node:/app/bin/node");
+  const at=video.indexOf("--format")+1;
+  assert.equal(video[at],"best[protocol=https][ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=720]");
+  assert.deepEqual(video.map((v,i)=>i===at ? audio[i] : v),audio);
 });

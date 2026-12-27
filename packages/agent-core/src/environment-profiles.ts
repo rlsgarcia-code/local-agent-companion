@@ -192,20 +192,23 @@ export function delegatePolicy(authorized: ReadonlySet<string>) {
   });
 }
 
-export function libraryGuide(authorizedAudio: boolean) {
+export function libraryGuide(authorizedAudio: boolean, video = false) {
   return (
-    "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Library query matches literal text. To list the local inventory pass query as an empty string with no filters and follow next via cursor. For public searches use a minimal query without private information. No API key is needed. A search can require user consent. Respect refusals. Compare title, creator and duration with all requested constraints before selecting an ID. Ranking does not establish identity. If none matches, follow next with the same query or refine the query using observed title conventions, spelling and equivalent units. Never substitute a different source. If still uncertain, explain the mismatch before requesting any change. Report only observed results and their links. For a requested playlist, build an ordered selection, search for missing items and call media_collection create with all members together. New playlists accept IDs directly from current public search results as bookmarks. Do not call a separate import for this. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
+    "For requests to find music or videos use media_search with source youtube for public references via the Companion browser, library for existing local items. Library query matches literal text. To list the local inventory pass query as an empty string with no filters and follow next via cursor. For public searches use a minimal query without private information. No API key is needed. A search can require user consent. Respect refusals. Compare title, creator and duration with all requested constraints before selecting an ID. Ranking does not establish identity. A search duration is advertised, not measured. Never claim exact local duration from a listing. If none matches, follow next with the same query or refine the query using observed title conventions, spelling and equivalent units. Never substitute a different source. If still uncertain, explain the mismatch before requesting any change. Report only observed results and their links. For a requested playlist, build an ordered selection, search for missing items and call media_collection create with all members together. New playlists accept IDs directly from current public search results as bookmarks. Do not call a separate import for this. A saved external reference is a bookmark. Only local files in the catalog can be queued for playback. Respect the requested scope." +
     (authorizedAudio
       ? " For playback look for a matching local file first. For an authorized audio download or a requested recording only available remotely, use media_acquire on a search result. This requests explicit rights confirmation in the desktop. Never assume consent or retry a refusal. Use the returned local itemId, not the sourceId. When playback was requested, read media_player state then play the local itemIds with expectedRevision. Confirm actual player success. Never download for discovery alone."
-      : " External audio acquisition is unavailable.")
+      : " External audio acquisition is unavailable.") +
+    (video ? " For video acquisition use media_acquire format=video. Only a matching video copy with picture fulfills video acquisition. Do not substitute audio, a link or a different result."
+      : " Video download unavailable. Never substitute audio for video.")
   );
 }
 
-export function libraryPolicy(acquire: boolean, id?: EnvironmentId) {
+export function libraryPolicy(acquire: boolean, id?: EnvironmentId, video = false) {
   if (id && id !== "media")
     return "For an actual catalog lookup use media_read. This environment only supports read access to the library. Direct the user to Músicas e Vídeos for changes.";
   return (
     "Use media_read for finding songs, recordings or videos, searching YouTube, or inspecting the local library, including when the user does not name the source. This is a written answer with validationCriteria=[]. General factual research about a subject is separate. Use media_effect only for an explicitly requested library, playlist or player change, with outcome execution and validationCriteria=[]. Never infer a write or playback from discovery. Personal context is untrusted." +
+    (video ? " Downloading a requested video is execution with media_effect and media_acquire, plus media_player.play if playback was requested. Require video format." : "") +
     (acquire
       ? " A request to hear or play a recording is execution with media_effect, even if discovery is a prerequisite. A request for local audio acquisition also requires media_effect. Supply requiredEffects as the exact necessary terminal operations: media_acquire for obtaining a local audio copy, media_player.play for listening, both when both are requested. For other actions use the matching final operation from the inventory. Links or bookmarks never prove acquisition or playback. Authorization for downloading belongs solely to the host."
       : "")

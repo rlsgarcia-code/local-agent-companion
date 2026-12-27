@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const videoCapability = "desktop-authorized-video-v1";
 export const audioCapability = "desktop-authorized-audio-v1";
 export const homeCapability = "desktop-home-v1";
 export const homeKinds = {
@@ -72,8 +73,9 @@ export const mediaTools = {
     .strict(),
   media_get: z.object({ ids: ids.min(1) }).strict(),
   media_acquire: z.object({
+    format: z.enum(["audio","video"]).optional().describe("Choose video to keep the picture and sound, audio for an audio-only copy. Omitted means audio."),
     sourceId: z.string().regex(/^yt-[A-Za-z0-9_-]{11}$/).describe("One opaque ID from media_search or a saved reference. Never a URL."),
-  }).strict().describe("Acquire one authorized audio copy directly from a public search result. This alone saves the local audio in the library and returns its playable itemId. No bookmark or separate import is needed. For several independently requested copies, first resolve all exact IDs. Propose one call per distinct ID together in one tool turn. They run serially and each needs permission. Never substitute or retry a failed target."),
+  }).strict().describe("Acquire one authorized local copy directly from a public search result. This alone saves the requested media in the library and returns its playable itemId. No bookmark or separate import is needed. For several independently requested copies, first resolve all exact IDs. Propose one call per distinct ID together in one tool turn. They run serially and each needs permission. Never substitute or retry a failed target."),
   media_import: z.object({ sourceIds: ids.min(1), mode: z.literal("reference") }).strict().describe("Create a separate link-only bookmark when explicitly requested. Never required for acquisition, library storage of a local copy or playback. Produces no local file."),
   media_update: z
     .object({
@@ -134,6 +136,7 @@ export type MediaReply = {
 };
 export type HomePort = {
   authorizedAudio?: boolean;
+  authorizedVideo?: boolean;
   context: (query: string) => string;
   recall: (input: HomeQuery) => HomePage;
   invoke: (tool: MediaTool, input: unknown) => Promise<MediaReply>;

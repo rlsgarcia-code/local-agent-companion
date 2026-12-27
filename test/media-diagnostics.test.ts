@@ -42,7 +42,7 @@ test("old or unfamiliar versions warn without blocking, missing dependencies or 
   assert.equal(describeAudio("", inventory, codecs, "deno", true).blocked, true);
   assert.equal(describeAudio(testedRelease, "", codecs, "deno", false).blocked, true);
   assert.equal(describeAudio(testedRelease, inventory, "--enable-libmp3lame", "deno", true).blocked, true);
-  assert.match(acquisitionFailure("HTTP Error 403").message, /403.*Diagnóstico de áudio/);
+  assert.match(acquisitionFailure("HTTP Error 403").message, /403.*Diagnóstico de mídia/);
   assert.equal(acquisitionFailure("HTTP Error 403").code, "restricted");
 });
 
@@ -70,4 +70,13 @@ test("update check uses only the permitted Homebrew formula and fails safely off
   }
   await assert.rejects(checkHomebrew([], async () => { throw Error("private token"); }),
     (err: Error) => !err.message.includes("private") && err.message.includes("Homebrew"));
+});
+
+test("MP4 remux requires the downloader, runtime and FFmpeg but not libmp3lame",()=>{
+  const noMp3=describeAudio(testedRelease,inventory,"ffmpeg version 8.1.2","deno",true);
+  assert.equal(noMp3.blocked,true);
+  assert.equal(noMp3.videoBlocked,false);
+  assert.equal(describeAudio(testedRelease,inventory,"","deno",true).videoBlocked,true);
+  assert.equal(describeAudio(testedRelease,inventory,codecs,"deno",false).videoBlocked,true);
+  assert.equal(describeAudio("",inventory,codecs,"deno",true).videoBlocked,true);
 });

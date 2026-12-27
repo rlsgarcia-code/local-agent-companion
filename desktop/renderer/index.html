@@ -235,7 +235,7 @@
               <label><input id="home-folder" type="checkbox"> Selecionar pasta inteira</label>
               <small>O YouTube abre em uma janela isolada. A busca guarda apenas os links que você selecionar.</small>
             </details>
-            <details id="audio-diagnostics"><summary>Diagnóstico de áudio</summary>
+            <details id="audio-diagnostics"><summary>Diagnóstico de mídia</summary>
               <div id="audio-report" aria-live="polite"></div>
               <div class="home-row">
                 <button id="audio-check">Verificar de novo</button>
@@ -252,7 +252,7 @@
           <div id="home-player" class="hidden">
             <video id="home-video" playsinline></video>
             <div class="home-row"><div id="home-now"></div><button id="home-detach" title="Destacar player">↗ Destacar</button></div>
-            <input aria-label="Posição" type="range" min="0" value="0" step="0.1" id="home-position">
+            <div class="home-row"><input aria-label="Posição" type="range" min="0" value="0" step="0.1" id="home-position"><small id="home-time" aria-label="Posição e duração da cópia local"></small></div>
             <div class="home-row">
               <button id="home-play">Reproduzir</button>
               <button id="home-next" aria-label="Avançar" title="Avançar">▶▏</button>

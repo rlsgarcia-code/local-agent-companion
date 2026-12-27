@@ -9,12 +9,12 @@ import * as path from "node:path";
 const reasons = {
   cancelled: "Download cancelado. Nenhuma cópia foi feita.",
   restricted: "A fonte exige acesso ou restringiu a transferência. Nenhuma cópia foi salva.",
-  unavailable: "A fonte ou o formato de áudio solicitado não está disponível publicamente.",
-  transport: "Ocorreu uma falha de conexão durante a transferência. Nenhum áudio foi salvo.",
-  dependency: "Confira yt-dlp, JavaScript e FFmpeg em Biblioteca → Diagnóstico de áudio.",
-  limit: "O áudio excede os limites de uma hora ou 128 MiB.",
-  conversion: "O FFmpeg não conseguiu converter o áudio.",
-  unknown: "O yt-dlp não retornou áudio utilizável. A causa não foi identificada.",
+  unavailable: "A fonte ou o formato solicitado não está disponível publicamente.",
+  transport: "Ocorreu uma falha de conexão durante a transferência. Nenhuma cópia foi salva.",
+  dependency: "Confira yt-dlp, JavaScript e FFmpeg em Biblioteca → Diagnóstico de mídia.",
+  limit: "A mídia excede os limites de uma hora ou 128 MiB.",
+  conversion: "O FFmpeg não conseguiu preparar a cópia.",
+  unknown: "O yt-dlp não retornou mídia utilizável. A causa não foi identificada.",
 } as const;
 // Keep the existing restricted policy for every denial, including rate limits.
 // Only allowlisted text crosses the desktop/engine boundary.
@@ -34,7 +34,7 @@ export class AcquisitionError extends Error {
   constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions, limitReason?: "filter") {
     super(code === "restricted" && restriction
       ? restrictions[restriction] + " Nenhuma cópia foi salva."
-        + (restriction === "forbidden" ? " Confira a versão em Biblioteca → Diagnóstico de áudio." : "")
+        + (restriction === "forbidden" ? " Confira a versão em Biblioteca → Diagnóstico de mídia." : "")
         + " Se você já tem o arquivo autorizado, use Biblioteca → Importar."
       : code === "limit" && limitReason === "filter"
         ? "O filtro exige uma gravação de até uma hora, fora de uma transmissão ao vivo. Nenhuma cópia foi salva."
@@ -73,23 +73,27 @@ export const sourceURL = (id: string) => {
   return "https://www.youtube.com/watch?v=" + id.slice(3);
 };
 
-export function requireAudioConsent(answer: { response: number; checkboxChecked: boolean }): void {
+export function requireAudioConsent(answer: { response: number; checkboxChecked: boolean }, format: "audio" | "video" = "audio"): void {
   if (answer.response !== 0) throw new AcquisitionError("cancelled");
-  if (answer.checkboxChecked !== true) throw Error("O direito de guardar o áudio não foi confirmado. Nenhuma cópia foi feita.");
+  if (answer.checkboxChecked !== true) throw Error("O direito de guardar o " + (format === "video" ? "vídeo" : "áudio") + " não foi confirmado. Nenhuma cópia foi feita.");
 }
 
-export function downloadArgs(id: string, runtime: string) {
+export type CopyFormat = "audio" | "video";
+
+export function downloadArgs(id: string, runtime: string, format: CopyFormat = "audio") {
   return ["--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist",
     "--no-remote-components", "--no-js-runtimes", "--js-runtimes", runtime,
     "--use-extractors", "youtube", "--no-progress", "--quiet",
     "--socket-timeout", "15", "--retries", "0", "--extractor-retries", "0",
     "--break-match-filters", "!is_live & duration <= " + seconds,
-    "--max-filesize", String(limit), "--format", "bestaudio[protocol=https][ext=webm]/bestaudio[protocol=https][ext=m4a]",
+    "--max-filesize", String(limit), "--format", format === "video"
+      ? "best[protocol=https][ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=720]"
+      : "bestaudio[protocol=https][ext=webm]/bestaudio[protocol=https][ext=m4a]",
     "--output", "-", "--", sourceURL(id)];
 }
 
 async function run(bin: string, args: string[], cwd: string, output: string, signal: AbortSignal,
-  progress: (value: string) => void, fetch: boolean) {
+  progress: (value: string) => void, fetch: boolean, format: CopyFormat = "audio") {
   signal.throwIfAborted();
   const proc = spawn(bin, args, {
     cwd, shell: false, detached: true, stdio: ["ignore", "pipe", "pipe"],
@@ -119,7 +123,7 @@ async function run(bin: string, args: string[], cwd: string, output: string, sig
         if (size > limit) return done(new AcquisitionError("limit"));
         if (fetch && Date.now() - last > 500) {
           last = Date.now();
-          progress("Baixando áudio · " + (size / 1048576).toFixed(1) + " MiB");
+          progress((format === "video" ? "Baixando vídeo · " : "Baixando áudio · ") + (size / 1048576).toFixed(1) + " MiB");
         }
         done(null, chunk);
       },
@@ -156,20 +160,26 @@ export async function stageTransfer(signal: AbortSignal, attempt: () => Promise<
 }
 
 // The private directory is owned and removed by the caller, including on failure.
-export async function downloadAudio(id: string, dir: string, signal: AbortSignal, progress: (text: string) => void) {
+export async function downloadMedia(id: string, dir: string, signal: AbortSignal, progress: (text: string) => void, format: CopyFormat = "audio") {
+  const video = format === "video";
   signal.throwIfAborted();
   const { downloader, ffmpeg, js } = audioPrograms();
-  progress("Verificando ferramentas de áudio…");
+  progress("Verificando ferramentas de mídia…");
   const check = await inspectAudio();
   signal.throwIfAborted();
-  if (check.blocked) throw new AcquisitionError("dependency");
-  progress("Obtendo áudio autorizado… · yt-dlp " + (check.version ?? "sem versão identificada"));
+  if (video ? check.videoBlocked : check.blocked) throw new AcquisitionError("dependency");
+  progress((video ? "Obtendo vídeo autorizado… · yt-dlp " : "Obtendo áudio autorizado… · yt-dlp ") + (check.version ?? "sem versão identificada"));
   const raw = path.join(dir, "input");
-  const args = downloadArgs(id, js);
-  await stageTransfer(signal, () => run(downloader, args, dir, raw, signal, progress, true), async () => {
+  const args = downloadArgs(id, js, format);
+  await stageTransfer(signal, () => run(downloader, args, dir, raw, signal, progress, true, format), async () => {
     await unlink(raw);
     progress("Conexão interrompida. Tentando a mesma transferência mais uma vez…");
   });
+  if (video) {
+    progress("Preparando vídeo MP4…");
+    await prepareVideo(ffmpeg, dir, signal);
+    return;
+  }
   progress("Convertendo áudio para MP3…");
   const output = path.join(dir, "audio.mp3");
   await run(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
@@ -179,3 +189,15 @@ export async function downloadAudio(id: string, dir: string, signal: AbortSignal
     dir, output, signal, progress, false);
   if ((await stat(output)).size > seconds * 24000 + 4096) throw new AcquisitionError("limit");
 }
+
+// Require both streams, drop auxiliary data and never follow external references.
+// A single multiplexed HTTPS rendition keeps both byte limits enforceable.
+export async function prepareVideo(ffmpeg: string, dir: string, signal: AbortSignal) {
+  await run(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+    "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2", "-i", path.join(dir,"input"),
+    "-map", "0:v:0", "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
+    "-sn", "-dn", "-c", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+    "-f", "mp4", "pipe:1"], dir, path.join(dir,"video.mp4"), signal, () => {}, false);
+}
+
+export const downloadAudio = downloadMedia;

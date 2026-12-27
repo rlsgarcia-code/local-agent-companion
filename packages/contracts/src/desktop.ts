@@ -34,6 +34,7 @@ export const desktopRunSpec = z
   .object({
     environment: environmentId.optional(),
     authorizedAudio: z.literal(true).optional(),
+    authorizedVideo: z.literal(true).optional(),
     capabilityProfile: z.enum(["workspace", "game-production"]).default("workspace"),
     thread: z
       .object({
@@ -451,6 +452,7 @@ export type ApprovalRequest = {
   kind: "file" | "command";
   /** Host may reuse explicit run consent only for this operation. Omitted by older engines. */
   mediaOperation?: "media_acquire";
+  mediaFormat?: "audio" | "video";
   /** Structured effect scope. Optional while protocol 1.0 engines remain supported. */
   scope?: "docker-sandbox" | "native-process" | "workspace-file" | "sensitive-file-read" | "browser-interaction" | "browser-submit" | "media-library";
   risk?: "standard" | "network" | "destructive" | "sensitive";

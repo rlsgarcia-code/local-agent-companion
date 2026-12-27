@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, realpath, lstat, chmod } from "node:fs/prom
 import * as path from "node:path";
 import { homeQuery, homeEdit, type MediaTool, type MediaReply } from "@companion/client-sdk/contracts";
 import { ConsentDeclined, MissingInputError, MediaLibrary, overlaps, type Queue } from "./media-library";
-import { AcquisitionError, downloadAudio, requireAudioConsent, sourceURL } from "./audio-acquisition";
+import { AcquisitionError, downloadMedia, requireAudioConsent, sourceURL } from "./audio-acquisition";
 import { BrowserBusyError, TransientReadError, MediaBrowser } from "./media-browser";
 import { checkHomebrew, inspectAudio, releaseNumber } from "./media-diagnostics";
 import { mediaButtons, RunMediaConsent } from "./media-consent";
@@ -52,7 +52,7 @@ export async function initHome(
     return !allowedDomains.length || allowedDomains.includes("youtube.com") || allowedDomains.includes("www.youtube.com");
   };
   let permissions: RunMediaConsent | undefined;
-  const grants = () => permissions?.active ? permissions.snapshot() : { search: 0, audio: 0 };
+  const grants = () => permissions?.active ? permissions.snapshot() : { search: 0, audio: 0, video: 0 };
   const notifyGrants = () => {
     const owner = window();
     if (owner && !owner.isDestroyed()) owner.webContents.send("home:permissions", grants());
@@ -86,7 +86,8 @@ export async function initHome(
         before.activeThreadId === current.activeThreadId && before.workspacePath === current.workspacePath &&
         (!before.webResearch.enabled || current.webResearch.enabled);
     },
-    acquire: async (source, directory, cancel, consent) => {
+    acquire: async (source, directory, cancel, consent, format) => {
+      const label = format === "video" ? "vídeo" : "áudio";
       const owner = window();
       if (!owner || importing) throw Error("Abra a biblioteca e aguarde a importação atual.");
       const before = store.mediaPolicy();
@@ -104,19 +105,19 @@ export async function initHome(
       try {
         if (!permitted() || signal.aborted) throw Error("Download indisponível.");
         const ask = () => dialog.showMessageBox(owner, {
-          type:"question", title:"Áudio autorizado", message:"Baixar uma cópia de áudio para a Home?",
+          type:"question", title:format === "video" ? "Vídeo autorizado" : "Áudio autorizado", message:"Baixar uma cópia de " + label + " para a Home?",
           detail: [source.title,source.artist,sourceURL(source.id),"",
-            "O yt-dlp acessará o YouTube sem login e salvará o áudio nesta instalação.",
-            ...(consent ? ["O limite inclui esta cópia. O lote autoriza os próximos downloads do agente sem nova revisão. Revogue na Biblioteca."] : [])].join("\n"),
-          checkboxLabel:consent ? "Tenho direito de baixar e guardar todos os áudios que estou autorizando" :
-            "Tenho direito de baixar e guardar este áudio", checkboxChecked:false,
-          buttons:mediaButtons("audio", !!consent), cancelId:1, defaultId:1, noLink:true, signal,
+            "O yt-dlp acessará o YouTube sem login e salvará o " + label + " nesta instalação.",
+            ...(consent ? ["O limite inclui esta cópia. O lote autoriza os próximos downloads de " + label + " do agente sem nova revisão. Revogue na Biblioteca."] : [])].join("\n"),
+          checkboxLabel:consent ? "Tenho direito de baixar e guardar todos os " + label + "s que estou autorizando" :
+            "Tenho direito de baixar e guardar este " + label, checkboxChecked:false,
+          buttons:mediaButtons(format, !!consent), cancelId:1, defaultId:1, noLink:true, signal,
         });
-        if (consent) await consent.authorize("audio", ask, () => !signal.aborted && permitted());
-        else requireAudioConsent(await ask());
+        if (consent) await consent.authorize(format, ask, () => !signal.aborted && permitted());
+        else requireAudioConsent(await ask(), format);
         signal.throwIfAborted();
         if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
-        await downloadAudio(source.id,directory,signal,progress);
+        await downloadMedia(source.id,directory,signal,progress,format);
         if (!permitted()) throw Error("O acesso mudou. Download cancelado.");
       } catch (error) {
         if (signal.aborted) throw Error(cancel.aborted || consent?.signal.aborted ? "Download cancelado." : "Tempo limite do download excedido.");
@@ -192,7 +193,7 @@ export async function initHome(
           e instanceof MissingInputError ? {code:"invalid_input" as const, recovery:"refresh_inputs" as const} :
           e instanceof ConsentDeclined ? {code:"cancelled" as const} :
           e instanceof AcquisitionError ? {code:e.code,
-            ...(p.tool === "media_acquire" && consent?.canSkipTarget(e.code)
+            ...(p.tool === "media_acquire" && consent?.canSkipTarget(e.code, (p.input as {format?:"audio"|"video"}).format)
               ? {recovery:"skip_target" as const}
               : ["transport","unavailable","limit","dependency","conversion"].includes(e.code)
               ? {recovery:"inspect_only" as const} : {})} : {}),

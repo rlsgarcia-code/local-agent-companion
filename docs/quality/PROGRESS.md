@@ -1349,3 +1349,83 @@ faltam a prova com fontes reais pelo agente padrão e a aquisição de vídeo em
 Músicas e Vídeos. Em Jogos faltam eliminar a vitória cega em 1D, comprovar
 legibilidade em 320 px e validação autônoma em 2D e eliminar a vitória com
 um comando em 3D, antes da avaliação humana da qualidade de jogo.
+
+## B28 · Lote real no agente padrão e vídeo na biblioteca
+
+**Objetivo, bloco e aceite.** Branch test/environment-product-quality, base
+9b895d7. Validar a recuperação do agente padrão com o mesmo pedido da B26.
+Verificar se o ambiente de mídia consegue pesquisar, guardar e reproduzir vídeo
+com imagem e som e se uma nova solicitação reutiliza a cópia após reiniciar.
+Blocos companion-macos, engine e contracts-sdk. Perfis Electron isolados,
+Home inicial vazia, modelo gpt-6.2-sol e auxiliares gpt-4.1-mini-2025-04-14,
+sinais técnicos sem música. A confirmação das janelas foi automatizada no
+ensaio com lista de fontes limitada. Não houve acesso à biblioteca pessoal.
+
+| Prova | Observações reais | Resultado |
+|---|---|---|
+| Padrão, lote de áudio antes da extensão de vídeo | 40,034 s, 9 chamadas, entrada 34.485 e saída 1.558 | Resultado parcial. 2/3 salvos e tocados. Sem substituição. |
+| Padrão, aquisição de vídeo | 25,047 s, 11 chamadas, entrada 32.201 e saída 1.290 | Busca, transferência, cópia e reprodução verificadas. |
+| Novo pedido do mesmo vídeo ao reabrir | Primeira tentativa falhou na consulta após o reinício descartar os resultados temporários | Corrigido e repetido por IPC, offline, sem nova chamada paga. |
+
+**Áudio.** O padrão encontrou os três sinais por título e canal. yt-dlp
+2026.12.12 obteve 230.567 bytes do primeiro e 413.782 do terceiro. O segundo
+excedia uma hora. Saiu com código 101, sem corpo, sem repetição ou cópia.
+Uma concessão para pesquisas, uma para áudio, uma revisão inicial e uma
+decisão de fila parcial. A execução terminou com pendência (blocked), com as
+duas cópias confirmadas, o motivo e a fonte ausente. Os dois arquivos tocaram
+até o fim e a fila reabriu pausada no segundo. Em B26 o Deep entregou o mesmo
+resultado em 41,918 s. São observações individuais, sem conclusão sobre velocidade.
+
+**Vídeo.** O catálogo e o player já aceitavam vídeos importados. O caminho de
+aquisição só produzia MP3. O mesmo media_acquire aceita o formato de vídeo
+negociado e a biblioteca expõe Baixar vídeo. As permissões de pesquisa,
+áudio e vídeo são independentes, limitadas à execução e revogáveis. Clientes
+anteriores mantêm o contrato de áudio. Não há substituição por áudio quando a
+fonte não oferece MP4 compatível. Ver [formatos e permissões](../HOME_MEDIA.md).
+
+O pedido real solicitou o vídeo do sinal 880 Hz do Hertz Guy, uso offline,
+imagem e som, sem substituição. O agente recebeu um ID de origem via busca
+e devolveu dois recibos com o mesmo ID local. Houve uma transferência HTTPS
+de 190.291 bytes, MP4 local de 191.799 bytes após o reempacotamento. O player
+reproduziu 242 quadros de 640 × 360. O serviço marcou a rodada como verificada.
+
+**Falha adicional e reparo.** Com o perfil reaberto e a fila pausada, uma
+nova chamada ao adaptador para a mesma fonte exigia uma referência recente.
+O catálogo pesquisava a lista temporária antes das cópias. Agora o par
+fonte e formato é consultado primeiro, preservando política e verificação de
+identidade do arquivo. A mesma operação com outro formato é rejeitada. Um
+teste de concessão também reproduziu uma falha com formato de revisão
+desconhecido, que agora exige nova decisão. Após a correção, com HTTP e HTTPS
+do navegador bloqueados e o downloader monitorado, o desktop retornou o mesmo
+ID, zero transferências e zero confirmações. A cópia reproduziu até o fim.
+A revisão de interface identifica a duração da fonte e mostra o progresso
+medido pelo player. Validada com a mesma cópia, sem repetir a inferência.
+
+**Comparação com Codex.** scripts/qualify-media-batch.mjs e
+scripts/qualify-media-video.mjs, apenas sobre os perfis descartáveis. O
+controle usou os mesmos bytes, verificou os hashes, as faixas, o sinal PCM,
+os recibos e o estado após reiniciar. Em Chrome independente, offline, as
+faixas duraram 10,109 e 30,145 s e o vídeo 9,723 s, com os mesmos 242 quadros.
+FFprobe identificou H.264 e AAC. Reproduções silenciadas. O controle não
+repetiu a busca nem avaliou som ambiente. A fonte anuncia 11 s e 880 Hz.
+Medi 882 Hz no MP4 e no MP3, acima da tolerância de 1 Hz para calibração,
+e 1.000 Hz no outro arquivo. Eu distinguiria os dados medidos dos anunciados
+ao responder. O agente citou a duração anunciada. Depois da rodada, incluí
+essa distinção na orientação do ambiente. Falta medir a resposta a essa
+orientação em uma nova geração. Nenhuma promessa de precisão de calibração.
+
+**Escopo restante.** A aquisição de vídeo real foi demonstrada no padrão com
+uma fonte que oferece imagem e áudio juntos. Falta a prova externa com Deep,
+incluindo lote de vídeos, fonte incompatível, interrupção e recuperação.
+A versão restringe o vídeo a MP4 combinado H.264/AAC de até 720p. Preserva
+os limites de tempo e tamanho e recusa a necessidade de autenticação. Não
+há comprovação de compatibilidade com todas as fontes ou com o Flatpak.
+Mantidos os critérios de jogos e aplicativos de B27. Sem instalação,
+publicação, atualização do Alien ou mudança de dados pessoais.
+
+**Regressão B28.** Tipos, build, teste de roteamento LiteLLM e 1.113 testes
+aprovados (1.070 principais, 42 de repositório e um de navegador separado).
+Depois acrescentei quatro casos de integração com provedor e host simulados.
+Para cada agente, o recibo de vídeo correto permite a reprodução e o recibo
+incompatível bloqueia a entrega sem referência confirmada. A suíte focada
+final passou em 111/111, incluindo esses quatro casos. As contagens se sobrepõem.

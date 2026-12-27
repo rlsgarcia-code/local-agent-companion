@@ -57,7 +57,7 @@ test("revocation invalidates outstanding dialogs and grants, closing a run abort
     run.revoke();
     return choose(3)();
   }, yes), /encerrada/);
-  assert.deepEqual(run.snapshot(), { search:0, audio:0 });
+  assert.deepEqual(run.snapshot(), { search:0, audio:0, video:0 });
   await run.authorize("audio", choose(3), yes);
   active = false;
   assert.equal(run.coversReview(approval), false);
@@ -84,4 +84,30 @@ test("only known item failures within a live audio grant can leave other targets
   await run.authorize("audio", choose(3), yes);
   run.close();
   assert.equal(run.canSkipTarget("unavailable"), false);
+});
+
+test("video and audio grants cannot authorize each other, reviews or recovery", async () => {
+  const run = new RunMediaConsent(yes, () => {});
+  const video = {...approval,mediaFormat:"video" as const};
+  await run.authorize("audio",choose(3),yes);
+  assert.equal(run.coversReview(video),false);
+  assert.equal(run.canSkipTarget("limit","video"),false);
+  assert.equal(run.coversReview({...approval,mediaFormat:"unknown" as never}),false);
+  assert.equal(mediaButtons("video",true)[0],"Baixar vídeo");
+  for (const response of [0,2,3]) await assert.rejects(run.authorize("video",choose(response,false),yes),/vídeo/);
+  await run.authorize("video",choose(2),yes);
+  assert.equal(run.coversReview(video),true);
+  for (let remaining=3;remaining>=0;remaining--) {
+    await run.authorize("video",noPrompt,yes);
+    assert.equal(run.snapshot().video,remaining);
+    assert.equal(run.snapshot().audio,"all");
+  }
+  assert.equal(run.coversReview(video),false);
+  run.revoke();
+  await run.authorize("video",choose(3),yes);
+  assert.equal(run.coversReview(approval),false);
+  assert.equal(run.canSkipTarget("limit"),false);
+  run.close();
+  assert.equal(run.coversReview(video),false);
+  assert.equal(run.canSkipTarget("limit","video"),false);
 });

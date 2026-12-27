@@ -6,7 +6,7 @@ import { COMPANION_RELEASE_PUBLIC_KEY, ensureEngine } from "@companion/client-sd
 import {
   AgentError,
   DEFAULT_WEB_RESEARCH_CONFIGURATION,
-  audioCapability, homeCapability, type HomeQuery, type HomeEdit, type MediaReply,
+  audioCapability, videoCapability, homeCapability, type HomeQuery, type HomeEdit, type MediaReply,
   engineCapabilities,
   errors,
   terminalStates,
@@ -107,6 +107,7 @@ export class OllamaDesktopRuntime {
   ) {}
   private homeSecret?:string;
   private environmentClients = new WeakSet<AgentClient>();
+  private videoClients = new WeakSet<AgentClient>();
   private audioClients = new WeakSet<AgentClient>();
   mediaHost?: (payload:unknown, id:string, consent?:RunMediaConsent)=>Promise<MediaReply>;
   createMediaConsent?: (threadId: string) => RunMediaConsent | undefined;
@@ -191,6 +192,7 @@ export class OllamaDesktopRuntime {
   private async assertSdkCompatibility(client: AgentClient): Promise<EngineInfo> {
     const info = await client.engineInfo();
     if (new Set<string>(info.capabilities).has("environments-v1")) this.environmentClients.add(client);
+    if (new Set<string>(info.capabilities).has(videoCapability)) this.videoClients.add(client);
     if (new Set<string>(info.capabilities).has(audioCapability)) this.audioClients.add(client);
     if (this.homeSecret && new Set<string>(info.capabilities).has(homeCapability)) await client.bindDesktopHome(this.homeSecret);
     const missing = engineCapabilities.filter((capability) => !info.capabilities.includes(capability));
@@ -465,7 +467,10 @@ export class OllamaDesktopRuntime {
           throw Error("Atualize o motor para continuar neste ambiente.");
         delete provided.environment;
       }
-      const spec = { ...provided, ...(this.mediaHost && this.audioClients.has(client) ? { authorizedAudio: true as const } : {}), workspacePath: client.options.credential.registration.workspace };
+      const spec = { ...provided,
+        ...(this.mediaHost && this.audioClients.has(client) ? { authorizedAudio: true as const } : {}),
+        ...(this.mediaHost && this.videoClients.has(client) ? { authorizedVideo: true as const } : {}),
+        workspacePath: client.options.credential.registration.workspace };
       if (this.cancelRequested) throw new Error("Run cancelled before admission.");
       let run: Run | undefined;
       for (let attempt = 0; !run; attempt++) {
