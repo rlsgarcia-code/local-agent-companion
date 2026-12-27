@@ -123,7 +123,28 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .thread-item .thread-pinned { margin-right: 5px; color: var(--quiet); font-size: 8px; }
 .thread-empty { margin: 16px 12px; color: var(--quiet); font-size: 10px; }
 .sidebar svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.sidebar .workspace-button svg { color: var(--accent); }
+.sidebar .workspace-button svg, .environment-switcher svg { color: var(--accent); }
+.environment-switcher { display: grid; gap: 2px; margin: 0 12px 10px; }
+.environment-switcher .eyebrow { margin: 0 8px 5px; }
+.environment-switcher button {
+  display: flex; align-items: center; gap: 10px; padding: 0 9px; height: 36px;
+  font-size: 13px; font-weight: 500; cursor: pointer; color: var(--text);
+  border: 0; border-radius: 9px; background: transparent;
+}
+.environment-switcher button:hover:enabled { background: var(--hover-fill); }
+.environment-switcher button[aria-pressed="true"],
+.environment-switcher button[aria-pressed="true"]:hover {
+  background: var(--accent-soft); font-weight: 600;
+}
+.environment-switcher button[aria-pressed="true"]::after {
+  content: ""; width: 6px; height: 6px; background: var(--accent); border-radius: 50%; margin-left: auto;
+}
+.environment-switcher button:disabled { opacity: .45; cursor: default; }
+.sidebar-collapsed .environment-switcher { margin: 0 auto; gap: 4px; }
+.sidebar-collapsed .environment-switcher button { position: relative; justify-content: center; width: 42px; height: 42px; }
+.sidebar-collapsed .environment-switcher button[aria-pressed="true"]::after {
+  position: absolute; left: 0; width: 3px; height: 16px; border-radius: 3px;
+}
 .sidebar-label { min-width: 0; }
 .sidebar-collapsed .brand { padding-inline: 0; justify-content: center; }
 .sidebar-collapsed :is(.brand-copy, .sidebar-collapse, .thread-search, .thread-list, .history-shortcut,
@@ -820,3 +841,13 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 #environment:focus-visible { outline:2px solid var(--accent); border-radius:5px; }
 #environment-run { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); font-size:10px; }
 #home-selected { flex-wrap:wrap; }
+
+@media (max-height: 760px) {
+  .sidebar .brand { padding-bottom: 12px; }
+  .sidebar .new-thread { margin-bottom: 9px; }
+  .sidebar .sidebar-footer { padding-block: 6px; }
+  .sidebar .sidebar-footer .workspace-button { height: 34px; }
+  .sidebar-collapsed .environment-switcher button { height: 36px; }
+  .sidebar-collapsed #home-mini { gap: 1px; padding-bottom: 5px; margin-bottom: 5px; }
+  .sidebar-collapsed .ollama-status { padding-block: 6px; }
+}

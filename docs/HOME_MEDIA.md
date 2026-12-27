@@ -18,6 +18,11 @@ O desktop abre a Home quando não há pasta selecionada. O seletor de pasta
 continua disponível e o botão Home retorna da pasta ao espaço pessoal. Cada
 pasta conserva as próprias conversas, leituras e memória de trabalho.
 
+Abaixo de **Nova conversa**, escolha o ambiente pelo ícone de balão
+(Assistente), controle (Game Design) ou tela com ▶ (Músicas e Vídeos).
+O destaque azul identifica o ambiente da conversa. A opção de mídia também
+abre a biblioteca. Use o cubo no rodapé para abrir o Game Studio.
+
 Abra **Memória → Pessoal** para navegar por Preferências, Interesses e
 Conhecimentos adquiridos. Cada tema abre registros que podem ser fixados,
 corrigidos ou excluídos. A busca e as sínteses dos pais consultam os registros

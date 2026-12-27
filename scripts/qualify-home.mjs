@@ -238,6 +238,12 @@ try {
   await page.waitForFunction(() => document.querySelector("#workspace-label").textContent === "project");
   assert.equal((await page.evaluate(() => window.companion.snapshot())).threads[0].id, "project");
   assert.match(await page.locator("#mini-open").innerText(), /Luz de inverno/);
+  await page.waitForSelector('#environment-assistant[aria-pressed="true"]');
+  await page.click("#environment-game");
+  await page.waitForSelector('#environment-game[aria-pressed="true"]');
+  assert.equal(await page.inputValue("#environment"), "game-design");
+  await page.selectOption("#environment", "assistant");
+  await page.waitForSelector('#environment-assistant[aria-pressed="true"]');
   // With a queue and project active the compact rail must still expose all actions.
   await page.click("#context-close");
   if ((await page.getAttribute("#execution-toggle", "aria-expanded")) !== "true")
@@ -250,7 +256,8 @@ try {
     await page.click("#sidebar-collapse");
     await page.waitForFunction(() => document.querySelector(".sidebar").offsetWidth < 100);
     await page.locator(".sidebar").screenshot({ path: ".cache/sidebar-" + theme + ".png", scale: "css", animations: "disabled" });
-    const ids = ["new-thread", "open-game-studio", "mini-open", "mini-play", "mini-next", "mini-detach",
+    const ids = ["new-thread", "environment-assistant", "environment-game", "environment-media",
+      "open-game-studio", "mini-open", "mini-play", "mini-next", "mini-detach",
       "select-home", "workspace-button", "workspace-files-shortcut"];
     const layout = await page.evaluate(ids => {
       const rail = document.querySelector(".sidebar");
@@ -273,6 +280,15 @@ try {
     assert.equal(layout.fits, true);
     assert.equal(layout.labels, 0);
     assert.deepEqual(ids.filter((_, i) => !layout.buttons[i]), []);
+    await page.focus("#environment-media");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('#environment-media[aria-pressed="true"]');
+    await page.waitForSelector("#home-library");
+    assert.equal(await page.inputValue("#environment"), "media");
+    assert.equal(await page.locator('.environment-switcher [aria-pressed="true"]').count(), 1);
+    await page.click("#context-close");
+    await page.click("#environment-assistant");
+    await page.waitForSelector('#environment-assistant[aria-pressed="true"]');
     assert.ok(await page.locator("#sidebar-reveal").isVisible());
     await page.click("#sidebar-reveal");
     await page.waitForSelector("#thread-list");
@@ -296,9 +312,15 @@ try {
   await second.waitForFunction(() => document.querySelector("#track").textContent.startsWith("04"));
   await second.click("#play");
   await second.waitForSelector("body.playing");
+  await page.click("#environment-game");
+  await page.waitForSelector('#environment-game[aria-pressed="true"]');
   await page.click("#select-home");
   await page.waitForFunction(() => document.querySelector("#workspace-label").textContent === "Home");
   assert.equal((await page.evaluate(() => window.companion.snapshot())).activeThreadId, state.activeThreadId);
+  await page.waitForSelector('#environment-assistant[aria-pressed="true"]');
+  await page.click("#workspace-button");
+  await page.waitForSelector('#environment-game[aria-pressed="true"]');
+  assert.equal((await page.evaluate(() => window.companion.snapshot())).activeThreadId, "project");
   await second.waitForSelector("body.playing");
   await second.click("#pause");
   await page.waitForFunction(() => document.querySelector("#home-video").paused);

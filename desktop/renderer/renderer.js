@@ -82,10 +82,17 @@ const el = Object.fromEntries([
 
 const environmentNames={"assistant":"Assistente","game-design":"Game Design",media:"Músicas e Vídeos"};
 const environmentControl=document.getElementById("environment");
+const environmentButtons = document.querySelectorAll(".environment-switcher [data-environment]");
+for (const button of environmentButtons) {
+  button.addEventListener("click", () => {
+    chooseEnvironment(button.dataset.environment).catch(error => { render(); showError(error); });
+  });
+}
+
 async function chooseEnvironment(value,items){
   const threadId=appState.snapshot.activeThreadId;
   const next=await window.companion.setEnvironment(threadId,value);
-  if(next.activeThreadId!==threadId)return;
+  if(next.activeThreadId!==threadId || appState.snapshot.activeThreadId!==threadId)return;
   appState.snapshot=next;
   render();
   if(items){
@@ -346,6 +353,12 @@ function render(conversationEffect = null) {
   environmentControl.disabled=archived||!snapshot.environmentsEnabled;
   environmentControl.options[1].disabled=!snapshot.workspacePath;
   environmentControl.options[2].disabled=!snapshot.homeWorkspace;
+  for (const button of environmentButtons) {
+    const value = button.dataset.environment;
+    const option = environmentControl.querySelector(`option[value="${value}"]`);
+    button.disabled = environmentControl.disabled || option.disabled;
+    button.setAttribute("aria-pressed", String(chosen === value));
+  }
   document.getElementById("home-discuss").hidden=!snapshot.environmentsEnabled||archived;
   const last=active?.messages.findLast(m=>m.role==="user");
   const current=last?.environment||"assistant";

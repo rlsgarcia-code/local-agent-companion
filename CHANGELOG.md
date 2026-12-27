@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.20
+
+- Switch conversation environments from the desktop sidebar, including when collapsed. Game Studio remains a separate project shortcut. Uses engine 1.1.19.
+
 ## 0.13.13
 
 - Negotiate authorized audio acquisition with the desktop host. Keep discovery, saving references, importing local audio and playback separate.
