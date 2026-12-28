@@ -45,7 +45,13 @@ await esbuild
   });
 await cp("LICENSE",path.join(output,"LICENSE"));
 await mkdir(path.join(output, "integration"), { recursive: true });
-await cp("docs/APPLICATION_ADAPTERS.md", path.join(output, "integration", "APPLICATION_ADAPTERS.md"));
+const adapterGuide = await readFile("docs/APPLICATION_ADAPTERS.md", "utf8");
+await writeFile(path.join(output, "integration", "APPLICATION_ADAPTERS.md"),
+  adapterGuide.replaceAll("../examples/application-adapter", "example"));
+const integrationGuide = await readFile("docs/APPLICATION_PROFILES.md", "utf8");
+await writeFile(path.join(output, "integration", "APPLICATION_PROFILES.md"), integrationGuide
+  .replaceAll("../examples/application-adapter/", "example/")
+  .replaceAll("[application-sdk.test.mjs](../test/application-sdk.test.mjs)", "`test/application-sdk.test.mjs` do checkout correspondente"));
 await cp("docs/application-adapter-contract.json", path.join(output, "integration", "application-adapter-contract.json"));
 await cp("examples/application-adapter", path.join(output, "integration", "example"), { recursive: true });
 await cp("packages/client-python", path.join(output, "python"), {

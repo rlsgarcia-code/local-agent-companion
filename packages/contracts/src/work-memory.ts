@@ -49,6 +49,7 @@ export type WorkMemoryNode = {
   result?: string;
   status?: "active" | "queued" | "ready" | "unavailable";
   corrected?: boolean;
+  applicationDecision?: import("./application").ApplicationDecision;
   childCount: number;
   sources: WorkMemorySource[];
 };

@@ -4,6 +4,7 @@ import { contentHash } from "../../contracts/src/identity";
 import type { WorkMemoryCorrect, WorkMemoryNode, WorkMemoryOverview, WorkMemoryPage, WorkMemoryQuery, WorkMemoryRemove } from "../../contracts/src/work-memory";
 import type { WorkMemorySynthesis } from "../../agent-core/src/work-memory";
 import { namespace } from "./security";
+import type { ApplicationDecision, DecisionWrite } from "../../contracts/src/application";
 import type { Store } from "./store";
 
 type StoredNode = Omit<WorkMemoryNode, "sources" | "childCount"> & { inbox?: true; fixedSummary?: true };
@@ -22,6 +23,10 @@ export function roundProofs(id: string, report?: DesktopReport) {
 export class WorkMemory {
   constructor(private readonly store: Store) {
     store.db.exec(`
+      CREATE TABLE IF NOT EXISTS app_decision_history (
+        namespace TEXT NOT NULL, node TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY(namespace,node,revision)
+      );
       CREATE TABLE IF NOT EXISTS work_memory_nodes (
         id TEXT PRIMARY KEY, namespace TEXT NOT NULL, parent TEXT, kind TEXT NOT NULL,
         run TEXT, thread TEXT, updated INTEGER NOT NULL, value TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
@@ -36,6 +41,70 @@ export class WorkMemory {
         title, summary, request, content='', tokenize='unicode61 remove_diacritics 2'
       );
     `);
+  }
+
+  private decisionId(scope: string, path: string[], topic: string) {
+    return contentHash({ scope, path, topic });
+  }
+
+  recordDecision(reg: Registration, input: DecisionWrite): ApplicationDecision {
+    const scope = namespace(reg);
+    const { path, topic, revision } = input;
+    const id = this.decisionId(scope, path, topic);
+    return this.store.db.transaction(() => {
+      const previous = this.row(scope, id);
+      if ((previous?.revision ?? 0) !== revision)
+        throw new AgentError(errors.conflict, "Decision changed. Refresh the current revision.");
+      if (!previous && input.decision === null)
+        throw new AgentError(errors.missing, "No decision to invalidate.");
+      const updatedAt = Date.now();
+      const front = contentHash({ scope, object: path[0] });
+      if (!this.row(scope, front)) {
+        this.put(scope, { id: front, parentId: null, kind: "front", title: path[0]!,
+          summary: "Application decisions", fixedSummary: true, revision: 1, updatedAt });
+      }
+      const round = contentHash({ scope, path });
+      if (!this.row(scope, round)) {
+        this.put(scope, { id: round, parentId: front, kind: "round", status: "ready",
+          title: path.at(-1)!, summary: path.join(" / "), revision: 1, updatedAt });
+      }
+      const entry = { ...input, id, revision: revision + 1, updatedAt };
+      this.put(scope, { id, parentId: round, kind: "direction", title: topic, applicationDecision: entry,
+        summary: entry.decision ?? "Invalidated", revision: entry.revision, updatedAt,
+        disabled: entry.decision === null, corrected: Boolean(previous) }, previous);
+      this.store.db.prepare("INSERT INTO app_decision_history VALUES (?,?,?,?)")
+        .run(scope, id, entry.revision, JSON.stringify(entry));
+      // Fail a decision that would make this focus unusable, preserving the prior revision.
+      this.decisions(reg, path);
+      return entry;
+    })();
+  }
+
+  decisionHistory(reg: Registration, path: string[], topic: string) {
+    const scope = namespace(reg);
+    const rows = this.store.db.prepare(`SELECT value FROM app_decision_history
+      WHERE namespace=? AND node=? ORDER BY revision DESC LIMIT 100`)
+      .all(scope, this.decisionId(scope, path, topic)) as NodeRow[];
+    return rows.map(row => JSON.parse(row.value) as ApplicationDecision);
+  }
+
+  decisions(reg: Registration, path: string[]) {
+    const scope = namespace(reg);
+    const selected = new Map<string, ApplicationDecision>();
+    // Ancestor paths are matched by identity, never by text or a path prefix string.
+    for (let depth = 1; depth <= path.length; depth++) {
+      const parent = contentHash({ scope, path: path.slice(0, depth) });
+      const rows = this.store.db.prepare(`SELECT value FROM work_memory_nodes
+        WHERE namespace=? AND parent=? AND kind='direction' AND deleted=0
+        AND json_extract(value,'$.disabled')=0 LIMIT 41`).all(scope, parent) as NodeRow[];
+      for (const row of rows) {
+        const rule = (JSON.parse(row.value) as StoredNode).applicationDecision!;
+        selected.set(rule.topic, rule);
+      }
+      if (selected.size > 40)
+        throw new AgentError(errors.conflict, "Too many active decisions. Narrow the authorized context.");
+    }
+    return [...selected.values()];
   }
 
   private row(scope: string, id: string): StoredNode | undefined {
@@ -96,7 +165,7 @@ export class WorkMemory {
       FROM work_memory_nodes WHERE namespace=? AND deleted=0 AND parent=? AND kind='round'
         AND json_extract(value,'$.status')='ready')
       SELECT n.value FROM rounds r JOIN work_memory_nodes n ON n.parent=r.id
-      WHERE n.namespace=? AND n.deleted=0 AND n.kind<>'procedure' AND (r.pos=1 OR n.kind='direction')
+      WHERE n.namespace=? AND n.deleted=0 AND n.kind<>'procedure' AND (n.kind<>'direction' OR coalesce(json_extract(n.value,'$.disabled'),0)=0) AND (r.pos=1 OR n.kind='direction')
       ORDER BY n.kind='direction' DESC,r.pos,n.rowid DESC LIMIT 30`).all(scope,front,scope) as NodeRow[];
     const seen = new Set<string>();
     return records.flatMap(row => {
@@ -285,7 +354,7 @@ export class WorkMemory {
   overview(reg: Registration, input: WorkMemoryQuery = {}): WorkMemoryOverview {
     const scope = namespace(reg);
     const recent = (kind: string, limit: number) => (this.store.db.prepare(`SELECT value FROM work_memory_nodes
-      WHERE namespace=? AND kind=? AND deleted=0 ORDER BY updated DESC,rowid DESC LIMIT ?`).all(scope, kind, limit) as NodeRow[])
+      WHERE namespace=? AND kind=? AND deleted=0 AND (kind<>'direction' OR coalesce(json_extract(value,'$.disabled'),0)=0) ORDER BY updated DESC,rowid DESC LIMIT ?`).all(scope, kind, limit) as NodeRow[])
       .map(row => this.project(scope, JSON.parse(row.value) as StoredNode));
     const recentDirections = recent("direction", 5);
     const direction = recentDirections[0] ?? null;

@@ -2,6 +2,12 @@
 
 ## 0.13.21
 
+### Engine and SDK 1.1.21 candidate
+- Keep companion-app requests on the exact registered standard tool set. Application writes require host approval even in execute mode. Deep, implicit game production and web research are unavailable to these profiles.
+- Add scoped, revisioned decisions and consent-bound handoffs. Ship document and task examples with the SDK and check their recovery through authenticated IPC.
+
+### Engine 1.1.20
+
 - Save confirmed playlist references atomically and report transfer failures without exposing provider diagnostics.
 - Engine 1.1.20 supports bounded recovery for partial reads, scoped execution and earlier validation of project and game artifacts.
 

@@ -27,6 +27,7 @@ import {
 } from "../../contracts/src/index";
 import { MAX_TRANSFER_BYTES, TRANSFER_CHUNK_BYTES, type Transfer } from "../../contracts/src/transfers";
 import { contentHash } from "../../contracts/src/identity";
+import type { ApplicationDecision, DecisionWrite, Handoff, HandoffOffer, HandoffResult } from "../../contracts/src/application";
 import type { WorkMemoryCorrect, WorkMemoryNode, WorkMemoryOverview, WorkMemoryPage, WorkMemoryQuery, WorkMemoryRemove } from "../../contracts/src/work-memory";
 import { gameProjectArchive, gameMutationInspection, type GameMutationInspection, type GameDocument, type GameFile, type GameProject,
   type GameRevision, type GameProjectArchive, type GameProjectSnapshot, type GameProjectEvent, type LegacyGameDesignConversion } from "../../contracts/src/games";
@@ -163,6 +164,27 @@ export class AgentClient {
   }
   editPersonalMemory(input:import("../../contracts/src/home").HomeEdit):Promise<{ok:boolean}>{
     return this.call("desktop.home.edit",input);
+  }
+  recordDecision(input: DecisionWrite): Promise<ApplicationDecision> {
+    return this.call("app.decisions.put", input);
+  }
+  decisionContext(path: string[]): Promise<ApplicationDecision[]> {
+    return this.call("app.decisions.context", { path });
+  }
+  decisionHistory(path: string[], topic: string): Promise<ApplicationDecision[]> {
+    return this.call("app.decisions.history", { path, topic });
+  }
+  offerHandoff(input: HandoffOffer): Promise<Handoff> {
+    return this.call("app.handoff.offer", input);
+  }
+  readHandoff(id: string): Promise<Handoff> {
+    return this.call("app.handoff.read", { id });
+  }
+  finishHandoff(id: string, result: HandoffResult): Promise<Handoff> {
+    return this.call("app.handoff.finish", { id, result });
+  }
+  revokeHandoff(id: string): Promise<{ revoked: true }> {
+    return this.call("app.handoff.revoke", { id });
   }
   workMemoryOverview(query: WorkMemoryQuery = {}): Promise<WorkMemoryOverview> {
     return this.call("workspace.workMemory.overview", query);

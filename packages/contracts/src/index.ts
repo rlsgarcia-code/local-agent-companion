@@ -4,12 +4,14 @@ import { modelCapabilityDeclaration } from "./model-capabilities";
 export { modelCapabilityDeclaration, modelCapabilityDeclarations, type ModelCapabilityDeclaration } from "./model-capabilities";
 import { z } from "zod";
 import versions from "./version.json";
+import { applicationFocus } from "./application";
 import { identifier } from "./schema";
 import { workspaceOptions } from "./workspace";
 import { webResearchConfiguration } from "./models";
 export { identifier } from "./schema";
 export * from "./goals";
 export * from "./memory";
+export * from "./application";
 export * from "./models";
 export * from "./execution";
 export * from "./human-input";
@@ -56,7 +58,8 @@ export const engineCapabilities = [
   "public-session-snapshots",
   "human-input-v1",
 ] as const;
-export type EngineCapability = (typeof engineCapabilities)[number];
+export const applicationCapabilities = ["app-catalog-v1", "app-decisions-v1", "app-handoff-v1"] as const;
+export type EngineCapability = (typeof engineCapabilities)[number] | (typeof applicationCapabilities)[number];
 export type EngineInfo = {
   version: string;
   protocol: string;
@@ -66,6 +69,7 @@ export type EngineInfo = {
   quiescing: boolean;
   build?: Record<string, unknown>;
   environments?: { id: import("./desktop").EnvironmentId; available: boolean; reason?: string }[];
+  application?: { clientId: string; profile: string; tools: string[]; runtime: "standard" };
   capabilities: EngineCapability[];
 };
 export const runStates = [
@@ -160,6 +164,7 @@ export const runSpec = z
     messages: z.array(message).max(2000),
     systemPrompt: z.string().max(200_000),
     tools: z.array(toolSpec).max(200),
+    applicationFocus: applicationFocus.optional(),
     goalId: identifier.optional(),
     productContext: z.record(z.string(), z.unknown()).optional(),
     workspace: workspaceOptions.optional(),

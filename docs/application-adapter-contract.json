@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "engine": "1.1.20",
+  "engine": "1.1.21",
   "protocol": "1.0",
   "applicationProduct": "companion-app",
-  "sdkArtifact": "companion-sdks-1.1.20.tar.gz",
+  "sdkArtifact": "companion-sdks-1.1.21.tar.gz",
   "publicSdkExports": [
     ".",
     "./bootstrap",
@@ -44,7 +44,14 @@
     "configureModels",
     "modelCatalog",
     "assistModel",
-    "close"
+    "close",
+    "recordDecision",
+    "decisionContext",
+    "decisionHistory",
+    "offerHandoff",
+    "readHandoff",
+    "finishHandoff",
+    "revokeHandoff"
   ],
   "requiredBrokerMethods": [
     "modelConfiguration",
@@ -65,7 +72,14 @@
     "respond_human_input",
     "wait",
     "assist_model",
-    "close"
+    "close",
+    "record_decision",
+    "decision_context",
+    "decision_history",
+    "offer_handoff",
+    "read_handoff",
+    "finish_handoff",
+    "revoke_handoff"
   ],
   "hostResponsibilities": [
     "presentation",
@@ -76,5 +90,31 @@
     "approval-ui",
     "event-projection",
     "lifecycle"
-  ]
+  ],
+  "applicationCapabilities": {
+    "app-catalog-v1": [
+      "engine.info",
+      "runs.start"
+    ],
+    "app-decisions-v1": [
+      "app.decisions.put",
+      "app.decisions.context",
+      "app.decisions.history"
+    ],
+    "app-handoff-v1": [
+      "app.handoff.offer",
+      "app.handoff.read",
+      "app.handoff.finish",
+      "app.handoff.revoke"
+    ]
+  },
+  "applicationRunPolicy": {
+    "runtime": "standard",
+    "modeForWrites": "review",
+    "projectRequiredFor": [
+      "app-decisions-v1",
+      "app-handoff-v1"
+    ],
+    "releaseCandidate": "1.1.21"
+  }
 }

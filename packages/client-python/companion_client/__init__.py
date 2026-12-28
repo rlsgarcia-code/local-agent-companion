@@ -54,6 +54,27 @@ class AgentClient:
             self.close()
             raise
 
+    def record_decision(self, change: dict) -> dict:
+        return self.call("app.decisions.put", change)
+
+    def decision_context(self, path: list[str]) -> list[dict]:
+        return self.call("app.decisions.context", {"path": path})
+
+    def decision_history(self, path: list[str], topic: str) -> list[dict]:
+        return self.call("app.decisions.history", {"path": path, "topic": topic})
+
+    def offer_handoff(self, offer: dict) -> dict:
+        return self.call("app.handoff.offer", offer)
+
+    def read_handoff(self, request_id: str) -> dict:
+        return self.call("app.handoff.read", {"id": request_id})
+
+    def finish_handoff(self, request_id: str, result: dict) -> dict:
+        return self.call("app.handoff.finish", {"id": request_id, "result": result})
+
+    def revoke_handoff(self, request_id: str) -> dict:
+        return self.call("app.handoff.revoke", {"id": request_id})
+
     def desktop_environments(self):
         """Report negotiated desktop support without granting host access."""
         info = self.call("engine.info")

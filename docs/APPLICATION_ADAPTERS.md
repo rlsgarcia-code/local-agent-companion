@@ -4,6 +4,10 @@ Este é o contrato canônico para conectar uma aplicação ao Local Agent Compan
 
 O arquivo legível por máquina [`application-adapter-contract.json`](application-adapter-contract.json) fixa a versão mínima, a identidade de produto, as capacidades obrigatórias e a superfície mínima dos SDKs. O CI compara esse arquivo ao código. Uma mudança pública que não atualizar este documento e o contrato falha no gate de repositório.
 
+## Aplicações especializadas
+
+O [mapa de suporte e aceite](APPLICATION_PROFILES.md) detalha versões, isolamento do catálogo, decisões por objeto, acompanhamento de objetivos, reconciliação e delegação. O [editor e o gestor de tarefas](../examples/application-adapter/README.md) usam a mesma inicialização e o mesmo SDK. Consulte as extensões por perfil com `engineInfo()`. Com o candidato 1.1.21 o perfil genérico usa `standard`, catálogo explícito e aprovação de toda escrita.
+
 ## O que significa integração completa
 
 Uma aplicação está completamente integrada quando:
@@ -51,7 +55,7 @@ const client = await ensureEngine({
 
 Use um `profile` estável por aplicação. `workspace` vazio cria uma experiência global daquele produto; um caminho real cria isolamento por workspace. A identidade é imutável: mudar providers, profile, workspace ou catálogo gera outra identidade registrada.
 
-`toolCatalog` é autoridade instalada, não uma sugestão de prompt. Cada ferramenta declara `name`, `description`, JSON Schema estrito, `effect` (`read`, `write` ou `external`), `host` e tipo de evidência. O `RunSpec.tools` deve ser exatamente igual ao catálogo instalado. O engine rejeita ferramentas acrescentadas ou alteradas pelo modelo ou pelo cliente.
+`toolCatalog` é autoridade instalada, não uma sugestão de prompt. Cada ferramenta declara `name`, `description`, JSON Schema estrito, `effect` (`read`, `write` ou `external`), `host` e tipo de evidência. O `RunSpec.tools` pode selecionar um subconjunto do catálogo instalado. Cada definição enviada deve coincidir integralmente com a definição instalada. O engine rejeita ferramentas acrescentadas ou alteradas pelo modelo ou pelo cliente.
 
 ## Handshake obrigatório
 
@@ -163,4 +167,4 @@ O Mac continua tendo uma responsabilidade adicional de host: guardar a chave Ope
 - [ ] Smoke test instalado com prompt somente leitura.
 - [ ] Matriz de capacidades registrada na documentação da aplicação.
 
-Comece pelo exemplo em [`examples/application-adapter`](../examples/application-adapter/README.md). Ele verifica o artefato, registra uma aplicação isolada e falha fechado quando o engine não oferece o baseline esperado.
+Comece pelo exemplo em [`examples/application-adapter`](../examples/application-adapter/README.md). A sonda verifica o artefato e o registro. Os dois programas de terminal demonstram o ciclo de trabalho com dados sintéticos.

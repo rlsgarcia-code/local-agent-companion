@@ -63,6 +63,11 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Test packaged SDK with disposable application profiles
+        run: |
+          node scripts/build-sdks.mjs
+          node --require ./test/unit-network-guard.cjs --test test/application-sdk.test.mjs
+
       - name: Verify local Chat Completions routing
         run: npm run smoke:litellm
 
