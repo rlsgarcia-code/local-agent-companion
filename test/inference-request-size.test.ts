@@ -87,3 +87,121 @@ test("OpenAI Responses v1 reserves the escaped wire call once while preserving o
     assert.equal(modelRequestReservation([item],extra),Buffer.byteLength(JSON.stringify({messages:[item]}))+DEFAULT_INFERENCE_TOKEN_RESERVATION);
   }
 });
+
+test("plain system mirrors reduce only the admission estimate and preserve standalone SDK fields", async () => {
+  const {SystemMessage, HumanMessage} = await import("@langchain/core/messages");
+  const text = 'Verifique "tudo" antes de concluir. 🌎\n'.repeat(600);
+  const message = new SystemMessage({content:[{type:"text", text}], name:"directions"});
+  const wrapped = new SystemMessage({...new SystemMessage({...message})});
+  const extra = {invocation_params:{model:"offline",max_output_tokens:80000}};
+  const reserve = (entry:unknown) => modelRequestReservation([[entry]],extra)!;
+  const raw = (entry:unknown) => Buffer.byteLength(JSON.stringify({messages:[[entry]]}))+80000;
+  const before = JSON.stringify(wrapped);
+  const projected = reserve(wrapped);
+  assert.ok(projected < raw(wrapped) - 2 * Buffer.byteLength(text));
+  assert.ok(projected >= raw(message));
+  assert.equal(JSON.stringify(wrapped),before);
+  for (const item of [
+    message, JSON.parse(before), new HumanMessage({...new HumanMessage(text)}),
+    new SystemMessage({...message, content:"changed"}),
+    new SystemMessage({...message, content:[{type:"text",text:"different"}]}),
+    new SystemMessage({...message, name:"changed"}),
+    new SystemMessage({...message, additional_kwargs:{role:"developer"}}),
+    new SystemMessage(Object.assign({...message}, {lc_kwargs:{...message.lc_kwargs, custom: text}})),
+  ]) assert.equal(reserve(item),raw(item));
+  const mirror=new SystemMessage({...message});
+  const snapshot = {...mirror, lc_kwargs: {...mirror.lc_kwargs,lc_kwargs: {...message.lc_kwargs,content:"another value"}}};
+  const changedInner=new SystemMessage(snapshot);
+  assert.equal(reserve(changedInner),raw(changedInner));
+  const rich = new SystemMessage({content:[{type:"text",text,other:"on the block"}]});
+  assert.equal(reserve(new SystemMessage({...rich})),raw(new SystemMessage({...rich})));
+  let nested = message;
+  for(let i=0;i<10;i++) nested=new SystemMessage({...nested});
+  assert.equal(reserve(nested),raw(nested));
+});
+
+for (const runtime of ["standard","deep"] as const) {
+  test(runtime+" admits a wrapped system message once and covers both official wire inputs", async () => {
+    const {SystemMessage} = await import("@langchain/core/messages");
+    const {ChatOpenAIResponses} = await import("@langchain/openai");
+    const {createAgent,createMiddleware} = await import("langchain");
+    const {createDeepAgent} = await import("deepagents");
+    for (const api of ["responses","chat"] as const) {
+      const section = 'Ação: conferir "pré-requisitos" e preservar os dados.\n'.repeat(570);
+      const label = 'Verificar o efeito antes de confirmar.';
+      const reservations:number[] = [];
+      const bodies:string[] = [];
+      const client = {model:"fixture",apiKey:"synthetic",maxRetries:0,streaming:false,
+        configuration:{baseURL:"http://127.0.0.1:1/v1",fetch:async(_url:unknown,init?:RequestInit)=>{
+          const body=String(init?.body);
+          bodies.push(body);
+          const output = api === "responses" ?
+            {id:"resp_1",object:"response",model:"fixture",status:"completed",output:[{type:"message",id:"msg_1",role:"assistant",content:[{type:"output_text",text:"ok",annotations:[]}]}]} :
+            {id:"fixture",object:"chat.completion",model:"fixture",choices:[{index:0,message:{role:"assistant",content:"ok"},finish_reason:"stop"}]};
+          return new Response(JSON.stringify(output),{headers:{"content-type":"application/json"}});
+        }}};
+      const model=api==="responses"?new ChatOpenAIResponses({...client,zdrEnabled:true}):new ChatOpenAICompletions(client);
+      const middleware=createMiddleware({name:"Instructions",wrapModelCall:(req,next)=>
+        next({...req,systemMessage:req.systemMessage.concat(new SystemMessage(label))})});
+      const options={model,tools:[],systemPrompt:section,middleware:[middleware]};
+      const graph=runtime==="deep"?createDeepAgent(options):createAgent(options);
+      const meter=new InferenceBudgetCallback({begin:async(_id,amount)=>{reservations.push(amount!)},finish:()=>{}});
+      await graph.invoke({messages:[{role:"user",content:"Proceed within scope"}]},{callbacks:[meter]});
+      assert.equal(reservations.length,1);
+      assert.equal(bodies.length,1);
+      const request=JSON.parse(bodies[0]!);
+      const input=JSON.stringify(request.input??request.messages);
+      assert.equal(input.split(JSON.stringify(section).slice(1,-1)).length,2);
+      assert.equal(input.split(label).length,2);
+      const admitted=reservations[0]!-DEFAULT_INFERENCE_TOKEN_RESERVATION;
+      assert.ok(admitted>=Buffer.byteLength(bodies[0]!));
+      assert.ok(admitted<Buffer.byteLength(bodies[0]!)+Buffer.byteLength(section));
+    }
+  });
+}
+
+
+test("a request exactly at the projected boundary can start once, a one-unit shortfall stops before fetch",async()=>{
+  const {SystemMessage} = await import("@langchain/core/messages");
+  const reg:Registration={id:"wrapped-system-meter",product:"companion-vscode",profile:"synthetic",workspace:"",providers:["ollama"],hostTools:[]};
+  const store=new Store(":memory:");
+  try {
+    const session=store.createSession(reg,"Admission with identical instructions");
+    const spec=runSpec.parse({runtime:"standard",mode:"plan",
+      provider:{kind:"ollama",endpoint:"http://127.0.0.1:11434/v1",roles:{executor:"fixture"}},
+      messages:[{role:"user",content:"test"}],systemPrompt:"fixture",tools:[]});
+    const run=store.start(reg,session.id,"wrapped",spec).run;
+    const sample=new SystemMessage("Confirm evidence first. ".repeat(800));
+    const message=new SystemMessage({...new SystemMessage({...sample})});
+    const serialized=JSON.stringify(message);
+    let attempts=0,starts=0,reserve=0;
+    const model=new ChatOpenAICompletions({model:"fixture",apiKey:"offline",maxRetries:0,
+      configuration:{baseURL:"http://127.0.0.1:1/v1",fetch:async()=>{
+        attempts++;
+        return new Response(JSON.stringify({id:"mock",object:"chat.completion",model:"fixture",
+          choices:[{index:0,message:{role:"assistant",content:"ok"},finish_reason:"stop"}]}),
+          {headers:{"content-type":"application/json"}});
+      }}});
+    const scopes=[{kind:"namespace" as const}];
+    const capture=new InferenceBudgetCallback({begin:async(_id,amount)=>{reserve=amount!},finish:()=>{}});
+    await model.invoke([message],{callbacks:[capture]});
+    assert.ok(reserve>DEFAULT_INFERENCE_TOKEN_RESERVATION);
+    assert.ok(reserve<Buffer.byteLength(serialized)+DEFAULT_INFERENCE_TOKEN_RESERVATION);
+    const quota={callsPerBlock:2,tokensPerBlock:reserve,maxBlocks:1};
+    const meter=new InferenceBudgets(store,{namespace:quota,stage:quota,unknownTokensPerCall:DEFAULT_INFERENCE_TOKEN_RESERVATION});
+    const callback=new InferenceBudgetCallback({begin:async(id,amount)=>{
+      starts++;
+      assert.equal(amount,reserve);
+      if (meter.begin(reg,run.id,id,scopes,amount)) throw Error("Budget decision required");
+    },finish:(id)=>meter.finish(reg,run.id,id,{input:1,output:0})});
+    await model.invoke([message],{callbacks:[callback]});
+    await assert.rejects(model.invoke([message],{callbacks:[callback]}),/Budget decision required/);
+    assert.equal(starts,2);
+    assert.equal(attempts,2,"One calibration and one admitted request");
+    assert.equal(JSON.stringify(message),serialized);
+    const b=meter.snapshot(reg,scopes).budgets[0]!;
+    assert.equal(b.calls,1);
+    assert.equal(b.chargedTokens,1);
+    assert.equal(b.blocks,1);
+  }finally{store.close();}
+});

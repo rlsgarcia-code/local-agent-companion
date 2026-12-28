@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -3697,3 +3697,159 @@ ou publicação. Conferir Saldo52.json, Fila52.json, Video-controle45.json,
 Saldo-paralelo52.json, scripts/qualify-saldo-writers.mjs e os scripts de B45.
 A próxima evidência deve demonstrar se o agente consegue fechar uma tarefa nova,
 lidar com interrupções e preservar o estado com usuários concorrentes.
+
+## B53 · O que impediu a próxima chamada?
+
+**73,3% de cobertura estimada.** Code 90%, Músicas e Vídeos 80%, Game Design
+50%. A correção tira uma causa de bloqueio prematuro em todos os ambientes.
+Falta provar que o agente consegue usar essa margem para verificar, corrigir e
+responder em uma rodada nova. Mantenho a régua B41 e a nota dos produtos.
+
+### Por que havia saldo e o agente parava
+
+O agente recebe instruções do sistema, incluindo permissões, escopo e condições
+para terminar. Quando os componentes do grafo as juntam, o SDK pode guardar
+cópias do texto nos campos internos de construção de SystemMessage. A estimativa
+de reserva contava também essas cópias. O transporte enviava um só conteúdo.
+Na simulação com um prefixo de 6.600 bytes, em Farol, o tamanho da reserva da
+etapa de testes caiu de 220.699 para 203.643. O SDK formou um corpo de 124.583
+bytes nas duas execuções. A margem de saída foi 65.536. O pedido real pode ter
+outras ferramentas, fontes e instruções.
+
+A mudança na base 8225970, engine compartilhado em agent-core, restringe a
+projeção a mensagens textuais de sistema com as cópias e metadados validados
+em todas as camadas. Se conteúdo ou atributos divergirem, o cálculo guarda a
+versão inteira. O agente usa o SDK original, com a mesma autorização,
+ferramentas, histórico, controles e limite de resposta. A medição do provedor
+continua decidindo o uso efetivo após a resposta. A reserva é transitória e
+local. Uma diferença em bytes na estimativa não mede tokens poupados nem valor
+em dinheiro. Conferir docs/INFERENCE_REQUEST_RESERVATIONS.md.
+
+### Ensaios de admissão
+
+Reproduzi em ambiente isolado onze rodadas históricas com execução por modelo e duas posições de tentativa recusada.
+Conferi cada par de valores de entrada e saída salvo no histórico com os
+registros de uso e o tamanho da reserva. Mantive 113 posições de execução com
+correspondência única. Fiz três passagens com comprimentos de instrução
+adicional, 0, 6.600 e 20.400 bytes, para medir a dependência do tamanho.
+Comparei as duas versões em cada posição com o SDK apontando para transporte
+em memória e resposta fixa. Standard em B28 e Deep nas restantes. Chat
+Completions para as duas amostras de mídia e Responses nos demais casos.
+
+| Amostra | Chamadas observadas | Antes, bytes estimados de entrada | Cópias internas descontadas | Redução da estimativa |
+|---|---:|---:|---:|---:|
+| Code · Estante B48 | 14 | 1.183.231 | 194.412 | 16,4% |
+| Músicas e Vídeos · B28 e B36 | 10 | 360.349 | 135.400 | 37,6% |
+| Game Design · quatro rodadas 2D, três 3D e uma híbrida | 89 | 13.548.301 | 3.966.432 | 29,3% |
+| Total da configuração intermediária | 113 | 15.091.881 | 4.296.244 | 28,5% |
+
+Os oito históricos de jogos são Arcos B29b, B32b e B34b, Farol B40 e B51,
+Brasa B42 e B50 e Correio B43. O total soma as estimativas locais antes de
+acrescentar a margem de saída. Por exemplo, a projeção anterior de B48
+contabilizava 1.183.231 bytes em 14 entradas, incluindo repetições entre
+turnos. Os 113 pontos correspondem a decisões do executor principal.
+Excluí planejamento, classificação, subagentes, geração da pergunta de leitura,
+avaliação e memória. Os dois cortes finais de B50 e B51 não entram na tabela.
+
+Nos 345 pares (115 × 3), o corpo JSON inteiro entregue ao transporte local
+foi idêntico entre versões. Mesmo depois do ajuste o cálculo de entrada ficou
+pelo menos 268 bytes acima da serialização nos casos conferidos. Como os
+formatos de mensagem, ferramentas e opções do SDK variam, essa distância
+não constitui garantia geral. O código opera sobre a cópia da mensagem
+na estimativa. A comparação verifica que o conteúdo original segue inteiro.
+
+O ensaio é de histórico depende dos checkpoints privados preservados.
+Foi feita leitura local em modo somente leitura. Reconstruí as mensagens do
+grafo até cada posição, com recibos e estado salvo, middleware de descoberta,
+controle de encerramento e compactação de histórico do produto quando
+disponível. Os contratos de ferramentas de Code e mídia são substitutos
+inertes. A orientação, o seletor, o perfil, as ferramentas e os snapshots de
+memória podem diferir dos originais. O cenário médio repete um prefixo artificial
+de tamanho fixo. Nenhum corpo, argumento, instrução privada, credencial ou
+identificador de sessão é incluído no material de resultados.
+
+### O motor teria permitido validar a versão seguinte?
+
+Usei o motor de orçamento com banco separado em memória, bloco único de 520.000
+e consumo anterior compatível com o saldo de cada recusa. Calculei a demanda
+da tentativa seguinte pelas diferenças locais. Em Brasa acrescentei a orientação
+de B52. Em Farol apliquei também a diferença de histórico medida em B51.
+São projeções para um único pedido, mantendo as escolhas e o consumo anteriores.
+
+| Tentativa | Saldo real | Reserva recusada | Projeção B52 | B53 intermediária | Folga na simulação intermediária |
+|---|---:|---:|---:|---:|---:|
+| Brasa B50 · após diagnóstico | 276.415 | 279.863 | 280.176 | 233.342 | 43.073 |
+| Farol B51 · após recompilação | 252.467 | 267.845 | 251.851 | 234.795 | 17.672 |
+
+Nas três variantes, o serviço admitiu a estimativa nova para os dois pedidos.
+As margens projetadas variam entre 29.667 e 70.673 em Brasa e entre 4.266
+e 45.272 em Farol. O serviço admitiu a reserva exata e recusou a mesma reserva
+com o saldo uma unidade abaixo, sem aumentar o limite nem gravar nova chamada
+na recusa. Em Farol, a projeção feita em B52 já deixava 616 unidades de folga.
+Outra chamada depois dessa depende do uso efetivo informado e do contexto
+seguinte. Permanecem em aberto o reparo das duas falhas, o reteste e a entrega.
+O Codex concluiu as duas campanhas de referência. A avaliação compara os
+produtos originais sob os mesmos pedidos, com orçamentos e meios diferentes.
+
+### Jogo 3D · pausa ao perder o foco
+
+Comparei Arcos de Névoa B34b e a referência Codex preservada. Chrome offline,
+960 × 540, sem áudio, perfis descartáveis, sem modificar os jogos. O piloto
+leu o radar e usou o teclado. Interrompi na segunda etapa, com piloto e alvo na
+mesma posição, e aguardei mais de 3,4 segundos antes de devolver o foco.
+
+| Interrupção | Companion | Referência Codex |
+|---|---|---|
+| Nenhuma | Vitória, 12 comandos direcionais | Vitória, 38 comandos e 3.200 pontos |
+| Escape e retomada com Enter | Pausou e voltou com 375 pontos | Pausou e voltou com 400 pontos |
+| Foco em quadro vazio na página | Pausou e voltou com 375 | Continuou de 400 a 600. Terminou com 3.000 |
+| Foco em outra página do navegador | Pausou e voltou com 375 | Continuou de 400 a 600. Terminou com 3.000 |
+
+As quatro execuções instrumentadas tiveram um evento de saída de foco, um de
+retorno e zero mudanças de visibilidade. O primeiro teste ingênuo com a
+emulação padrão do navegador manteve o foco indicado nas duas páginas. Repeti
+com contagem de eventos e emulação forçada de foco desativada pelo protocolo
+do Chrome. Em todas as dez partidas o piloto alcançou a vitória sem erro
+JavaScript observado. Os 200 pontos a menos na referência são a diferença
+para a partida de controle dela. As escalas dos dois jogos são independentes.
+O Companion protegeu melhor o jogador nessa situação. A referência exigiu
+mais correções de rota. O teste mede um aspecto da experiência. Prosseguem
+as lacunas anteriores de legibilidade da nave, consistência do projeto salvo,
+aparelho real e avaliação humana de ritmo e áudio.
+
+### Code e Músicas e Vídeos
+
+Estante recuperou as mudanças concorrentes em B48. Na comparação de Saldo em
+B52, Companion e referência perderam um dos dois efeitos quase simultâneos.
+Na fila de B52, só a referência mostrou um alerta persistente no ponto observado.
+O Companion voltou a executar B e A depois da ação do usuário. Essas medições
+anteriores orientam a validação de entrega. Os onze históricos reprocessados medem o dimensionamento de contexto. A comparação de
+gerações do Companion com a referência anterior continua pendente para o novo
+engine em todas as áreas. O próximo ensaio pago deve exigir um efeito externo
+observável e outro dependente. Verificar o fechamento no próprio cliente,
+a ordem dos resultados, uma falha recuperável e o histórico após reabertura.
+
+### Validação e alcance
+
+Fonte no ramo test/environment-product-quality, sobre 8225970. Arquivos de
+produção em packages/agent-core/src/inference-request-size.ts e testes em
+test/inference-request-size.test.ts. Sem alteração de contrato, rota pública,
+artefato gerado, exemplos, prompts por ambiente ou runtime instalado.
+A regra opera sobre o formato da mensagem de sistema nos três ambientes.
+Os dados das comparações ficam nas evidências de qualidade.
+
+A primeira execução restrita falhou ao abrir sockets locais. Repeti no perfil
+de teste com IPC e rede local de teste. A checagem de tipos e o build passaram.
+Foram 1.131 testes principais, 42 de repositório e a coleta em navegador
+descartável, com o caso opt-in habilitado à parte. Total 1.174. Também passou o
+roteamento local. Uma verificação determinística com o serviço barrou o pedido
+uma unidade acima do saldo antes do transporte. Os testes locais não renovaram
+autorizações, não usaram crédito novo nem alteraram o provedor configurado.
+Não houve assinatura, implantação ou publicação. A próxima geração real
+depende de uma nova autorização no escopo do teste.
+
+No painel, Reserva53.json traz os tamanhos e as decisões de admissão em memória.
+Arcos53.json traz eventos e resultados. Executar os roteiros conferir-pausa53.cjs
+e conferir-foco53.cjs com o argumento Companion ou Codex, O apontando para o
+painel e Q para uma pasta de saída separada, com Chrome e playwright-core.
+Painel, capturas e evidências ficam fora do código de produção.

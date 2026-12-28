@@ -1,11 +1,42 @@
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, SystemMessage } from "@langchain/core/messages";
 import { isDeepStrictEqual } from "node:util";
 import {DEFAULT_INFERENCE_TOKEN_RESERVATION} from '../../contracts/src/inference-budget';
+
+// LangChain can rewrap a system message when joining middleware prompts.
+// Each wrapper carries a private constructor snapshot. Count the public
+// instructions once only when the snapshots agree down to the original.
+// Preserve all other fields and fall back on any unfamiliar representation.
+function systemProjection(message: SystemMessage): unknown {
+  const serialized = message.toJSON();
+  if (!("kwargs" in serialized)) return message;
+  const {content, lc_kwargs, ...fields} = serialized.kwargs;
+  const textOnly = typeof content === "string" || (Array.isArray(content) && content.length > 0 &&
+    content.every(part => part?.type === "text" && typeof part.text === "string" && Object.keys(part).length === 2));
+  if (!textOnly || !lc_kwargs || !Object.hasOwn(serialized.kwargs, "content")) return message;
+
+  let snapshot: unknown = lc_kwargs;
+  for (let depth = 0; depth < 8; depth++) {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return message;
+    const {content: copy, lc_kwargs: nested, ...metadata} = snapshot as Record<string, unknown>;
+    if (!Object.hasOwn(snapshot, "content") || !isDeepStrictEqual(copy, content)) return message;
+    if (!Object.hasOwn(snapshot, "lc_kwargs")) {
+      // The original constructor may omit optional fields, but it cannot
+      // contain data absent from the outer message.
+      if (!Object.entries(metadata).every(([key, value]) =>
+        Object.hasOwn(fields, key) && isDeepStrictEqual(fields[key], value))) return message;
+      return {...serialized, kwargs: {...fields, content}};
+    }
+    if (!isDeepStrictEqual(metadata, fields)) return message;
+    snapshot = nested;
+  }
+  return message;
+}
 
 // Responses v1 serializes tool arguments as a JSON string exactly once.
 // LangChain checkpoints can also hold two mirrors of the content. Count the
 // escaped arguments, keep every other field, and never change model input.
 function requestMessage(message: unknown): unknown {
+  if (message instanceof SystemMessage && message.type === "system") return systemProjection(message);
   if (!(message instanceof AIMessage) || message.response_metadata?.output_version !== "v1" ||
       message.response_metadata.model_provider !== "openai") return message;
   const serialized = message.toJSON();

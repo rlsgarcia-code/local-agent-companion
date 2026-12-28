@@ -137,3 +137,24 @@ Os limites de tamanho bruto e projetado valem independentemente. A mudança
 não altera o pedido enviado, histórico, checkpoints, piso de saída, limites
 instalados nem contabilização de chamadas já iniciadas. Uma recusa local
 tipada de autorização não recebe nova tentativa de transporte no desktop.
+
+### Espelhos do sistema na preparação do pedido
+
+Os grafos Standard e Deep podem criar outro SystemMessage ao combinar a
+orientação de diferentes middlewares. A representação local de cada invólucro
+pode reter a mensagem inicial em lc_kwargs, embora os SDKs instalados enviem
+um único conteúdo. Para calcular a admissão, o engine projeta apenas objetos
+SystemMessage com texto simples, inclusive blocos de tipo text sem extensões,
+quando a cadeia inteira repete o conteúdo. Os metadados internos devem coincidir
+com os do invólucro, salvo campos opcionais ausentes da origem. O envelope,
+campos públicos, ferramentas, chamadas e dados adicionais continuam na projeção.
+Qualquer discrepância, bloco enriquecido, mensagem de outro autor ou cadeia
+além das oito camadas permitidas mantém a estimativa integral.
+
+O tamanho bruto é limitado antes da projeção. O cálculo deixa intactos o
+histórico, a solicitação ao SDK, o piso e a reserva de saída. Continuam valendo
+as decisões do serviço, o consumo comunicado e a recuperação conservadora de
+uso desconhecido. test/inference-request-size.test.ts confere os grafos e os
+corpos Chat Completions e Responses no transporte simulado, campos divergentes,
+conteúdo UTF-8 e um bloco no limite exato e uma unidade abaixo. A estimativa
+continua local e depende da representação do SDK fixado.
