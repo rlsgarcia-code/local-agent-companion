@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { projectCommittedGameSources, projectGameReadHistory } from "../packages/agent-core/src/game-source-context";
 import { mkdtemp, rm } from "node:fs/promises";
 import * as path from "node:path";
@@ -1194,6 +1194,38 @@ test("matching report reads keep review focus and all quality blockers until the
   assert.equal(studioReportTurn(messages,evidence),true);
   assert.equal(JSON.stringify(messages),snapshot);
   assert.equal(studioReportTurn([...validation,...assess(),...read()],evidence),true);
+  const text = "á", file = { path:"src/a.ts",size:2,mime:"text/plain",transferId:"blob",
+    sha256:createHash("sha256").update(text).digest("hex") };
+  const source = (revision:number,patch:object={})=>batch(
+    ["code","game_read_file",{projectId:"demo",path:file.path,textPage:{revision,sha256:file.sha256}},
+      {...project,kind:"text-source-page",file,content:text,...patch}],
+    ["audit","game_quality",{projectId:"demo"},quality]);
+  const review = [...validation,...source(4),...read()];
+  assert.equal(studioReportTurn(review,evidence),false);
+  assert.equal(studioReportTurn(review,evidence,"delivery"),true);
+  for (const invalid of [source(5),source(4,{projectId:"other"}),source(4,{sourceHash:"c".repeat(64)}),
+    source(4,{file:{...file,path:"src/b.ts"}}),source(4,{file:null}),source(4,{file:{...file,sha256:"c".repeat(64)}})])
+    assert.equal(studioReportTurn([...validation,...invalid],evidence,"delivery"),false);
+  // The executor can inspect the evidence without relaxing delivery gates.
+  const profile = gameProductionProfile({catalog:[],evidence,invoke:async()=>({})},
+    {mode:"execute",compact:true,signal:new AbortController().signal,modelForRole:()=>new FakeToolCallingModel({toolCalls:[]}),readTools:[]})!;
+  const projectView = (history:Array<AIMessage|ToolMessage|HumanMessage>) => {
+    const middleware = profile.middleware[1]!;
+    type Request = Parameters<NonNullable<typeof middleware.wrapModelCall>>[0];
+    const request = {messages:history,state:{taskContract:{outcome:"game_delivery"}},
+      tools:[{name:"game_studio"},{name:"game_read_file"}],systemMessage:new SystemMessage("host")} as unknown as Request;
+    let prompt="";
+    middleware.wrapModelCall!(request,view=>{
+      assert.deepEqual(view.messages,history);
+      prompt=view.systemMessage!.text;
+      return Promise.resolve(new AIMessage(""));
+    });
+    return prompt;
+  };
+  assert.match(projectView(review),/Preserve every quality blocker/);
+  assert.ok(projectView([...review,new HumanMessage("next")]).includes(gameProductionModule.guide));
+  assert.ok(projectView([...review,...batch(["edit","game_edit_file",{},{}])]).includes(gameProductionModule.guide));
+  assert.equal(evidence().projects[0]!.ready,false);
   const bindingData = {revision:4,contentHash:project.sourceHash};
   const current = {project:{id:"demo",...bindingData},revision:{projectId:"demo",...bindingData,document},
     files:{cursor:document.files.length,total:document.files.length,hasMore:false},assetCount:document.assets.length};
@@ -1213,6 +1245,30 @@ test("matching report reads keep review focus and all quality blockers until the
   ]) assert.equal(studioReportTurn([...validation,...other,...read()],evidence),false);
   assert.equal(studioReportTurn(both,evidence),false);
   assert.equal(studioReportTurn(messages,()=>({...evidence(),approvalWasDenied:true})),false);
+});
+
+test("review indexes manuals while retaining explicit refreshes and a complete copy of duplicate instructions", () => {
+  const receipt = {id:"one",revision:2,contentHash:"e".repeat(64)};
+  const authoringGuide="author ".repeat(512);
+  const msg = (name:string,data:object) => new ToolMessage({name,tool_call_id:name,status:"success",content:JSON.stringify(data)});
+  const create=msg("game_create",{...receipt,authoringGuide,title:"keep"});
+  const snapshot=(patch:object={})=>msg("game_project",{project:receipt,authoringGuide,...patch});
+  const studio=msg("game_studio",{module:{id:"game-production"},guide:"See the identical production guide in your system instructions.",
+    capabilities:{collectors:[{id:"collector",projectGuide:"rules".repeat(400)}]}});
+  const recent=snapshot();
+  const history=[studio,create,recent,studio];
+  const before=JSON.stringify(history);
+  const view=studioHistoryAfterBuild(history,true,true);
+  assert.match(JSON.parse(String(view[0]!.content)).capabilities.collectors[0].projectGuide,/detailedGuides/);
+  assert.deepEqual(JSON.parse(String(view[1]!.content)),{...receipt,title:"keep",
+    authoringGuide:"Identical guide retained in the later game_project result for this revision."});
+  assert.equal(view[2],recent);
+  assert.equal(JSON.stringify(history),before);
+  for (const patch of [{authoringGuide:"edited"},{project:{...receipt,revision:3}},{project:{...receipt,id:"two"}},
+    {project:{...receipt,contentHash:"b".repeat(64)}},{denied:true}])
+    assert.equal(studioHistoryAfterBuild([create,snapshot(patch)],true,true)[0],create);
+  assert.equal(studioHistoryAfterBuild([create,new HumanMessage("new"),recent],true,true)[0],create);
+  assert.equal(studioHistoryAfterBuild([create,recent],true)[0],create);
 });
 
 test("Studio references only identical retained indexes within the same user turn", () => {

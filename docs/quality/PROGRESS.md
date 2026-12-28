@@ -1,4 +1,4 @@
-# Qualidade de entrega por ambiente · 27 de dezembro de 2026
+# Qualidade de entrega por ambiente · 28 de dezembro de 2026
 
 **Objetivo aceito, qualificação em andamento.** Fonte ativa local-agent-companion,
 worktrees/companion/home-media, test/environment-product-quality sobre f67387d,
@@ -17,7 +17,7 @@ a melhoria no Companion e o resultado da repetição. Conservar as limitações
 medidas. Repetir casos com defeito e conferir a transferência para novos pedidos.
 
 - **Game Design** deve criar jogos originais com qualidade de portal como Poki em
-  2D no plano frontal, 2D visto de cima e 3D. Testar também a combinação de
+  2D de vista lateral (plano frontal), 2D de vista superior e 3D. Testar a união de
   perspectivas em uma campanha. Preservar os critérios comuns de jogo abaixo.
 - **Músicas e Vídeos** deve entender a intenção, pesquisar, baixar a mídia
   autorizada, confirmar a cópia na biblioteca, reproduzir quando pedido e
@@ -34,13 +34,13 @@ identificam os ensaios históricos do protocolo v1.
 
 | Categoria | Prova exigida | Cobertura atual |
 |---|---|---|
-| 2D em plano frontal | Ler distâncias e ameaças no plano da tela, controlar posição e tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos usa câmera frontal fixa com voo horizontal e vertical. Pulso de Luz restringe o movimento a um eixo. Faltam qualificação de jogo frontal no chão, enquadramento e aceite humano. |
-| 2D visto de cima | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | Caso novo. A campanha de voo da pipa não comprova exploração de mapa. |
+| 2D de vista lateral | Correr, saltar e aterrissar em desníveis e plataformas com controle do tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos mede voo livre e Pulso de Luz mede deslocamento em um eixo. Falta testar a campanha de plataformas em vista lateral, o enquadramento e o aceite humano. |
+| 2D de vista superior | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | B40 permite terminar três ilhas com teclado e toque. Falta exigir a volta pelo mapa, melhorar a leitura dos controles e concluir a entrega autônoma. |
 | 3D | Profundidade real, câmera em perspectiva, colisões e controle legível nos três setores. | Arcos de Névoa tem evidências de campanha e lacunas de revisão e dificuldade. |
 | Híbrido | Demonstrar em uma partida uma troca jogável entre as três perspectivas. Reter progresso, controles, vida e itens e recuperar a partida após derrota. | Experimento adicional pendente. Medir coerência da mudança de câmera e da ação seguinte. |
 
 O objetivo de comparação é a qualidade da experiência entregue ao jogador.
-Nas gerações B20, B25, B34b e B39 o executor do Companion foi
+Nas gerações B20, B25, B34b, B39 e B40 o executor do Companion foi
 `gpt-6.2-sol` no Deep e o planejamento e a avaliação usaram
 `gpt-4.1-mini-2025-04-14`. O Codex escreveu as referências diretamente,
 com acesso aos critérios e possibilidade de revisão manual. A identificação
@@ -2467,3 +2467,102 @@ e do desktop, build e roteamento LiteLLM local passaram. Painel em Chrome
 offline com 172 referências, 24 imagens e 35 aberturas com repetições, sem
 erros de página ou estouro horizontal em 390 e 1.130 px. Entrega local
 de fonte para o coletor e clientes que utilizam a mesma referência web.
+
+## B40 · A campanha prova o que o jogador pediu?
+
+**Objetivo e escopo.** Em `test/environment-product-quality`, base 5bfc7ce,
+Game Design e engine compartilhado. Pedido `top` de games-v3.json. Os dois
+jogos devem permitir resolver obstáculos, desfazer, evitar dano e encontrar
+a volta ao farol. Separar êxito técnico, experiência e entrega integral.
+A meta trata vista lateral e vista superior como duas formas de 2D. Os
+casos históricos de um eixo continuam disponíveis como ensaios de entrada.
+O protocolo preserva os pedidos históricos e o campo top usado na geração.
+
+**Geração autônoma.** Ambiente isolado no Mac, Deep via serviço local, engine
+1.1.20 de desenvolvimento da B39. Uma execução de 220,372 s, solicitação
+idêntica ao campo top, resultado final `failed`. Projeto novo na revisão 3,
+build 741280b1. O agente criou, compilou e validou antes da interrupção.
+Passaram os dois controles de abertura e os quatro cenários da receita,
+com 30, 13, 27 e 10 etapas. O relatório apontava 40 pendências, entre elas
+cobertura declarada, licenças, desempenho em dispositivo e avaliação humana.
+O pedido ficou sem a resposta final. Exportamos a cópia compilada para
+inspeção, sem editar o jogo do Companion. Manifesto e identificação em
+Farol-geracao40.json. Logs e perfil de execução permanecem privados.
+
+**Comparação pelo mesmo pedido.** Codex criou uma versão independente em
+Canvas após conhecer a entrega, com ajustes manuais de rotas e controles.
+O Companion usou Phaser. A referência usa uma estrela por ilha, pedestal,
+ponte e regresso à torre de partida. A segunda introduz uma patrulha e a
+terceira exige dois encaixes. A versão do Companion tem instruções curtas
+por ilha e explica a próxima posição da sentinela. Na primeira ilha há
+um desvio do caixote, na segunda um encaixe para atravessar a água e na
+terceira é preciso esperar a patrulha. O mapa de cada ilha tem 7 × 5 casas.
+As duas primeiras terminam no cais à direita e a última no farol. O fim
+da terceira ilha atende à leitura literal de chegar à torre. A exigência
+de descobrir uma volta pelo caminho liberado ficou pouco demonstrada.
+Trazer uma estrela ao cais é a interpretação da referência para testar
+essa dimensão. A referência tem mais trajetos e pede mais ações, mas
+também exige retroceder por corredores longos. Nenhuma pontuação mede
+diretamente a diversão ou a dificuldade entre os dois jogos.
+
+**Teste de fora.** Chrome offline, ações comuns, sem escrever no estado.
+No teclado de 940 × 610 e no toque emulado de 390 × 844, cada jogo passou
+por obstáculo, desfazer, dano, derrota, nova tentativa, vitória e volta
+ao começo com pontuação zero. Os percursos incluem os erros provocados,
+pausa e menus. O Companion precisou de 57 entradas por campanha e venceu
+com 510 pontos. A referência usou 179 entradas, incluindo 24 operações de
+desfazer para repetir o encontro com a sentinela. Venceu com 1.642 pontos. Houve correções
+na rota do avaliador durante a preparação da referência. A última execução
+registra as ações em Farol40.json. A segunda e a terceira ilhas da referência
+exigiram o regresso depois da estrela. O Companion restaurou os três
+corações e 430 pontos ao desfazer o dano. A referência conservou o dano
+mesmo após desfazer. Ambas permitiram tentar de novo na ilha da derrota.
+
+Também avaliamos iniciar, pausar e continuar a 320 × 568 e 568 × 320.
+As quatro direções, pausa e desfazer tiveram centro acessível nas oito aberturas.
+A captura revela um defeito de legibilidade. Em 940 × 610, Esperar, Desfazer
+e Reiniciar excederam a largura no Companion em 9, 18 e 16 px. Em 568 × 320
+chegaram a 11, 20 e 18 px. Em 320 × 568 dois excederam a caixa. Em 390 × 844
+os rótulos couberam. A referência não apresentou esse excesso nas quatro
+telas. A medição lê os botões visíveis durante o jogo. O próximo ensaio
+deve exigir a legibilidade das instruções e validar a mecânica solicitada
+antes da conclusão. A aprovação de qualidade continua em aberto.
+Repetir com `node scripts/qualify-farol.mjs DIRETORIO_DO_PAINEL`, Chrome,
+playwright-core e as duas árvores exportadas. O ensaio guarda a sequência,
+os resultados na tela, alvos e fotos. Toque simulado e inspeção estática têm
+alcance limitado para avaliar dispositivos físicos, som e primeira impressão.
+
+**Ajuste no agente.** Na revisão de uma entrega completa, a consulta de
+qualidade e as leituras de fonte da mesma revisão mantêm a fase de revisão
+apenas quando a coleta é íntegra, as verificações passam, há entrada real
+e o serviço confirma os identificadores e o conteúdo da mesma revisão.
+O agente deve comparar evidência com pedido e explicar lacunas. O contexto
+dessa chamada abrevia instruções gerais, permite recuperar o manual do
+coletor pelo Studio e indica onde está a cópia idêntica de um guia de
+autoria quando criação e inspeção coincidem. Uma mudança de turno, edição,
+consulta fora desse escopo ou pedido expresso de guia encerra a projeção.
+Diagnóstico de falhas e edições delimitadas conservam os próprios critérios.
+O histórico persistido, os relatórios, os arquivos lidos após a validação,
+o controle de aprovação e a verificação final de entrega ficam preservados.
+
+**Orçamento.** O bloco de 520.000 registrou 14 chamadas e 252.307 tokens,
+incluindo 236.317 de entrada e 15.990 de saída. A chamada seguinte exigia
+287.901 e restavam 267.693. Na repetição local sobre o mesmo histórico,
+após coleta e nas duas releituras, o pedido projetado economizou 15.020
+bytes de orientação e 5.556 de histórico. Conferimos por igualdade todas as
+mensagens a partir da validação. Mantendo as demais parcelas da reserva,
+287.901 cairia para 267.325, margem de 368 para uma chamada. A projeção
+usa o histórico gravado e reconstrói a associação dos recibos no serviço.
+Ela estima admissão local. A conclusão e o faturamento de uma nova geração
+exigem uma repetição real dentro do limite autorizado. Ver Farol-projecao40.json.
+
+**Regressão e entrega.** Passaram 1.099 testes na suíte principal, 42 de
+repositório e o teste real de coleta do Chrome executado à parte. Houve zero
+falhas. Passaram checagens de tipos do engine e do desktop, build e roteamento
+LiteLLM local. O painel offline validou 182 referências, carregou 26 imagens
+e abriu 37 páginas de produtos com repetições. Sem erro de página ou excesso
+horizontal em 390 e 1.130 px. Os dois jogos e as fotos estão no painel B40.
+O ajuste está no código do agente de Game Design para clientes compactos
+que usam essa integração. A versão instalada, o KidOS e os projetos pessoais
+ficaram fora desta rodada. Code e Músicas e Vídeos conservam a cobertura anterior.
+O caso lateral Brasa no Viaduto e a campanha híbrida continuam pendentes.
