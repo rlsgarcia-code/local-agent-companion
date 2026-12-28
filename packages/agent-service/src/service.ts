@@ -2113,12 +2113,16 @@ export class AgentService {
   }
   private inferencePort(reg: Registration, run: Run, signal: AbortSignal, allowContinuation = true, gameProgress = false): InferenceBudgetPort {
     const starts = new Map<string, {minimum:number;pending:Promise<void>}>();
+    let previousRequest: number | undefined;
     const decisions = new Map<string, Promise<unknown>>();
     const begin = async (callId: string,minimumReservationTokens?:number) => {
         for (;;) {
           signal.throwIfAborted();
           const state = this.inferenceBudgets.begin(reg, run.id, callId, this.inferenceScopes(reg, run.sessionId),minimumReservationTokens);
-          if (!state) return;
+          if (!state) {
+            if (minimumReservationTokens) previousRequest = minimumReservationTokens;
+            return;
+          }
           if (!allowContinuation) throw new AgentError(errors.forbidden, "No inference allowance remains for an optional memory answer.");
           const blocked = state.budgets.filter((value) => value.exhausted);
           if (blocked.some((value) => !value.canContinue)) {
@@ -2133,7 +2137,8 @@ export class AgentService {
               const available = Math.max(0, constraint.authorizedTokens - constraint.chargedTokens);
               const reason = constraint.calls >= constraint.authorizedCalls
                 ? "O limite de chamadas do Companion foi atingido."
-                : `A próxima chamada exigia uma reserva estimada de ${required} tokens. Restavam ${available} no orçamento do Companion.`;
+                : `A próxima chamada exigia uma reserva estimada de ${required} tokens. Restavam ${available} no orçamento do Companion.` +
+                  " A reserva inclui o contexto e uma margem para a resposta. Esta chamada foi bloqueada antes do envio, sem consumir o saldo.";
               throw new AgentError(errors.forbidden, `${reason} A rodada foi interrompida.\n\n${saved}`);
             }
             throw new AgentError(errors.forbidden, minimumReservationTokens===undefined?"The installed inference budget is exhausted. Progress is saved; administrative policy review is required.":
@@ -2157,10 +2162,22 @@ export class AgentService {
         }
     };
     return {
+      // Use recent demand from this execution, not a global high-water mark.
+      // Read current scopes so pending work, stage changes and grants count.
+      closeoutRisk: () => {
+        const previous = previousRequest;
+        if (previous === undefined || !allowContinuation || signal.aborted) return false;
+        const { budgets } = this.inferenceBudgets.snapshot(reg, this.inferenceScopes(reg, run.sessionId));
+        const perCall = Math.max(previous, ...budgets.map(b => b.reservedTokensPerCall));
+        return budgets.some(b => b.authorizedCalls - b.calls < 2 ||
+          b.authorizedTokens - b.chargedTokens < 2 * perCall);
+      },
       begin: (callId,minimumReservationTokens) => {
         const minimum=minimumReservationTokens??0,old = starts.get(callId);
         if (old){if(old.minimum!==minimum)return Promise.reject(new AgentError(errors.conflict,'Model invocation identity changed its request reservation.'));return old.pending;}
-        const pending = begin(callId,minimumReservationTokens); starts.set(callId, {minimum,pending}); return pending;
+        const pending = begin(callId,minimumReservationTokens);
+        starts.set(callId, {minimum,pending});
+        return pending;
       },
       finish: (callId, usage) => { this.inferenceBudgets.finish(reg, run.id, callId, usage); starts.delete(callId); },
     };

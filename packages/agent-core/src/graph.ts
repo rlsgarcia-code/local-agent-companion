@@ -3,10 +3,10 @@ import {declaredModelContextWindow} from './model-context';
 import type { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { isStructuredTool, type ClientTool, type ServerTool, type StructuredTool, type ToolRuntime } from "@langchain/core/tools";
-import { isToolMessage, ToolMessage } from "@langchain/core/messages";
+import { isToolMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { createDeepAgent, createSummarizationMiddleware, StateBackend, GENERAL_PURPOSE_SUBAGENT, type AnyBackendProtocol, type FilesystemPermission, type SubAgent } from "deepagents";
-import { createAgent, summarizationMiddleware, tool, type AnyAgentMiddleware } from "langchain";
+import { createAgent, createMiddleware, summarizationMiddleware, tool, type AnyAgentMiddleware } from "langchain";
 import type { StreamedAssistantMessage } from "./assistant-stream";
 import { modelMessageIdentity } from "./model-message-identity";
 import {contextWorkingBudget,type ContextWorkingBudget} from '../../contracts/src/model-context';
@@ -23,6 +23,7 @@ export type ProductGraphOptions = {
   delegateScope?: ReadonlySet<string>;
   /** Captured by the service owner, never a model context-window declaration. */
   contextWorkingBudget?:ContextWorkingBudget;
+  closeoutRisk?: () => boolean;
 };
 export type GraphToolStream = {
   name: string; callId: string; input: unknown;
@@ -76,9 +77,25 @@ function deepHostTools(entries: Array<ClientTool | ServerTool>): Array<ClientToo
   });
 }
 
+// Advisory only. Project into the current request, never the checkpoint.
+export function closeoutGuidance(risk: () => boolean) {
+  return createMiddleware({
+    name: "CloseoutGuidance",
+    wrapModelCall: (request, handler) => {
+      if (!risk()) return handler(request);
+      const note = new SystemMessage(
+        "Another model turn may not fit. Use existing evidence now. If sufficient, deliver the verified result. " +
+        "Otherwise prioritize the smallest decisive check still needed. Avoid duplicate reads and optional work. " +
+        "Leave a recoverable handoff with confirmed effects and open requirements. Preserve all checks and consent."
+      );
+      return handler({ ...request, systemMessage: request.systemMessage.concat(note) });
+    },
+  });
+}
+
 /** All products construct the official graph here. Profiles supply adapters and middleware. */
 export function createProductGraph(runtime: "standard" | "deep", options: ProductGraphOptions): ProductGraph {
-  const { delegateScope, backend, permissions, contextWorkingBudget:workingInput, ...common } = options;
+  const { delegateScope, backend, permissions, closeoutRisk, contextWorkingBudget:workingInput, ...common } = options;
   if (runtime === "deep") common.tools = deepHostTools(common.tools);
   const working=workingInput===undefined?undefined:contextWorkingBudget.parse(workingInput);
   const window=declaredModelContextWindow(options.model);
@@ -92,6 +109,7 @@ export function createProductGraph(runtime: "standard" | "deep", options: Produc
   const standardWorking=workingFor(options.model);
   const standardLimits=standardWorking??(window===undefined?undefined:{trigger:Math.floor(window*.85),keep:Math.floor(window*.1)});
   common.middleware = [modelMessageIdentity(), ...(runtime==='standard'&&standardLimits?[summarizationMiddleware({model:options.model,trigger:{tokens:standardLimits.trigger},keep:{tokens:standardLimits.keep}})]:[]), ...(common.middleware ?? [])];
+  if (closeoutRisk) common.middleware.push(closeoutGuidance(closeoutRisk));
   // Use the public built-in spec when a product has not supplied its own general
   // purpose profile, so the same response boundary also covers delegated turns.
   // Tools/backend/permissions still come from the official product configuration.

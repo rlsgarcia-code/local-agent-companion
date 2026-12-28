@@ -12,3 +12,48 @@ export function confirmsOrderedChange(
   if (!targets?.length) return true;
   return actual.length === targets.length && targets.every((id, index) => actual[index] === id);
 }
+
+// A relative change must be tied to an observed position, including duplicate
+// IDs. A version by itself cannot establish which occurrence was affected.
+export type OrderedSnapshot = {
+  revision: number;
+  ids: string[];
+  index: number;
+  playing: boolean;
+};
+
+export function orderedSnapshot(value: unknown, valid: (id: string) => boolean): OrderedSnapshot | undefined {
+  if (!value || typeof value !== "object") return;
+  const { revision, ids, index, playing } = value as Partial<OrderedSnapshot>;
+  if (revision === undefined || !Number.isSafeInteger(revision) || revision < 0 ||
+      !Array.isArray(ids) || typeof playing !== "boolean" ||
+      index === undefined || !Number.isSafeInteger(index) || index < 0 ||
+      (ids.length ? index >= ids.length : playing || index !== 0)) return;
+  for (const id of ids) if (typeof id !== "string" || !valid(id)) return;
+  return { revision, ids: ids.slice(), index, playing };
+}
+
+type OrderedTransition =
+  | { kind: "append"; additions: readonly string[] }
+  | { kind: "replace"; targets: readonly string[]; active: boolean }
+  | { kind: "continue" | "advance"; active: boolean };
+
+export function confirmsOrderedTransition(
+  previous: OrderedSnapshot | undefined, expected: number | undefined,
+  after: OrderedSnapshot | undefined, transition: OrderedTransition,
+): boolean {
+  if (!previous || previous.revision !== expected || !after) return false;
+  let targets: readonly string[] = previous.ids;
+  let index = previous.index;
+  if (transition.kind === "replace") {
+    if (!transition.targets.length) return false;
+    targets = transition.targets;
+    index = 0;
+  } else if (transition.kind === "append") {
+    if (!transition.additions.length) return false;
+    targets = previous.ids.concat(transition.additions);
+  } else if (transition.kind === "advance") index++;
+  const playing = transition.kind === "append" ? previous.playing : transition.active;
+  return after.playing === playing && after.index === index &&
+    confirmsOrderedChange(expected, targets, after.revision, after.ids);
+}

@@ -1,4 +1,4 @@
-import { confirmsOrderedChange } from "./ordered-effect";
+import { confirmsOrderedTransition, orderedSnapshot, type OrderedSnapshot } from "./ordered-effect";
 import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
 import {libraryAccess,intrinsicResults,libraryGuide,environmentGroups,environmentRoles} from "./environment-profiles";
@@ -442,6 +442,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
       let partialPlayConfirmed = false;
       let invalidContinuation = false;
       let playerRevision: number | undefined;
+      let observedQueue: OrderedSnapshot | undefined;
+      const localId = (id: string) => /^[a-f0-9]{64}$/.test(id);
       const availableBatch = () => {
         if (!selectedBatch || !originalMessage || !skippedTargets.size || remainingTargets?.size !== 0 ||
             mediaBlocker || failedChange || invalidContinuation || approvalDenied || declinedOperations.size ||
@@ -537,6 +539,12 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const action = (input as {action?:string}).action;
           const effect = read ? undefined : action ? name+"."+action : name;
           if(!read && (approvalDenied || (effect && declinedOperations.has(effect)))) return failure({ok:false,error:"Ação não autorizada."});
+          const prior = observedQueue;
+          if (name === "media_player" && !read) {
+            const command = mediaTools.media_player.parse(input);
+            if (!prior || command.expectedRevision !== prior.revision)
+              return failure({ok:false,error:"Consulte o estado atual antes de alterar a fila."});
+          }
           if(!read && (options.mode==="review" || afterSkip)){
             const decision=await approve({kind:"file",scope:"media-library",risk:"standard",
               ...(name === "media_acquire" ? { mediaOperation: name, mediaFormat: video ? "video" as const : "audio" as const } : {}),
@@ -553,7 +561,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           }
           const id=activity("context",label,undefined,"active","execution",runtime.toolCall?.id);
           try {
+            if (name === "media_player" && !read) observedQueue = undefined;
             const result=await home.invoke(name,input);
+            if (name === "media_player" && read) {
+              observedQueue = result.ok ? orderedSnapshot(result.data, localId) : undefined;
+            }
             if (name === "media_player" && read && remainingTargets) {
               const revision = (result.data as {revision?:number} | undefined)?.revision;
               playerRevision = partialQueue() && result.ok && Number.isSafeInteger(revision) ? revision : undefined;
@@ -627,7 +639,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
               } | undefined;
               const activeIndex = data?.index;
               const itemId = name === "media_acquire" ? data?.itemId :
-                name === "media_player" && data?.playing === true && Array.isArray(data.ids) &&
+                name === "media_player" && action === "play" && data?.playing === true && Array.isArray(data.ids) &&
                 typeof activeIndex === "number" && Number.isSafeInteger(activeIndex) ? data.ids[activeIndex] : undefined;
               const hasTarget = typeof itemId === "string" && /^[a-f0-9]{64}$/.test(itemId);
               // Older clients omit the default format. A different explicit format or
@@ -640,15 +652,16 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 updateActivity(id,"context",label,failedChange,"failed","execution");
                 return failure({ok:false,error:failedChange});
               }
-              if (name === "media_player" && action === "play") {
-                const { itemIds, expectedRevision } = mediaTools.media_player.parse(input);
-                // An empty selection resumes the current list. Only an explicit
-                // replacement authorizes a new ordered set of targets.
-                if (!hasTarget || data?.playing !== true || !Array.isArray(data.ids) ||
-                    activeIndex === undefined || activeIndex < 0 || activeIndex >= data.ids.length ||
-                    !data.ids.every(id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id)) ||
-                    !confirmsOrderedChange(expectedRevision, itemIds, data.revision, data.ids) ||
-                    (itemIds?.length && activeIndex !== 0)) {
+              if (name === "media_player" && !read) {
+                const command = mediaTools.media_player.parse(input);
+                const after = orderedSnapshot(data, localId);
+                const ordered = command.action === "enqueue"
+                  ? { kind: "append" as const, additions: command.itemIds ?? [] }
+                  : command.action === "play" && command.itemIds?.length
+                    ? { kind: "replace" as const, targets: command.itemIds, active: true }
+                    : { kind: command.action === "next" ? "advance" as const : "continue" as const,
+                        active: command.action !== "pause" };
+                if (!confirmsOrderedTransition(prior, command.expectedRevision, after, ordered)) {
                   failedChange = "O player não confirmou a fila solicitada. Confira o estado antes de continuar.";
                   updateActivity(id,"context",label,failedChange,"failed","execution");
                   return failure({ok:false,error:failedChange});
@@ -1146,6 +1159,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       const graph = {
         model,
         contextWorkingBudget:options.contextWorkingBudget,
+        closeoutRisk: options.inferenceBudget?.closeoutRisk,
         ...(environment?{delegateScope}:{}),
         tools: [askUserTool, ...(selection?[selection.control]:[]), ...media, ...workspaceTools, ...validationTools, ...webResearchTools, ...browserTools, ...memoryTools, ...(gameProfile?.tools ?? [])],
         systemPrompt,

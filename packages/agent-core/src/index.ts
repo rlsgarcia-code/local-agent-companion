@@ -250,7 +250,7 @@ export async function executeGraph(
   if(bridge)systemPrompt+=`\n\n${bridge.guide}`;
   const state = await executePreparedGraph({
     runtime: spec.runtime,
-    graph: { model, tools: [...tools, ...(gameProfile?.tools ?? [])], systemPrompt, checkpointer: context.checkpointer, contextWorkingBudget:context.contextWorkingBudget, middleware: [...(completion?.middleware ?? []), ...(bridge ? [bridge.middleware] : []), ...(gameProfile?.middleware ?? [])],
+    graph: { model, tools: [...tools, ...(gameProfile?.tools ?? [])], systemPrompt, checkpointer: context.checkpointer, contextWorkingBudget:context.contextWorkingBudget, closeoutRisk:context.inferenceBudget?.closeoutRisk, middleware: [...(completion?.middleware ?? []), ...(bridge ? [bridge.middleware] : []), ...(gameProfile?.middleware ?? [])],
       ...(spec.runtime === "deep" ? { backend: bridge?.backend ?? new StateBackend(),
         ...(bridge ? { permissions: spec.mode === "plan" ? [{operations:["write" as const],paths:["/workspace/**"],mode:"deny" as const}] : [],
           subagents: [{name:"general-purpose",description:"Delegate a bounded part of the current workspace task.",systemPrompt,model,tools:hostTools,middleware:[bridge.middleware]}] } : {}),

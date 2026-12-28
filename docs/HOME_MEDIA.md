@@ -599,3 +599,15 @@ uma com 24 quadros e menos de 1 MiB. Usa Chrome offline com áudio silenciado
 e compara uma pausa explícita, continuidade autorizada e a fila completa.
 O campo complete no ensaio indica que o roteiro terminou. O resultado de produto
 depende da comparação dos eventos, do aviso e do estado com o pedido.
+
+## Recibos de operações relativas
+
+O executor confere o recibo com a versão lida no mesmo turno. Ao retomar ou
+pausar, a fila conserva a sequência e o índice. Avançar exige a ocorrência
+seguinte. Enfileirar conserva o prefixo e acrescenta a seleção completa na
+ordem proposta. Uma nova seleção explícita inicia na posição zero. Preservar
+ordem e multiplicidade, inclusive se duas posições apontam para a mesma cópia.
+Uma leitura ausente ou incompatível requer conferir o estado antes do controle.
+A evidência de início não prova conclusão. Um recibo contraditório deixa a
+operação pendente de inspeção e bloqueia novas mudanças na rodada. Autorização,
+tratamento de falhas do cliente e política de continuação continuam distintos.

@@ -8,6 +8,8 @@ import {modelRequestReservation} from './inference-request-size';
 export type InferenceBudgetPort = {
   begin(callId: string,minimumReservationTokens?:number): Promise<void>;
   finish(callId: string, usage?: InferenceUsage): void;
+  /** Advisory only. No scope identity or usage counters leave the service. */
+  closeoutRisk?(): boolean;
 };
 
 export class InferenceBudgetCallback extends BaseCallbackHandler {

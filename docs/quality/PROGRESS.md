@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -3544,3 +3544,156 @@ Chrome e playwright-core resolvível. O roteiro grava imagens e diagnóstico.
 Conferir os resultados de cada campanha e os cortes em bounds e rotation.
 A próxima evidência para subir a nota deve comprovar uma volta de fato exigida,
 controles íntegros e fechamento pelo próprio agente.
+
+## B52 · O agente percebe quando pode faltar uma chamada?
+
+**Estimativa mantida em 73,3%.** Game Design 50%, Músicas e Vídeos 80%,
+Code 90%. O ganho demonstrado nesta etapa é de diagnóstico e integridade dos
+recibos. As três entregas qualificadas continuam com as lacunas de B51.
+A pergunta de produto passa a ser se o Companion usa o tempo disponível para
+verificar a ação necessária e comunicar o que fez antes da interrupção.
+
+### Quando avisar
+
+Objetivo em test/environment-product-quality, base 992e9aa. Medir uma regra
+geral de priorização contra o histórico de três pedidos e repetir a prova de
+fila interrompida. Produção limitada ao serviço e à lógica agêntica. Sem alteração
+nos aplicativos exportados, limite, consentimento, provedor ou contrato público.
+A estimativa local de avanço usa as provas de produto da régua B41. Testes de
+código e projeções são registrados à parte.
+
+Na B48 o executor voltou a ler duas partes já disponíveis depois da validação.
+Em B50 o agente parou no diagnóstico. Em B51 compilou após editar mas perdeu a
+oportunidade de validar e responder. A leitura externa do Codex comprovou as
+campanhas em B50–51 e as operações simultâneas da Estante em B48. A lacuna comum é
+usar os resultados para decidir quando falta testar e quando já dá para entregar.
+
+O serviço sinaliza ao executor principal risco de interrupção quando restam menos
+de duas chamadas ou menos espaço que duas reservas de porte semelhante ao último
+pedido admitido. O agente recebe uma instrução transitória. Se as evidências
+bastam, entregar agora. Caso contrário, fazer a menor verificação decisiva e
+deixar o trabalho em situação recuperável. Aprovações e verificação de qualidade
+seguem obrigatórias. A nota é informativa. Quem autoriza o próximo pedido é o
+serviço no instante da chamada. O sistema lê o saldo compartilhado e os demais
+limites ativos. O modelo recebe apenas a orientação, sem valores, identidade do
+titular ou decisões privadas.
+
+### Medição retrospectiva
+
+Percorri os recibos locais em ordem, sem reenviar contexto. Para cada pedido
+de execução, usei a reserva anterior observada do executor e o saldo no
+instante anterior ao débito, considerando as demais fases e os limites ativos.
+A projeção compara o maior piso local e a última reserva com o espaço para
+dois turnos. Se outra fase ou subagente mudar a demanda, o instante real pode
+variar. Um pedido menor pode fazer o alerta desaparecer. O serviço toma
+a decisão efetiva de admissão depois de formar o novo pedido.
+
+| Pedido | Chamadas em todas as fases | Alertas projetados no executor | Última série de avisos seguidos | Folga da última chamada já admitida após a nota |
+|---|---:|---:|---:|---:|
+| Estante B48 | 22 | 6/16 | 6 | 7.060 |
+| Brasa B50 | 13 | 4/11 | 3 | 33.947 |
+| Farol B51 | 15 | 7/13 | 7 | 13.032 |
+
+Apliquei a orientação do middleware em quarenta projeções e conferi que cada
+uma preservava as mensagens originais. Em 17 o sistema adicionou 313 bytes
+no texto projetado. Em 23 o pedido permaneceu idêntico. Em todos os casos
+observados, acrescentar a nota à reserva daquela chamada ainda caberia.
+As estimativas refletem serialização local com sistema fixo e o histórico de
+uso informado. O custo real em tokens pode variar com o provedor, os esquemas
+ativos e a saída. O mesmo cálculo aplicado à chamada bloqueada da B51 após
+a projeção anterior deixa apenas 616 unidades de margem. Há risco de uma
+resposta diferente exigir mais contexto e um pedido perto do limite pode ser
+recusado. Nenhum avanço de nota ou economia futura foi atribuído à simulação.
+
+Além das simulações, o serviço real de testes demonstrou um alerta com uma
+unidade abaixo da margem, retirada após pedido menor, mudança de etapa e
+concessão explícita. Apenas uma solicitação de aprovação foi emitida, sem
+reserva ou renovação pelo aviso. Os clientes Mac Standard e Deep com LangChain
+e respostas locais simuladas receberam o aviso na execução. O revisor continuou
+bloqueando a conclusão sem evidência. O teste de persistência manteve mensagens,
+ferramentas e estado originais no próximo turno. A prova de novo comportamento
+do modelo depende de nova execução real.
+
+### Code · O que sobreviveu às duas confirmações?
+
+Usei o mesmo Chromium offline e as duas exportações originais de Saldo B47.
+Os hashes dos dois HTMLs foram conferidos. Digitei duas despesas fictícias em
+abas separadas e conferi os dados em uma terceira aba depois de recarregar o mês.
+Chrome 159.0.8154.113, 40 perfis temporários, sem interferência na escrita ou no
+armazenamento. O roteiro devolve código 1 quando detecta perda silenciosa.
+O diagnóstico esperado foi reproduzido.
+
+| Percursos com as duas inclusões gravadas | Companion | Codex |
+|---|---:|---:|
+| Segundo clique após o retorno do primeiro | 10/10 | 0/10 |
+| Cliques para o mesmo instante em duas abas | 0/10 | 0/10 |
+| Perdas depois de duas confirmações aparentes | 10/20 | 20/20 |
+
+Em cada tentativa da segunda linha a diferença entre o início dos cliques foi
+de até 2 ms. Os instantes internos da gravação permanecem livres. A interface do
+Companion disse que gravou nas duas abas e a referência fechou os dois formulários.
+A leitura nova encontrou uma única inclusão em cada par com perda. O Companion
+relê a versão antes de salvar, mas duas abas conseguem ler a mesma versão antes
+da escrita. A referência trabalha sobre a cópia em memória. A referência original
+também falha e, neste pedido, foi pior. O alvo continua preservar cada operação
+confirmada ou sinalizar conflito e manter a entrada para uma nova tentativa.
+
+A comparação usa aplicativos existentes. O agente novo terá que demonstrar numa
+geração independente que emprega um mecanismo seguro de concorrência e faz o
+fechamento. Conferir Saldo-paralelo52.json e executar
+`node scripts/qualify-saldo-writers.mjs PASTA` numa cópia do painel.
+O script salva o resultado com o nome do cenário original, Saldo-paralelo47.json.
+
+### Músicas e Vídeos · A, B, A
+
+Repeti a comparação da B45. Dados técnicos sintéticos distintos, perfil
+temporário, reprodução muda e aquisição local simulada. O cliente Electron de
+desenvolvimento da B45 exercita a interface e o player. A comparação do código
+dessas partes com a base atual não achou diferenças nos arquivos avaliados.
+A referência independente do Codex decodificou as duas mesmas cópias locais no
+Chrome offline, com hashes conferidos. As duas primeiras tentativas de abertura
+da janela sob diretório temporário customizado falharam. A primeira excedeu
+30 s e a segunda foi encerrada após mais de vinte minutos sem iniciar a prova.
+A execução no diretório temporário padrão chegou ao final. A diferença de
+ambiente e o estado da máquina deixam a causa da abertura em investigação.
+
+| Fase | Companion | Controle Codex |
+|---|---|---|
+| B removida depois do início de A | Acervo disponível, ausente, disponível. A terminou com 24 quadros. Parou na primeira posição e o status observado estava vazio. | Ao parar, registra 2/3 e explica como restaurar. Quando há autorização para seguir, toca a terceira posição e preserva o aviso. |
+| Pedido de avançar ainda sem B | Botão ativo. Nenhuma reprodução nova. Mesmo estado e revisão 7. A interface revelou ENOENT e caminho local. | O controle explicitou a falta sem expor o caminho. Simula a política e não tem o protocolo IPC do Companion. |
+| B restaurada | Clique do usuário tocou B e A, 24 quadros em cada, revisão 10. Ordem e duplicatas preservadas. | Arquivos disponíveis, três conclusões na ordem A, B, A. |
+| Nova execução | Três finais A, B, A. Sem nova transferência ou solicitação externa depois da reabertura. | A, B, A também completa. |
+
+O clique manual permite recuperação e o painel ainda não explica bem a
+interrupção no avanço automático. O erro de caminho e a falta de alerta
+persistente seguem abertos no cliente. A prova cobre decodificação e estados
+do vídeo. Testes em rede, audibilidade e recuperação automática pelo modelo
+precisam de nova evidência.
+
+O teste também expôs um risco no agente. Uma operação que mantém os alvos
+precisa preservar a posição inclusive quando o mesmo identificador aparece duas
+vezes. O verificador geral agora liga a leitura ao resultado e compara versão,
+ordem, posição ativa e estado. A troca explícita, a anexação, o avanço e a
+continuação são transições diferentes. Uma observação insuficiente exige nova
+leitura antes da tentativa. Um retorno contraditório bloqueia a confirmação e
+preserva efeitos anteriores. O adaptador usa o contrato já instalado, sem regras
+de prompt, título, provedor ou fila do ensaio. Os testes Standard e Deep com
+serviço real e modelo simulado aceitam a posição correta e rejeitam alvos trocados,
+salto entre ocorrências iguais e falta de leitura completa. Para a última prova
+houve três comandos no host e uma autorização. A primeira versão do teste esperava
+a autorização e o envio da quarta ação, que são justamente o que o bloqueio evita.
+
+**Validação.** A suíte completa rodou na base 992e9aa com os dois ajustes.
+A integração incorpora também 61e1002, mudança simultânea na API pública do
+cliente. A comparação de arquivos detectou diferenças no espelho antes da
+integração. Refiz o patch a partir da base exata e testei novamente sobre
+o novo commit, preservando o trabalho concorrente. Tipos, build, 1.127 testes
+principais, 42 de repositório, roteamento local e uma coleta em navegador
+descartável executada separadamente passaram nas duas bases. Total de 1.170 por execução.
+Consulta a três registros locais, ensaio com os dois modos do runtime e
+checagem da edição anterior do desktop em perfil de teste. Sem chamada externa de
+inferência, renovação, instalação, assinatura, alteração de outros clientes
+ou publicação. Conferir Saldo52.json, Fila52.json, Video-controle45.json,
+Saldo-paralelo52.json, scripts/qualify-saldo-writers.mjs e os scripts de B45.
+A próxima evidência deve demonstrar se o agente consegue fechar uma tarefa nova,
+lidar com interrupções e preservar o estado com usuários concorrentes.

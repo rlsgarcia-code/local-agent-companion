@@ -348,7 +348,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["wrong-source", "wrong-active", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -366,17 +366,18 @@ for (const agentRuntime of ["standard", "deep"])
       const copies = partial || restricted || redirect;
       const wrongFormat = action === "wrong-format";
       const wrongSource = action === "wrong-source";
-      const badPlayback = action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
+      const resume = action.startsWith("resume-");
+      const badPlayback = (resume && action !== "resume-valid") || action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
       const repeated = action === "repeated-targets";
       const video = videoBatch || action === "video" || wrongFormat;
       const selectedFormat = videoBatch ? { format:"video" } : {};
-      const audio = wrongSource || repeated || badPlayback || copies || video || action === "audio" || ranked || refusedPlay || cancelled;
+      const audio = wrongSource || repeated || resume || badPlayback || copies || video || action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
       const steps: {name:string;args:Record<string,unknown>;data:Record<string,unknown>}[] = [
         { name: "media_search", args: { source: "youtube", query: "aula" }, data: { items: [{ id: sourceId, title: "Aula" }] } },
         { name: "media_acquire", args: { sourceId }, data: { itemId, duplicate: false, sourceId } },
-        { name: "media_player", args: { action: "state" }, data: { revision: 3, playing: false, ids: [] } },
+        { name: "media_player", args: { action: "state" }, data: { revision: 3, index:0, playing: false, ids: [] } },
         { name: "media_player", args: { action: "play", expectedRevision: 3, itemIds: [itemId] },
           data: { revision: 4, ids: [itemId], index: 0, playing: true } },
       ];
@@ -387,6 +388,14 @@ for (const agentRuntime of ["standard", "deep"])
         steps[3]!.data.ids = action === "changed-order" ? [itemId, itemId, other] : [itemId, other, itemId];
         if (action === "stale-receipt") steps[3]!.data.revision = 3;
         if (action === "wrong-active") steps[3]!.data.index = 2;
+      }
+      if (resume) {
+        const other = "a".repeat(64), ids=[itemId,other,itemId];
+        steps[2]!.data={revision:3,index:2,playing:false,ids};
+        if (action === "resume-missing") steps[2]!.data = {revision:3};
+        delete steps[3]!.args.itemIds;
+        steps[3]!.data={revision:4,index:action==="resume-jump"?0:2,playing:true,
+          ids:action==="resume-other"?[itemId,itemId,itemId]:ids};
       }
       if (video) {
         steps[1]!.args.format = "video";
@@ -820,6 +829,7 @@ for (const agentRuntime of ["standard", "deep"])
                 await api("host.respond",{id:w.id,value:reply});
                 continue;
               }
+              if (action === "resume-missing") assert.ok(hosts < 3, "Unobserved change dispatched");
               const step = steps[hosts++];
               assert.ok(step, "Unexpected media operation");
               assert.equal(w.payload.tool, step.name);
@@ -889,12 +899,12 @@ for (const agentRuntime of ["standard", "deep"])
         if (ranked) assert.ok(stalled);
         if (choice) { assert.equal(decisions,1); assert.equal(resolved,true); }
         assert.equal(reviewed, discovery);
-        assert.equal(approvals, mismatch ? 1 : playAvailable ? 4 : copies ? partial ? 3 : 2 : cancelled || wrongFormat || wrongSource ? 1 : audio ? 2 : searching ? 0 : 1);
+        assert.equal(approvals, mismatch ? 1 : playAvailable ? 4 : copies ? partial ? 3 : 2 : cancelled || wrongFormat || wrongSource || action==="resume-missing" ? 1 : audio ? 2 : searching ? 0 : 1);
         if (batch) {
           assert.equal(queries[0],queries[1]);
           assert.equal(new Set(queries).size,10);
         }
-        assert.equal(hosts, playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat || wrongSource ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(hosts,action==="resume-missing" ? 3 :  playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat || wrongSource ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -951,6 +961,12 @@ for (const agentRuntime of ["standard", "deep"])
           assert.match(message.text,/Operação recusada.*media_player.play/);
           assert.match(message.text,/confirmadas.*media_acquire/);
           assert.doesNotMatch(message.text,/Nenhuma alteração/);
+          assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
+          return;
+        }
+        if (action === "resume-missing") {
+          assert.equal(hosts,3);
+          assert.equal(message.outcome,"blocked");
           assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
           return;
         }

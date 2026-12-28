@@ -4,11 +4,13 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { FakeToolCallingModel, createAgent, summarizationMiddleware } from "langchain";
+import { AIMessage, SystemMessage, HumanMessage } from "@langchain/core/messages";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import { AgentService, type GraphExecutor } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
 import { InferenceBudgets } from "../packages/agent-service/src/inference-budgets";
+import { closeoutGuidance } from "../packages/agent-core/src/graph";
 import { executeGraph } from "../packages/agent-core/src/index";
 import { InferenceBudgetCallback, type InferenceBudgetPort } from "../packages/agent-core/src/inference-budget";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
@@ -70,6 +72,69 @@ test("token reservations stop the next call before the call-count cap, and provi
     const overdrawn = meter.snapshot(reg, scopes).budgets[0]!; assert.equal(overdrawn.chargedTokens, 48); assert.equal(overdrawn.authorizedTokens, 40);
     assert.ok(meter.begin(reg, run.id, "third", scopes)); assert.equal(meter.snapshot(reg, scopes).budgets[0]!.calls, 2);
   } finally { store.close(); }
+});
+
+test("a turn can see closeout risk without consuming, renewing or bypassing shared admission", async () => {
+  const seen:boolean[]=[];
+  const f=await fixture(async (_request,context)=>{
+    const port=context.inferenceBudget!;
+    const observe=()=>seen.push(port.closeoutRisk!());
+    observe();
+    await Promise.all([port.begin("a",450),port.begin("a",450)]);
+    port.finish("a",{input:60,output:40});
+    observe(); // Exactly enough for two reservations.
+    await port.begin("b",450);
+    port.finish("b",{input:1,output:0});
+    observe(); // One unit short of the two-request projection.
+    await port.begin("c",100);
+    port.finish("c",{input:1,output:0});
+    observe(); // The smaller request still leaves only one call.
+    return {text:"Done"};
+  },policy(4));
+  try {
+    const s=await session(f.service,"Closeout");
+    const run=await call<Run>(f.service,"runs.start",{sessionId:s.session.id,key:"pressure",spec});
+    await completed(f.service,run);
+    assert.deepEqual(seen,[false,false,true,true]);
+    const after=await budgets(f.service,s.session.id);
+    for(const b of after.budgets){
+      assert.equal(b.calls,3);
+      assert.equal(b.chargedTokens,102);
+      assert.equal(b.pendingCalls,0);
+      assert.equal(b.blocks,1);
+      assert.equal(b.exhausted,false);
+    }
+  }finally{await f.close();}
+});
+
+test("active scope pressure clears after an authorized transition and never predicts consent",async()=>{
+  const seen:boolean[]=[];
+  const f=await fixture(async (request,ctx)=>{
+    const port=ctx.inferenceBudget!;
+    await port.begin("start",600);
+    port.finish("start",{input:110,output:30});
+    seen.push(port.closeoutRisk!()); // Stage has 860, namespace has 3860.
+    await port.begin("shrink",300);
+    port.finish("shrink",{input:1,output:0});
+    seen.push(port.closeoutRisk!());
+    await port.begin("confirm",900);
+    port.finish("confirm",{input:1,output:0});
+    seen.push(port.closeoutRisk!()); // 1858 now fit two similar calls.
+    return {text:"Done"};
+  },{...policy(),namespace:{...policy().namespace,tokensPerBlock:4000}});
+  try{
+    const s=await session(f.service,"pressure");
+    const run=await call<Run>(f.service,"runs.start",{sessionId:s.session.id,key:"limit",spec});
+    await until(()=>f.service.store.run(reg,run.id).state==="awaiting_approval");
+    assert.deepEqual(seen,[true,false]);
+    const pending=await call<{id:string}[]>(f.service,"host.poll");
+    assert.equal(pending.length,1);
+    assert.deepEqual((await budgets(f.service,s.session.id)).budgets.map(b=>b.calls),[2,2]);
+    await call(f.service,"approvals.respond",{id:pending[0]!.id,value:true});
+    await completed(f.service,run);
+    assert.deepEqual(seen,[true,false,false]);
+    assert.deepEqual((await budgets(f.service,s.session.id)).budgets.map(b=>[b.calls,b.blocks,b.chargedTokens]),[[3,1,142],[3,2,142]]);
+  }finally{await f.close();}
 });
 
 test("concurrent model invocations cannot race admission or run the rejected provider call", async () => {
@@ -197,14 +262,16 @@ test("official summarization and the following agent model inherit the same budg
 
 test("Mac Standard/Deep meter structured task interpretation, planner, streamed executor and completion review with real LangChain models", async (t) => {
   for (const runtime of ["standard", "deep"] as const) {
+    const warned:string[]=[];
     const requests: string[] = [], began = new Set<string>(), measured = new Map<string, import("../packages/contracts/src/inference-budget").InferenceUsage | undefined>();
     const selectedProject = { projectId: "saved-game", engine: "phaser" as const, revision: 23, sourceHash: "c".repeat(64), fileCount: 14, assetCount: 0, hasDesign: true };
-    const port: InferenceBudgetPort = { begin: async (id) => { began.add(id); }, finish: (id, usage) => { measured.set(id, usage); } };
+    const port: InferenceBudgetPort = { closeoutRisk: () => true, begin: async (id) => { began.add(id); }, finish: (id, usage) => { measured.set(id, usage); } };
     class FixtureRuntime extends OllamaDesktopRuntime {
       public override createModel(modelName: string, streaming: boolean): ChatOpenAICompletions {
         return new ChatOpenAICompletions({ model: modelName, apiKey: "synthetic-fixture-only", streaming, disableStreaming: !streaming, streamUsage: true, maxRetries: 0,
           configuration: { baseURL: "http://127.0.0.1:11434/v1", fetch: async (_url, init) => {
             const body = JSON.parse(init!.body as string); requests.push(modelName);
+            if(JSON.stringify(body.messages).includes("Another model turn may not fit")) warned.push(modelName);
             const schema = body.response_format?.json_schema?.name;
             if (schema === "task_contract") assert.ok(JSON.stringify(body.messages).includes(JSON.stringify({ linkedGameProject: selectedProject }).replaceAll('"', '\\"')), "Mac classifier receives the private saved-project snapshot");
             const text = schema === "task_contract" ? JSON.stringify({ outcome: "execution", objective: "Inspect the saved project", reason: "Read-only verification", requiredEvidence: "command_success", acceptanceCriteria: ["A real check must be observed"] }) :
@@ -228,6 +295,7 @@ test("Mac Standard/Deep meter structured task interpretation, planner, streamed 
         gameProduction: { catalog: [], invoke: async () => assert.fail("Read-only fixture cannot invoke game operations"), evidence: () => ({ changes: [], projects: [] }), currentProject: () => selectedProject },
         callbacks: { approval: async () => false, activity: () => {}, delta: () => {}, step: () => {}, reset: () => {} } });
       assert.match(result.message.text, /A tarefa não foi concluída nem verificada/); assert.deepEqual(result.changes, []); assert.equal(result.message.status, "failed");
+      assert.deepEqual(warned,["executor"]);
       assert.equal(requests.length, runtime === "deep" ? 4 : 3); assert.equal(began.size, requests.length); assert.equal(measured.size, began.size);
       for (const value of measured.values()) {
         assert.equal(value?.input, 7);
@@ -239,5 +307,28 @@ test("Mac Standard/Deep meter structured task interpretation, planner, streamed 
       assert.ok(requests.includes("evaluator")); if (runtime === "deep") assert.ok(requests.includes("planner"));
       assert.match(await readFile(path.join(directory, "README.md"), "utf8"), /Temporary fixture/);
     } finally { providerMock.mock.restore(); await desktop.shutdown(); saver.db.close(); await rm(directory, { recursive: true, force: true }); }
+  }
+});
+
+test("closeout risk is a transient view, never evidence in the next turn",async()=>{
+  let active=true;
+  const wrap=closeoutGuidance(()=>active).wrapModelCall!;
+  const request={systemMessage:new SystemMessage("Stable policy"),messages:[new HumanMessage("Inspect")],
+    state:{messages:[]},tools:[]} as unknown as Parameters<typeof wrap>[0];
+  const before=JSON.stringify(request);
+  for (const risk of [true,true,false]){
+    active=risk;
+    let inspected=false;
+    await wrap(request,async view=>{
+      inspected=true;
+      assert.equal(request.messages,view.messages);
+      assert.equal(request.state,view.state);
+      assert.equal(request.tools,view.tools);
+      assert.equal(view.systemMessage!.text.split("Another model turn may not fit").length,risk?2:1);
+      assert.match(view.systemMessage!.text,/Stable policy/);
+      return new AIMessage("ok");
+    });
+    assert.ok(inspected);
+    assert.equal(JSON.stringify(request),before);
   }
 });

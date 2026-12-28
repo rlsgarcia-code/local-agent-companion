@@ -189,3 +189,20 @@ assistência/embeddings/geração de assets, configuração administrativa na UI
 qualificação/implantação protegida KidOS e aceitação/distribuição nas demais plataformas. Os
 marcos de jogos, qualidade criativa, portfólio e playtests do plano não são
 substituídos por essa proteção de execução.
+
+## Encerramento sob pressão de uso
+
+Na execução principal o serviço compara os contadores vigentes com a demanda
+mínima estimada da última chamada admitida desta execução. Considera o maior
+piso aplicável. Se qualquer escopo tem menos de duas chamadas ou comporta menos
+que o dobro dessa reserva, a projeção do sistema sugere usar evidência disponível,
+priorizar a menor verificação que falta e registrar pendências. A demanda varia
+com o histórico e as ferramentas expostas. O sinal é consultivo e vale para um
+turno. Ele pode desaparecer após uma redução ou aprovação. Nenhuma identidade de
+escopo, número, conteúdo de usuário ou decisão é anexada à mensagem adicional.
+
+A admissão continua no callback do modelo para cada chamada real. Consultar o
+risco apenas lê o snapshot. Prosseguir, reservar capacidade e aprovar ações
+continuam sujeitos à política e aos controles próprios. A projeção não dá
+permissão para pular um requisito ou declarar uma entrega. O cálculo de entrada
+e a margem são descritos em [reservas](INFERENCE_REQUEST_RESERVATIONS.md).
