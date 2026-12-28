@@ -4259,3 +4259,168 @@ Teclas56.cjs, Retorno56.cjs e Devolucoes56.cjs. Usar Chrome local e playwright-c
 O apontando para a raiz do painel, Q para um diretório temporário e, para os jogos,
 os argumentos Brasa ou Farol e Companion ou Codex. Os casos de serviço ficam em
 test/home-media.test.ts, test/ordered-effect.test.ts e test/task-completion.test.ts.
+
+## B57 · O que ficou indisponível enquanto a sequência estava parada?
+
+**73,3% de cobertura demonstrada.** Músicas e Vídeos 80%, Code 90%, Game
+Design 50%. Esta rodada corrige uma lacuna de diagnóstico nos dados disponíveis
+ao agente. A recuperação autônoma e a qualidade integral dos produtos continuam
+pendentes. Os pontos seguem a régua B41 atualizada na B46. Nenhuma nova geração
+ou inferência paga. A comparação usa as mesmas entregas preservadas, em perfil
+novo e sem alterar as aplicações produzidas.
+
+### Músicas e Vídeos · o cadastro e a consulta no momento da falha
+
+No Electron descartável usei duas cópias sintéticas locais, sem música, na ordem
+A, B, B, A. Depois que A começou, desloquei B temporariamente. A fila parou no item 1 de 4.
+A leitura de estado informou a revisão 7, a posição inicial e a sequência inativa.
+A busca pelo catálogo conferia os arquivos. A leitura direta media_get entregava
+os cadastros de A e B, sem dizer se os arquivos estavam disponíveis. O usuário
+e o agente precisavam procurar no acervo para obter essa informação.
+
+| Leitura | Antes, falta B | Cliente corrigido, falta B | Cliente corrigido, após restaurar B |
+|---|---|---|---|
+| Inventário, por posição | Sim, não, não, sim | Sim, não, não, sim | Sim, sim, sim, sim |
+| Consulta direta por dois IDs | Quatro posições sem informação | Sim, não, não, sim | Sim, sim, sim, sim |
+| Estado | Parado, revisão 7 | Parado, revisão 7 | Parado, revisão 7 |
+
+Consultei cada ID distinto apenas uma vez por pedido. A leitura direta e o
+inventário passaram a usar a mesma conferência de identidade local no adaptador
+do Mac. Um registro ausente na resposta, uma referência, uma leitura parcial
+ou um cliente antigo deixam uma lacuna explícita. O agente não precisa percorrer
+uma biblioteca inteira para inspecionar os registros conhecidos. Disponibilidade
+não garante que o formato decodifique ou que o arquivo continue presente.
+
+O mecanismo compartilhado correlaciona a última inspeção com a versão e a ordem
+observadas de uma sequência inativa após uma mudança confirmada. O resumo para
+execução e revisão conta a posição atual e as seguintes. Um item repetido
+indisponível ocupa duas posições. A revisão recebe as posições 2 e 3, duas
+disponíveis e zero desconhecidas. Um pedido parcial fica com lacunas. A próxima
+leitura substitui a anterior. As posições negativas ficam limitadas às primeiras
+20, com contagem completa. O resumo adicional omite títulos, IDs, caminhos e
+dados brutos. Uma resposta contraditória, outra ordem ou um estado superado
+não estabelece a correspondência.
+
+O motor separa o efeito de iniciar, a observação de parada e os pré-requisitos
+consultados. O requisito de conclusão continua pendente. A instrução geral
+aplica-se também a uma série de operações sobre registros. O adaptador tipado
+traduz o contrato já existente para a observação. A descrição da ferramenta
+expõe o que o cliente consegue medir. Sem ampliação de acesso, nova autorização,
+automação por assunto ou inferência pelo texto do pedido. O provedor e o SDK
+público conservam a mesma interface.
+
+**Comparação com o Codex.** O controle offline da B55, conferido de novo na B57,
+parava com aviso no item 2 de 4 e indicava a restauração. Com autorização para
+continuar, também registrava o item 3 e alcançava o quarto. O Companion agora
+tem evidência para identificar ambos os itens em uma leitura. Na interface real,
+a parada espontânea ainda deixou o aviso vazio. Dois avanços manuais não geraram
+eventos adicionais e expuseram uma mensagem técnica. Restaurar a cópia tornou
+os quatro alvos disponíveis. A fila ficou inativa até um avanço manual. Os três
+eventos de fim seguintes vieram em B, B, A com 24 quadros por posição. A repetição
+completa gerou mais quatro eventos de término, na ordem. Os recibos de autorização
+permaneceram iguais. A disponibilidade de B não demonstra a causa histórica
+da pausa. Respeitar a pausa e nunca saltar uma ocorrência sem autorização.
+
+### Game Design · como fica a campanha 3D quando a tela gira?
+
+Arcos de Névoa B34b e referência Codex completaram as três etapas com toque
+simulado em Chrome offline. Em uma partida por produto, mantive 390 × 844 px.
+Em outra, mudei para 844 × 390 no segundo setor e voltei ao retrato no terceiro.
+O piloto usou o radar visível e os botões de toque. As 12 amostras conservaram
+setor, alvo e posição lidos no radar. Os centros dos quatro controles responderam
+ao teste de alcance em todas as 48 verificações. Nenhum erro de página.
+
+| Versão original | Retrato | Duas trocas | Comandos por partida | Integridade final |
+|---|---|---|---:|---:|
+| Companion | Vitória, 2.325 pontos | Vitória, 2.325 pontos | 12 | 3/3 |
+| Codex | Vitória, 3.200 pontos | Vitória, 3.200 pontos | 38 | 3/3 |
+
+A pontuação tem regras diferentes em cada implementação. O Companion exigiu
+menos comandos deste piloto. A presença de alvos claros e o tempo real de reação
+humana ainda exigem avaliação. Redimensionei o viewport com toque emulado.
+Aparelho físico, diversão, acabamento de portal e nova geração autônoma são
+critérios em aberto. Os casos lateral, superior e híbrido mantêm os resultados
+de B54–56. O teste não mudou a classificação dos jogos.
+
+### Code · outra aba reteve a gravação
+
+Estante B48 e referência Codex abriram em 390 e 1.200 px, com e sem
+BroadcastChannel, em oito contextos offline. Cadastrei quatro unidades.
+Enquanto outra aba ocupava a escrita do IndexedDB sem gravar qualquer registro,
+pedi a saída de duas unidades. Tentei Escape e Enter durante a espera. Nas oito
+tentativas o formulário ficou aberto, a edição e o salvamento ficaram bloqueados
+com a indicação Salvando. O rascunho foi preservado. Liberei a transação, fechei
+as abas e recarreguei uma terceira. Nas duas versões o saldo foi 2 disponíveis,
+2 emprestadas e nenhuma em atraso, com um único lançamento para a pessoa.
+O teste mede exclusão entre abas, confirmação e persistência. A falha de
+concorrência em Saldo continua aberta e impede o aceite geral de Code.
+
+### Escopo e verificação
+
+Base 019fcc8 em test/environment-product-quality, checkout home-media.
+Objetivo do motor é conservar leituras pertinentes sem inferir causas,
+reiniciar operações ou conceder acesso. Arquivos em agent-core, adaptador de
+leitura desktop/media-library.ts, testes e documentação de qualidade e Home.
+Qualificação local em cópia isolada. Sem mudança de política de permissão,
+instalação, publicação, inferência externa ou atualização do Alien.
+
+Primeiro confirmei a regressão no teste de arquivo vinculado. A consulta
+trouxe três valores indefinidos em vez de falso, verdadeiro e falso. Corrigi
+e repeti com arquivo movido, vínculo atualizado, cópia intacta, repetição e
+ID desconhecido. Protegi a ausência de campo em referências. O ensaio Electron
+comparou o cliente anterior com o cliente recompilado usando o motor anterior.
+O primeiro perfil da recompilação ficou sem o diretório irmão do motor. Na tentativa com
+motor recompilado o teste excedeu o prazo de abertura da janela. Recompilei
+o SDK de desenvolvimento 1.1.21 da mesma árvore em pasta descartável, aumentei
+o prazo do ensaio e repeti com o conjunto completo 1.1.21. O ciclo de abertura,
+reabertura, interrupção e retomada passou. A causa dos atrasos de abertura
+continua incerta. O ensaio usa scripts locais, perfil novo, cliente de
+desenvolvimento, rede bloqueada para fontes externas, sem mídia do usuário.
+
+Tanto no adaptador quanto no conjunto completo o Electron recebeu os mesmos
+dois resultados de disponibilidade. Reapliquei os dados observados à versão
+compilada do motor com IDs descartáveis. A consulta direta passou a identificar
+duas ocorrências indisponíveis. A nova consulta reconheceu a restauração sem
+alterar a revisão ou a autorização anterior. O resumo alcançou a revisão
+após 53 observações alheias. A suíte confirmou também entradas em ordem
+diferente, linhas contraditórias, sequência trocada, cobertura parcial e
+múltiplas ocorrências. Standard e Deep passaram nos testes com invocador
+programado, com três cenários novos em cada perfil
+para indisponibilidade, nova inspeção parcial e mudança de sequência. Os seis
+ensaios originais também passaram.
+
+Comandos na cópia isolada · npm run check, npm run build, npm test, teste local
+de roteamento e coletor opcional habilitado em separado. O bloco principal
+passou 1.153 testes, a suíte do repositório 42 e o Chrome descartável 1.
+Total 1.196, zero falhas. O optativo foi ativado depois do registro de uma
+omissão na suíte normal. Os 18 testes focados são um subconjunto.
+
+Evidências do painel · Consulta57.json, Espera57.json, Arcos57.json, scripts,
+capturas e relatório. Próxima prova necessária com modelo real autorizado:
+observar se ele decide ler o estado e os alvos pendentes, identificar a limitação
+e propor uma recuperação dentro do escopo. O ensaio simulado já mostra a
+informação que o revisor recebe quando essa leitura ocorre. Permanece pendente
+a intervenção humana para dar continuidade e o alerta do player.
+
+**Reprodução.** Na cópia local do painel, execute Giro57.mjs com Node e
+playwright-core, Chrome disponível, Q como pasta de saída e o diretório do
+painel como primeiro argumento. Escolha B34b ou Codex, depois rotate touch.
+Em Espera57.cjs indique o mesmo painel em O e o diretório temporário em Q.
+O piloto usa os controles públicos. O teste de Code mantém uma transação
+de escrita aberta com leituras contínuas e pede a liberação após 4,5 s
+como precaução. O roteiro libera a trava antes, ao concluir as verificações. Aguardar o indicador antes
+de soltar a operação evita confundir acionamento com gravação.
+
+Para a prova do cliente use um build de desenvolvimento em diretório novo,
+com o SDK, o serviço adjacente, o Node da versão do manifesto, testes
+compilados e os binários locais de diagnóstico. O arquivo Sonda57.mjs deve
+ser copiado para scripts em uma cópia descartável. Execute com o caminho do
+desktop, --queue-probe e um identificador de coleta, com Q definido.
+Usar os nomes base, adapted e complete ao reproduzir a série histórica.
+O ensaio original substitui o processo de transferência por uma cópia local.
+Ele preserva a regra de aprovação do aplicativo e verifica os eventos do player. O script
+gera dados sintéticos e registra o estado atual, deslocando uma cópia local
+do perfil de teste e restaurando-a em finally. A versão publicada do
+ensaio registra os mesmos resultados com nomes de posição e sem dados locais.
+A saída qualifica o fluxo controlado. A consulta veio do roteiro. O aplicativo
+instalado, a assinatura e o aceite humano ficam fora desta qualificação.

@@ -611,3 +611,24 @@ Uma leitura ausente ou incompatível requer conferir o estado antes do controle.
 A evidência de início não prova conclusão. Um recibo contraditório deixa a
 operação pendente de inspeção e bloqueia novas mudanças na rodada. Autorização,
 tratamento de falhas do cliente e política de continuação continuam distintos.
+
+## B57 · Leitura por identificador após uma interrupção
+
+No cliente macOS, media_get e media_search na biblioteca usam a mesma
+conferência de disponibilidade das cópias e dos vínculos. Cada consulta
+confere uma vez por ID distinto, preserva ordem e repetições em media_get e
+omite registros ausentes. O campo opcional available reflete a resolução
+local naquele instante. Uma referência externa, um registro ausente ou um
+cliente que omite o campo deixam a condição desconhecida. A consulta não
+transmite caminhos, testa a decodificação nem concede permissão para alterar
+a fila. A operação seguinte conserva as validações de identidade e revisão.
+
+Na mesma rodada, após uma alteração confirmada e uma consulta da sequência
+inativa na mesma ordem, o adaptador pode vincular uma leitura existente por
+ID às posições observadas. O resumo separado indica indisponibilidades por
+ocorrência e lacunas de cobertura. Consultas concorrentes superadas por outro
+estado ficam fora da associação. A revisão da fila pode permanecer igual
+enquanto um arquivo sai e volta. Consulte novamente quando necessário.
+Um arquivo inacessível pode impedir o próximo passo. A observação não identifica
+a causa da pausa nem autoriza avançar, repetir, substituir ou restaurar.
+Ver o ensaio B57 em docs/quality/PROGRESS.md.

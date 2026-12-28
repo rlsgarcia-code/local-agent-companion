@@ -140,6 +140,7 @@ export type ExecutionProgress = {
   active: boolean;
   remaining: number;
   sameSequence?: boolean;
+  prerequisites?: { available:number; unavailable:number[]; unavailableCount:number; unknown:number };
 };
 
 export type TaskExecutionEvidence = {
@@ -1304,6 +1305,8 @@ export function progressGuidance(events: readonly TaskExecutionEvidence[]) {
     "A cursor is not proof of completion. Compare the observed stage with the requested outcome. " +
     "For ongoing results with only an initial receipt, seek a current authorized observation if available. " +
     "When inactive partway through, inspect only unresolved prerequisites with permitted reads. " +
+    (latest.prerequisites ? "Prerequisites are a separate read from the current position inclusive. unavailable lists up to 20 one-based positions. " +
+      "unknown counts unverified positions. A missing prerequisite can block later work but does not explain the stop. A positive check does not prove success. " : "") +
     "Do not guess the cause or repeat a confirmed change. Respect pauses and the authorized scope. If unresolved, report the observed position, uncertainty, and next safe check. " +
     JSON.stringify({lastChange, latestObservation:latest}) + "\n";
 }

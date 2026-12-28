@@ -46,6 +46,32 @@ export function orderedProgress(snapshot: OrderedSnapshot | undefined, changed?:
   };
 }
 
+// Join a single targeted inspection to the observed order, not to the
+// returned row order. Never carry over a previous page or fill gaps by guess.
+export function orderedPrerequisites(snapshot: OrderedSnapshot, requested: readonly string[], rows: unknown) {
+  if (!Array.isArray(rows) || !requested.length || rows.length > requested.length) return;
+  const wanted = new Set(requested);
+  const statuses = new Map<string, boolean | undefined>();
+  for (const row of rows) {
+    const value = row as {id?:unknown;available?:unknown} | null;
+    if (!value || typeof value.id !== "string" || !wanted.has(value.id)) return;
+    const flag = typeof value.available === "boolean" ? value.available : undefined;
+    // A disagreement within a response cannot support either conclusion.
+    if (statuses.has(value.id) && statuses.get(value.id) !== flag) return;
+    statuses.set(value.id,flag);
+  }
+  const unavailable: number[] = [];
+  let available = 0;
+  for (let i = snapshot.index; i < snapshot.ids.length; i++) {
+    const flag = statuses.get(snapshot.ids[i]!);
+    if (flag === false) unavailable.push(i + 1);
+    else if (flag === true) available++;
+  }
+  if (!available && !unavailable.length) return;
+  return {available, unavailable:unavailable.slice(0,20), unavailableCount:unavailable.length,
+    unknown:snapshot.ids.length - snapshot.index - available - unavailable.length};
+}
+
 type OrderedTransition =
   | { kind: "append"; additions: readonly string[] }
   | { kind: "replace"; targets: readonly string[]; active: boolean }

@@ -291,6 +291,24 @@ export class MediaLibrary {
     for (const file of files) await walk(file);
     return { added, duplicates, failed };
   }
+  // A saved ID identifies a record even when its backing file has moved.
+  // Probe each distinct local object once per request, never persist a probe.
+  private async checkAvailability(items: Item[]) {
+    const probes = new Map<string, Promise<boolean>>();
+    for (const item of items) {
+      if (item.mode === "reference") {
+        delete item.available;
+        continue;
+      }
+      if (probes.has(item.id)) continue;
+      probes.set(item.id, this.resolve(item.id).then(() => true, () => false));
+    }
+    for (const item of items) {
+      if (item.mode === "reference") continue;
+      const probe = probes.get(item.id);
+      if (probe) item.available = await probe;
+    }
+  }
   async resolve(id: string) {
     const e = this.get(id);
     if (
@@ -733,15 +751,7 @@ export class MediaLibrary {
           const offset = Number(q.cursor ?? 0);
           if (!Number.isSafeInteger(offset) || offset < 0) throw Error("Página inválida.");
           const { items, count } = this.search(q.query, q.filters, offset, 30);
-          await Promise.all(
-            items.map(async (i) => {
-              if (i.mode !== "reference")
-                i.available = await this.resolve(i.id).then(
-                  () => true,
-                  () => false,
-                );
-            }),
-          );
+          await this.checkAvailability(items);
           return ok(
             { items, next: count > offset + 30 ? String(offset + 30) : undefined },
             count + " itens locais ou referências",
@@ -749,6 +759,7 @@ export class MediaLibrary {
         } else if (name === "media_get") {
           const ids = mediaTools.media_get.parse(parsed).ids;
           const items = ids.flatMap((id) => this.get(id)?.item ?? []);
+          await this.checkAvailability(items);
           return ok(items, items.length + " itens");
         } else if (name === "media_import") {
           const sourceIds = mediaTools.media_import.parse(parsed).sourceIds;

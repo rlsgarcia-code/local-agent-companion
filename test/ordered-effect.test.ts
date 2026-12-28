@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { confirmsOrderedChange, confirmsOrderedTransition, orderedProgress, orderedSnapshot } from "../packages/agent-core/src/ordered-effect";
+import { confirmsOrderedChange, confirmsOrderedTransition, orderedProgress, orderedPrerequisites, orderedSnapshot } from "../packages/agent-core/src/ordered-effect";
 
 test("ordered changes require the next version and every intended occurrence", () => {
   const requested = ["a","b","a"];
@@ -70,4 +70,22 @@ test("ordered observations compare the actual sequence without passing through o
     assert.equal(evidence?.sameSequence,ids===original.ids);
     assert.doesNotMatch(JSON.stringify(evidence),/["](Q|R|X)["]/);
   }
+});
+
+test("ordered prerequisites preserve repeated targets, partial reads and uncertainty", () => {
+  const s={revision:1,ids:["t","t","b","x","b","c","d"],index:1,playing:false};
+  const rows=[{id:"b",available:false,title:"misleading"}, {id:"t",available:true}, {id:"c"}];
+  const requested=["x","c","t","b"];
+  const gap=orderedPrerequisites(s,requested,rows);
+  assert.deepEqual(gap,{available:1,unavailable:[3,5],unavailableCount:2,unknown:3});
+  assert.deepEqual(orderedPrerequisites(s,requested,rows.reverse()),gap);
+  for(const bad of [[...rows,{id:"b",available:true}],[{id:"b",available:"false"}],[{id:"e",available:false}],[],
+       [{id:"b",available:false},null],{items:rows},undefined])
+    assert.equal(orderedPrerequisites(s,requested,bad),undefined);
+  assert.equal(orderedPrerequisites({...s,index:5},["b"],[rows[2]]),undefined);
+  assert.deepEqual(orderedPrerequisites(s,["t"],[{id:"t",available:true}]),
+    {available:1,unavailable:[],unavailableCount:0,unknown:5});
+  const many=orderedPrerequisites({...s,ids:Array(500).fill("b"),index:0},["b"],[{id:"b",available:false}]);
+  assert.equal(many?.unavailableCount,500);
+  assert.deepEqual(many?.unavailable,Array.from({length:20},(_,i)=>i+1));
 });

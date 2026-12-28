@@ -159,12 +159,20 @@ test("offline catalog streams data, preserves originals, distinguishes duplicate
   const linked = await lib.importLocal(file, "link");
   const moved = path.join(dir, "moved.mp4");
   await rename(file, moved);
+  const lookup = async () => {
+    const result=await invoke("media_get",{ids:[linked.item.id,id,linked.item.id,"unknown"]});
+    assert.ok(result.ok);
+    assert.ok(!JSON.stringify(result.data).includes(dir));
+    return (result.data as {available?:boolean}[]).map(item=>item.available);
+  };
   await assert.rejects(lib.resolve(linked.item.id));
+  assert.deepEqual(await lookup(),[false,true,false]);
   await lib.importLocal(moved, "link", undefined, undefined, linked.item.id);
   assert.equal(
     (await lib.resolve(linked.item.id)).file,
     await import("node:fs/promises").then((f) => f.realpath(moved)),
   );
+  assert.deepEqual(await lookup(),[true,true,true]);
   await assert.rejects(lib.remove(linked.item.id, true));
   const smart = (
     await invoke("media_collection", {
@@ -313,6 +321,7 @@ test("YouTube metadata only, no writes on search, no autoplay or arbitrary sourc
     t.mock.method(Date, "now", () => later);
     const cached = JSON.stringify((await library.invoke("media_get", { ids: sourceIds }, "after")).data);
     assert.match(cached, /Minha nota/);
+    assert.doesNotMatch(cached,/available/);
     assert.doesNotMatch(cached, /Aula|Canal|PT1M/);
   } finally {
     library.close();
@@ -348,7 +357,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["observed-stop", "observed-progress", "observed-end", "wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["observed-gap", "observed-recheck", "observed-redirected", "observed-stop", "observed-progress", "observed-end", "wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -369,10 +378,16 @@ for (const agentRuntime of ["standard", "deep"])
       const resume = action.startsWith("resume-");
       const badPlayback = (resume && action !== "resume-valid") || action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
       const observations: Record<string,{revision:number;index:number;playing:boolean}> = {
+        "observed-gap": {revision:7,index:0,playing:false},
+        "observed-recheck": {revision:7,index:0,playing:false},
+        "observed-redirected": {revision:7,index:0,playing:false},
         "observed-stop": {revision:7,index:0,playing:false},
         "observed-progress": {revision:8,index:1,playing:true},
         "observed-end": {revision:11,index:3,playing:false},
       };
+      const gap = action==="observed-gap";
+      const recheck = action==="observed-recheck", redirected = action==="observed-redirected";
+      const inspect = gap || recheck || redirected;
       const observed = observations[action];
       const repeated = action === "repeated-targets";
       const video = videoBatch || !!observed || action === "video" || wrongFormat;
@@ -396,6 +411,10 @@ for (const agentRuntime of ["standard", "deep"])
         steps[3]!.data = {revision:6, ids:sequence, index:0, playing:true};
         steps[3]!.args.expectedRevision = 5;
         steps.push({name:"media_player",args:{action:"state"},data:{ids:sequence,...observed}});
+        if (redirected) steps.at(-1)!.data.ids = [other,itemId,other,itemId];
+        if (inspect) steps.push({name:"media_get",args:{ids:[itemId,other]},
+          data:{items:[{id:other,available:false},{id:itemId,available:true}]}});
+        if (recheck) steps.push({name:"media_get",args:{ids:[other]},data:{items:[{id:other,available:true}]}});
       }
       if (wrongSource) steps[1]!.data.sourceId = "yt-0123456789b";
       if (badPlayback || repeated) {
@@ -559,6 +578,15 @@ for (const agentRuntime of ["standard", "deep"])
               const context=_messages.filter(m => m.getType()==="system").map(m=>m.text).join(" ");
               assert.match(context, /"latestObservation":/);
               assert.match(context, /"outstanding":\[\]/);
+            }
+            if (inspect && calls===6) {
+              const context=_messages.filter(m => m.getType()==="system").map(m=>m.text).join(" ");
+              if (redirected) assert.doesNotMatch(context,/"prerequisites":/);
+              else assert.match(context,/"unavailable":\[2,3\]/);
+            }
+            if (recheck && calls===7) {
+              const context=_messages.filter(m => m.getType()==="system").map(m=>m.text).join(" ");
+              assert.match(context,/"unavailable":\[\],"unavailableCount":0,"unknown":2/);
             }
             const step = (cancelled || wrongFormat || wrongSource) && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
@@ -726,17 +754,23 @@ for (const agentRuntime of ["standard", "deep"])
               assert.doesNotMatch(instructions[0]!.text, new RegExp(itemId));
               const proof=JSON.parse(messages.at(-1)!.text);
               const trace=proof.executionEvidence.flatMap((e:{progress?:unknown})=>e.progress ? [e.progress] : []);
-              assert.deepEqual(trace, [
+              const details={available:2,unavailable:[2,3],unavailableCount:2,unknown:0};
+              assert.deepEqual(trace.slice(0,3), [
                 {revision:5,position:1,total:2,active:false,remaining:1},
                 {revision:6,position:1,total:4,active:true,remaining:3},
-                {revision:observed.revision,position:observed.index+1,total:4,active:observed.playing,sameSequence:true,
+                {revision:observed.revision,position:observed.index+1,total:4,active:observed.playing,sameSequence:!redirected,
                   remaining:3-observed.index}
               ]);
+              assert.equal(trace.length,recheck ? 5 : gap ? 4 : 3);
               const latest=trace.at(-1)!;
+              if (gap || recheck) assert.deepEqual(trace[3],{...trace[2],prerequisites:details});
+              if (recheck) assert.deepEqual(latest,{...trace[2],
+                prerequisites:{available:2,unavailable:[],unavailableCount:0,unknown:2}});
               assert.deepEqual(JSON.parse(instructions[0]!.text.slice(instructions[0]!.text.indexOf("{"))),
                 {lastChange:trace[1],latestObservation:latest});
               assert.match(proof.currentRequest,/Confira se a sequência continua/);
               assert.match(proof.draftAnswer,/em reprodução/);
+              if (gap) return {verdict:"blocked",reason:"Sequência inativa no item 1 de 4. Itens 2 e 3 indisponíveis na consulta."};
               if (latest.remaining && !latest.active)
                 return {verdict:"blocked",reason:"Sequência inativa no item 1 de 4. Verifique o próximo item para continuar."};
               if (latest.remaining)
@@ -898,7 +932,7 @@ for (const agentRuntime of ["standard", "deep"])
                 : cancelled && step.name === "media_acquire"
                 ? transferError ? {ok:false, code:"transport", recovery:"inspect_only", error:"Conexão interrompida"}
                   : { ok: false, error: "Download cancelado. Nenhuma cópia foi feita." }
-                : { ok: true, data: step.data, detail: step.name };
+                : { ok: true, data: step.name==="media_get" ? step.data.items : step.data, detail: step.name };
               await api("host.respond", { id: w.id, value });
               continue;
             }
@@ -1021,12 +1055,13 @@ for (const agentRuntime of ["standard", "deep"])
           return;
         }
         if (observed) {
-          assert.equal(hosts,5);
+          assert.equal(hosts,steps.length);
           assert.equal(approvals,2);
           assert.deepEqual(message.outputs?.report?.references,[
             {operation:"media_acquire",id:itemId},{operation:"media_player.play",id:itemId}
           ]);
-          if (action==="observed-stop") {
+          if (action==="observed-stop" || inspect) {
+            if (gap) assert.match(message.text,/2 e 3/);
             assert.equal(message.outcome,"blocked");
             assert.match(message.text,/1 de 4/);
             assert.doesNotMatch(message.text,/A sequência segue em reprodução/);

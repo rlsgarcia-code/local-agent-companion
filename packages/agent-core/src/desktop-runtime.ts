@@ -1,4 +1,4 @@
-import { confirmsOrderedTransition, orderedProgress, orderedSnapshot, type OrderedSnapshot } from "./ordered-effect";
+import { confirmsOrderedTransition, orderedProgress, orderedPrerequisites, orderedSnapshot, type OrderedSnapshot } from "./ordered-effect";
 import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
 import {libraryAccess,intrinsicResults,libraryGuide,environmentGroups,environmentRoles} from "./environment-profiles";
@@ -542,6 +542,11 @@ export class OllamaDesktopRuntime extends OllamaModels {
           const effect = read ? undefined : action ? name+"."+action : name;
           if(!read && (approvalDenied || (effect && declinedOperations.has(effect)))) return failure({ok:false,error:"Ação não autorizada."});
           const prior = observedQueue;
+          const cursor = name === "media_get" && prior && lastOrderedChange &&
+            !prior.playing && prior.revision >= lastOrderedChange.revision
+            ? orderedProgress(prior,lastOrderedChange) : undefined;
+          const inspection = cursor?.sameSequence && prior
+            ? {prior, progress:cursor, ids:mediaTools.media_get.parse(input).ids} : undefined;
           if (name === "media_player" && !read) {
             const command = mediaTools.media_player.parse(input);
             if (!prior || command.expectedRevision !== prior.revision)
@@ -682,8 +687,16 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 const entry = resultReferences.safeParse([{ operation: effect, id: itemId ?? collection }]);
                 if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
               }
+              // The adapter supplies typed observations only. Keep target identity
+              // local and discard reads overtaken by another state observation.
+              const progress = orderedProgress(snapshot, read ? lastOrderedChange : undefined);
+              let progressCheck;
+              if (inspection && inspection.prior === observedQueue) {
+                const prerequisites = orderedPrerequisites(inspection.prior,inspection.ids,result.data);
+                if (prerequisites) progressCheck = {...inspection.progress, prerequisites};
+              }
               executionEvidence.push({kind:read?"media_read":"media_effect",
-                effect, progress:orderedProgress(snapshot, read ? lastOrderedChange : undefined),
+                effect, progress:progressCheck ?? progress,
                 coverage:coverage && {scope:coverage.scope,returned:coverage.returned,partialPage:coverage.partialPage},
                 receiptId:runtime.toolCall?.id,
                 resultIds:name === "media_import" ? [...(data?.added ?? []), ...(data?.duplicates ?? [])]
@@ -699,6 +712,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
         };
         if (access.readOnly && name==="media_collection")
           return tool(invoke,{name,description:"List collections or inspect a collection by ID.",schema:mediaTools.media_collection.pick({id:true,cursor:true}).extend({action:z.enum(["list","get"])})});
+        if (name === "media_get")
+          return tool(invoke,{name,schema:mediaTools.media_get,
+            description:"Inspect saved entries by exact IDs from authorized results. For local entries available is a current file identity check, not proof of playback. Missing rows and references have unknown local availability."});
         if (access.readOnly && name==="media_player")
           return tool(invoke,{name,description:"Inspect playback state.",schema:mediaTools.media_player.pick({}).extend({action:z.literal("state")})});
         if (name === "media_acquire") {
