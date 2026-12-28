@@ -376,6 +376,14 @@ test("hold-touch sustains one or two independent contacts and rejects obscured, 
           display.textContent = [starts,peak,sustained,touches.size].join("/");
         };
         document.body.append(b);
+      }
+      const under=document.createElement("button");
+      under.id="under";
+      const layer=document.createElement("canvas");
+      layer.setAttribute("title","untrusted-name");
+      for(const el of [under,layer]){
+        el.style.cssText="position:fixed;left:32px;top:160px;z-index:50;width:100px;height:40px";
+        document.body.append(el);
       }`);
     const gesture = (...selectors:string[]) => ({action:"hold-touch",selectors,ms:300});
     const check = (value:string) => ({action:"expect-text",selector:"#contacts",value});
@@ -385,12 +393,20 @@ test("hold-touch sustains one or two independent contacts and rejects obscured, 
       {id:"clipped",steps:[gesture("#clipped")]},
       {id:"same",steps:[gesture("#steer","button#steer")]},
       {id:"blocked",steps:[gesture("#steer","#covered")]},
+      {id:"covered-click",steps:[{action:"click-element",selector:"#covered"}]},
+      {id:"covered-tap",steps:[{action:"tap-element",selector:"#under"}]},
+      {id:"missing",steps:[{action:"tap-element",selector:"#missing"}]},
     ]}));
     const {job}=await build(f,source);
     const validation=await f.client.startGameValidation("hold",job.id,f.collector.id);
     assert.equal((await settled(f.client,validation.id)).state,"completed");
     const reports=(await f.client.getGameReports(job.id)).slice(1);
-    assert.equal(reports.length,5);
+    assert.equal(reports.length,8);
+    const details=reports.map(r=>r.checks[0]!.detail);
+    assert.match(details[5]!,/control center hit another element/);
+    assert.match(details[6]!,/control center hit a canvas/);
+    assert.doesNotMatch(details[6]!,/untrusted-name/);
+    assert.doesNotMatch(details[7]!,/control center hit/);
     for (const [i,r] of reports.entries()) {
       assert.equal(r.checks[0]!.status,i<2?"passed":"failed",r.checks[0]!.detail);
       assert.deepEqual(r.environment.input,i<2?["touch"]:[]);

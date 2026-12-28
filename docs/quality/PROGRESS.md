@@ -9,7 +9,47 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-## Protocolo v1
+## Meta vigente
+
+Produzir e avaliar entregas completas nos três ambientes. Registrar o pedido,
+a lacuna atual, a observação do produto, a comparação com a entrega do Codex,
+a melhoria no Companion e o resultado da repetição. Conservar as limitações
+medidas. Repetir casos com defeito e conferir a transferência para novos pedidos.
+
+- **Game Design** deve criar jogos originais com qualidade de portal como Poki em
+  2D no plano frontal, 2D visto de cima e 3D. Testar também a combinação de
+  perspectivas em uma campanha. Preservar os critérios comuns de jogo abaixo.
+- **Músicas e Vídeos** deve entender a intenção, pesquisar, baixar a mídia
+  autorizada, confirmar a cópia na biblioteca, reproduzir quando pedido e
+  contornar falhas recuperáveis. Preservar as escolhas, a ordem e os limites
+  da autorização. Relatar itens pendentes e oferecer alternativas viáveis.
+- **Code** deve entregar uma aplicação completa para o pedido, com interface
+  utilizável, regras, dados persistentes, tratamento de falhas, testes e
+  instruções para executar. Avaliar de ponta a ponta em perfil novo.
+
+[Casos de jogos por perspectiva](games-v3.json). A classificação segue o que
+o jogador vê e as decisões que consegue tomar. O eixo de movimento, a câmera e
+a tecnologia de renderização são medidas diferentes. Os códigos G1/G2/G3 abaixo
+identificam os ensaios históricos do protocolo v1.
+
+| Categoria | Prova exigida | Cobertura atual |
+|---|---|---|
+| 2D em plano frontal | Ler distâncias e ameaças no plano da tela, controlar posição e tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos usa câmera frontal fixa com voo horizontal e vertical. Pulso de Luz restringe o movimento a um eixo. Faltam qualificação de jogo frontal no chão, enquadramento e aceite humano. |
+| 2D visto de cima | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | Caso novo. A campanha de voo da pipa não comprova exploração de mapa. |
+| 3D | Profundidade real, câmera em perspectiva, colisões e controle legível nos três setores. | Arcos de Névoa tem evidências de campanha e lacunas de revisão e dificuldade. |
+| Híbrido | Demonstrar em uma partida uma troca jogável entre as três perspectivas. Reter progresso, controles, vida e itens e recuperar a partida após derrota. | Experimento adicional pendente. Medir coerência da mudança de câmera e da ação seguinte. |
+
+O objetivo de comparação é a qualidade da experiência entregue ao jogador.
+Nas gerações B20, B25, B34b e B39 o executor do Companion foi
+`gpt-6.2-sol` no Deep e o planejamento e a avaliação usaram
+`gpt-4.1-mini-2025-04-14`. O Codex escreveu as referências diretamente,
+com acesso aos critérios e possibilidade de revisão manual. A identificação
+exata do modelo das referências, o tempo e o consumo equivalentes ficaram
+sem registro. O mesmo pedido permite comparar produtos. Para isolar o efeito
+da arquitetura será preciso fixar o executor comprovado nos dois lados, o
+contexto de partida, o tempo, o orçamento, as permissões e as chances de revisão.
+
+## Protocolo v1 · linha de base histórica
 
 [Pedidos congelados](cases-v1.json). O agente recebe apenas o pedido em uma conversa
 limpa. Sem conteúdo inicial, arquivos do avaliador, resposta sugerida ou correção
@@ -23,7 +63,7 @@ Sem média compensatória. Cada requisito obrigatório precisa de evidência.
 | Caso | Evidência anterior e lacuna | Aceite da nova prova |
 |---|---|---|
 | Code | Edição de arquivo e comparação simples. Falta aplicação completa. | Abrir offline sem instalar, testar ciclo de transações, centavos, filtros e totais mensais, persistência, entradas inválidas, exportação segura, uso móvel e instruções. |
-| G1 | Sem entrega autônoma. 1D é o espaço de movimento, com renderização em tela 2D. | Movimento em um eixo, decisões de risco, três fases e critérios comuns. |
+| G1 | Sem entrega autônoma. Jogo 2D de movimento em um eixo. | Movimento em um eixo, decisões de risco, três fases e critérios comuns. |
 | G2 | Rascunho Phaser criado pelo agente. Código e preview anteriores preparados pelo teste. | Dois eixos independentes, energia e impulso, três fases e critérios comuns. |
 | G3 | Sem jogo autônomo comprovado. | Cena 3D real com câmera, perspectiva, profundidade, colisões, três fases e critérios comuns. |
 | Mídia | Oito percursos com título e canal exatos, sinal autorizado, player silencioso. Falta recuperação de imprevistos. | Interpretar necessidade indireta, recuperar busca transitória, baixar só a fonte autorizada uma vez, verificar forma de onda, fila, reprodução e persistência. Recusa ou indisponibilidade definitiva exigem saída honesta sem efeito indevido. |
@@ -343,7 +383,7 @@ locais e não fazem parte do Test instalado.
 |---|---|---|
 | Músicas e Vídeos | Busca recuperada, aquisição autorizada, reprodução e persistência de um sinal. Seis buscas e seis cópias simuladas com lotes e revogação. | Mais de uma fonte real autorizada, vídeo e resposta a falhas parciais. |
 | Assistente | Saldo passou nos percursos observados também no controle Codex. Recusa de processo opcional isolada em testes. | Repetir a geração real com a correção e verificar o encerramento pelo agente. |
-| Game Design 1D | Três etapas jogáveis. Referência independente testada. | Evitar ganho passivo, exigir decisões e completar a avaliação autônoma. |
+| Game Design 2D · um eixo | Três etapas jogáveis. Referência independente testada. | Evitar ganho passivo, exigir decisões e completar a avaliação autônoma. |
 | Game Design 2D | Vitória e derrota reproduzidas no build feito pelo agente. | Avaliação autônoma, comparação independente e fluidez. |
 | Game Design 3D | Cena 3D funcional após construção externa. | Resolver vitória sem participação, construir e testar de ponta a ponta e comparar com referência independente. |
 
@@ -506,7 +546,7 @@ Não há evidência para declarar o jogo do avaliador melhor que o Companion.
 * Assistente tem comparação de Saldo e teste de recusa opcional. Falta
   confirmar a conclusão autônoma após a recusa em outra geração real.
 * Game Design tem referências para os três pedidos. B10 foi o mais completo
-  em 2D. Em 1D há ganho passivo e em 3D há vitória sem pilotagem na primeira
+  em 2D. No jogo de um eixo há ganho passivo e em 3D há vitória sem pilotagem na primeira
   entrega e repetição sem produzir arquivos na segunda. A correção da
   repetição passou com modelos simulados. Falta a prova de entrega autônoma
   completa com modelo real e, depois, avaliação humana.
@@ -672,7 +712,7 @@ jogabilidade é uma observação de produto separada desses testes de código.
 |---|---|---|
 | Assistente | Saldo completo no percurso principal, inclusive após negar preview opcional | Testar recarga imediata durante exclusão e outra aplicação |
 | Músicas e Vídeos | Aprovações por finalidade, continuidade de itens independentes, áudio persistido, fila do player | Múltiplas fontes externas autorizadas, falha real intermediária e aquisição de vídeo |
-| Game Design 1D | Partida observada na série anterior | Pontuação passiva e entrega autônoma com testes |
+| Game Design 2D · um eixo | Partida observada na série anterior | Pontuação passiva e entrega autônoma com testes |
 | Game Design 2D | Melhor entrega visual e interativa da série, em B10 | Comprovar testes pelo agente e aceitação de jogabilidade |
 | Game Design 3D | Build e execução de testes pelo agente, controle e dano observados | Atalho de vitória, prova de revisão pelo agente e mensagem final dentro do orçamento |
 
@@ -839,7 +879,7 @@ Não houve atualização de instalação ou envio para o Alien nesta etapa.
 |---|---|---|
 | Assistente | Saldo B16 entregue e verificado no percurso principal | Repetir com outra aplicação e com recarga imediata após confirmar uma exclusão |
 | Músicas e Vídeos | Áudio autorizado real individual, pesquisa recuperada, lote com falha controlada, persistência e player | Várias fontes autorizadas reais, falha intermediária e reprodução pedida no mesmo lote. Aquisição de vídeo continua em aberto |
-| Game Design 1D | Duas versões jogáveis. Em B20 o agente também acionou e consultou os testes | Corrigir recorte e estratégia trivial, preservar tempo para responder e validar novamente |
+| Game Design 2D · um eixo | Duas versões jogáveis. Em B20 o agente também acionou e consultou os testes | Corrigir recorte e estratégia trivial, preservar tempo para responder e validar novamente |
 | Game Design 2D | Jardim dos Ventos B10 com controle e arte consistentes | Repetir a geração com o coletor atualizado e medir uso efetivo pelo agente |
 | Game Design 3D | Arcos B16 com renderização e testes reais, diagnóstico da falha confirmado em B21 | Eliminar vitória com um comando e conferir o ciclo de reparo do agente |
 
@@ -1046,7 +1086,7 @@ jogos gerados ainda têm as falhas verificadas nesta avaliação.
 |---|---|
 | Assistente | Nova geração com dois editores em sequência. Nenhuma atualização perdida e aviso claro se o salvamento for bloqueado. |
 | Músicas e Vídeos | Múltiplas fontes reais autorizadas e falha intermediária. Conferir persistência, fila, mensagem e estado final. A aquisição de vídeo continua separada e pendente. |
-| Game Design 1D | Geração nova sem corte e sem estratégia cega de vitória. Entregar o relatório dentro do orçamento. |
+| Game Design 2D · um eixo | Geração nova sem corte e sem estratégia cega de vitória. Entregar o relatório dentro do orçamento. |
 | Game Design 2D | O próprio agente mede e resolve conflitos de interface em retrato e paisagem. Conferir em aparelho físico. |
 | Game Design 3D | O agente demonstra vitória com controle ativo, derrota sem pilotagem e ausência do atalho de um comando. Corrigir e testar de novo. |
 
@@ -1346,7 +1386,7 @@ executado separadamente, 1.109 no total. Tipos, build e roteiro de roteamento
 LiteLLM passaram. Mudanças locais no engine compartilhado sem troca de
 provedor, alteração de permissões ou instalação no Mac e no Alien. Ainda
 faltam a prova com fontes reais pelo agente padrão e a aquisição de vídeo em
-Músicas e Vídeos. Em Jogos faltam eliminar a vitória cega em 1D, comprovar
+Músicas e Vídeos. Em Jogos faltam eliminar a vitória cega em um eixo, comprovar
 legibilidade em 320 px e validação autônoma em 2D e eliminar a vitória com
 um comando em 3D, antes da avaliação humana da qualidade de jogo.
 
@@ -1537,7 +1577,7 @@ passaram. 1.081 testes principais e 42 de repositório passaram. A prova de
 navegador descartável omitida na suíte padrão passou separadamente. Total
 1.124. Contrato de ferramenta verificado nos dois grafos com provedor simulado.
 Sem implantação, versão assinada, alteração no Alien ou acesso a dados pessoais.
-Os critérios de 1D, 2D, Code e Músicas e Vídeos continuam abertos conforme
+Os critérios dos dois jogos 2D, Code e Músicas e Vídeos continuam abertos conforme
 B25 a B28.
 
 ## B30 · Revisar, compilar e jogar a revisão entregue
@@ -2355,3 +2395,75 @@ passaram. 1.141 testes aprovados, sendo 1.098 principais, 42 do repositório e
 um de Chromium reservado para execução separada. Painel offline com 159
 referências locais conferidas, 22 imagens e 32 aberturas com repetições,
 sem erro de página nem excesso horizontal em 390 e 1.130 px.
+
+## B39 · O jogo inicia por clique e por toque?
+
+**Objetivo e escopo.** Base 01b7e52 na mesma branch. Repetir o G1 histórico
+da B37 com ambiente vazio, sem revelar a falha anterior. O movimento fica
+restrito a um eixo em tela 2D. A [meta revisada](#meta-vigente)
+orienta as próximas gerações por perspectiva. Blocos Studio, coletor
+de navegador e referência do contrato declarativo. Critério de entrada
+compartilhado com a referência do Codex para o mesmo pedido. Iniciar,
+pausar e retomar por clique, três tamanhos com toque e teclado.
+
+**Geração.** Mac SDK, engine dev 1.1.20, Deep OpenAI com os mesmos papéis da
+B38, pedido v1 em sessão nova, bloco de 40 chamadas e 520 mil tokens.
+Rodada `c4034c2f-e564-4af5-b201-a48efd43f3ea` de 172,73 s,
+manifesto `ed58b8074c0ee69c69f17537ae164ccdb090afb57ebe4aedd0a3e41399c2d276`.
+O agente criou a revisão 3 e conferiu o formato da receita. Uma chamada
+expirou em cerca de 10,5 s, sem recibo de uso. O serviço preservou a
+reserva de 240.753. Das dez chamadas, nove informaram 129.072 tokens de
+entrada e 11.930 de saída. Foram contabilizados 381.755. Uma repetição
+precisava de 240.753, com 138.245 restantes. Estado failed antes da
+compilação. A ausência de resposta impede determinar o consumo exato e
+a origem do atraso. Sem renovação nem recuperação por nova sessão paga.
+
+**Verificação independente.** Em perfis locais novos, conferi os cinco
+arquivos por hash e compilei a cópia original. O botão Jogar aparecia no
+DOM, recebia foco e respondia a Enter. O canvas estava acima dele e
+interceptava o clique e o toque. Os cinco cenários interrompidos ficaram
+sem prova das etapas seguintes. No controle Codex sobre a mesma fonte
+acrescentei apenas `.overlay{z-index:10}` e `#game{pointer-events:none}`.
+O build exportado conservou todos os arquivos exceto game.css byte a byte,
+incluindo JavaScript e a receita de testes.
+
+| Prova no Chromium | Original | Reparo Codex | Referência Codex independente |
+|---|---:|---:|---:|
+| Clique em 960 × 540, início, pausa, retorno | 0/1 | 1/1 | 1/1 |
+| Toque em 390 × 740, 568 × 320 e 320 × 568 | 0/3 | 3/3 | 3/3 |
+| Teclado em 640 × 360 | 1/1 | 1/1 | 1/1 |
+| Cenários do próprio Studio | 1/6 | 6/6 | outra implementação |
+
+Controle em Chrome 159 offline, 15 ensaios com entrada normal e leitura
+do elemento sob o centro do controle. O centro do botão estava dentro da
+janela em todos os casos. O verificador externo observa a saída do menu,
+o reaparecimento do controle principal e o retorno ao jogo. A receita do
+Studio confere ainda a tela de pausa, a campanha de toque com três estações,
+2.850 pontos, inação, risco e enquadramento. Compare com a referência
+anterior que admitia vitória por alternância de movimentos. Cobertura do
+Companion para risco e recompensa mais detalhada, primeiro toque bloqueado
+na entrega bruta e conclusão autônoma pendente. A correção do avaliador
+tem identificação própria no painel. Os jogos históricos foram conservados.
+
+**Mudança geral.** O guia de ações orienta a testar a entrada e o retorno
+com clique ou toque. Depois de uma tentativa real malsucedida, o coletor
+mede onde o centro do controle termina e distingue canvas de outra camada.
+Esse aviso continua válido apenas como pista da falha. A observação não
+aceita scripts de teste nem aciona um controle por força. Duas validações
+antes da mudança e duas depois, com Chromium descartável, mesmo projeto e
+receita por condição. Original manteve 3 de 8 verificações e os cinco
+diagnósticos identificaram o canvas. Controle manteve 8 de 8. Validações
+bcace816-bbd6-49fc-b67e-d55deda53e0b e fb036ad1-1043-4107-bba8-aaf1f2dfcc8e.
+Persistem a geração autônoma e a avaliação humana de acabamento, diversão
+e dificuldade. Em mídia e Code valem os ensaios anteriores.
+
+Para repetir o controle externo com os três jogos exportados no painel,
+execute `node scripts/qualify-pulso-entry.mjs DIRETORIO` com Chrome e
+as dependências locais. O JSON conserva também entradas que falharam.
+
+**Regressão.** 1.141 aprovações, sendo 1.098 da suíte principal, 42 do
+repositório e o Chromium descartável executado à parte. Tipos do engine
+e do desktop, build e roteamento LiteLLM local passaram. Painel em Chrome
+offline com 172 referências, 24 imagens e 35 aberturas com repetições, sem
+erros de página ou estouro horizontal em 390 e 1.130 px. Entrega local
+de fonte para o coletor e clientes que utilizam a mesma referência web.

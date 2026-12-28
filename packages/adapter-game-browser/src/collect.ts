@@ -77,7 +77,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       const opened = await openCase(browser, access, viewport, errors, blocked, signal, resources);
       const held=new Set<string>();
       const inputs = new Set<GameObservation["environment"]["input"][number]>();
-      let passed = true, failedStep: number | undefined;
+      let passed = true, failedStep: number | undefined, hitNote = "";
       try {
         for (const [stepIndex, step] of scenario.steps.entries()) {
           signal.throwIfAborted(); const started = Date.now();
@@ -157,7 +157,12 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
             if (step.action === "click" || step.action === "click-element") inputs.add("pointer");
             if (step.action === "tap" || step.action === "tap-element" || step.action === "hold-touch") inputs.add("touch");
             trace.push({ action: step, status: "passed", elapsedMs: Date.now() - started, ...(changedRatio === undefined ? {} : { changedRatio }) });
-          } catch (error) { passed = false; failedStep = stepIndex; trace.push({ action: step, status: "failed", elapsedMs: Date.now() - started, detail: detail(error),
+          } catch (error) {
+            passed = false;
+            failedStep = stepIndex;
+            if (step.action === "click-element" || step.action === "tap-element")
+              hitNote = await failedHitNote(opened.page,step.selector,signal);
+            trace.push({ action: step, status: "failed", elapsedMs: Date.now() - started, detail: detail(error),
             ...(observedText !== undefined ? {observedText} : {}) }); break; }
         }
       } finally {try{for(const key of held)await opened.page.keyboard.up(key).catch(()=>{});}finally{await opened.context.close();} }
@@ -167,7 +172,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       reports.push({ category: "runtime", environment: { ...environment, input: [...inputs] },
         testCase: { suite: suitePath, id: scenario.id }, checks: [{ id: "scenario", status: passed ? "passed" : "failed", detail: passed ? "Saved actions and external assertions were observed; trace/screenshots attached." : failedStep === undefined
           ? "A browser runtime error was observed. Inspect trace.json."
-          : `Step ${failedStep + 1} (${scenario.steps[failedStep]!.action}) failed. Inspect trace.json before changing the game or test.` }],
+          : `Step ${failedStep + 1} (${scenario.steps[failedStep]!.action}) failed.${hitNote} Inspect trace.json before changing the game or test.` }],
         metrics: { observedSteps: trace.length, scenarioIndex: index, ...(scenario.designScenarioId ? { declaredDesignScenario: scenario.designScenarioId } : {}) }, evidenceFiles: files,
         // A recipe names its intended scenario, but generic DOM/pixel checks do
         // not independently establish that scenario's gameplay semantics.
@@ -192,6 +197,25 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       throw new GameProductionUncertain("Browser/resource shutdown was not confirmed. Preserve this job for reconciliation before repeating its observation." + launchDetail);
     }
   }
+}
+
+// Fixed, read-only DOM observation after an actual failed gesture. No project
+// code, selector text, DOM labels or arbitrary attributes enter the summary.
+async function failedHitNote(page: Page, selector: string, signal: AbortSignal): Promise<string> {
+  if (signal.aborted || page.isClosed()) return "";
+  try {
+    const probe = await page.locator(`css=${selector}`).evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const x = box.left + box.width/2, y = box.top + box.height/2;
+      if (box.width <= 0 || box.height <= 0 || x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) return;
+      const hit = document.elementFromPoint(x,y);
+      if (!hit || element.contains(hit)) return;
+      return hit instanceof HTMLCanvasElement ? "canvas" : "other";
+    }, undefined, {timeout:250});
+    if (probe !== "canvas" && probe !== "other") return "";
+    const layer = probe === "canvas" ? "a canvas" : "another element";
+    return ` After failure, the control center hit ${layer}. Check layering and pointer events.`;
+  } catch { return ""; } // An optional observation must preserve the original failure.
 }
 
 async function delay(ms: number, signal: AbortSignal) {

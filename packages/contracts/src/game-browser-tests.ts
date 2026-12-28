@@ -94,7 +94,7 @@ export const gameBrowserTestGuide = `Package test suites at data/playtests.json 
 Steps are strict JSON objects with action and only its listed fields:
 press, key-down, key-up: {key}; key is one ASCII letter/digit, Space, Enter, Escape, ArrowUp, ArrowDown, ArrowLeft or ArrowRight. Release every held key before scenario end; do not press an already held key or reload while holding keys.
 click: {x,y,button?:"left"|"right"}; tap: {x,y}; coordinates are normalized 0..1. Use for canvas positions.
-click-element, tap-element: {selector}. Prefer a unique CSS selector for a visible DOM control over guessed coordinates. Normal pointer or touch hit testing applies, timeout 2000 ms. Verify the resulting visible state.
+click-element, tap-element: {selector}. Use unique CSS. Verify start, pause and resume by real click or tap. Check stacking over canvas. Visibility or keyboard alone cannot prove pointer access. Timeout 2000 ms.
 hold-touch: {selectors:[one or two CSS selectors],ms:1..2000}. Hold visible control centers together, then release. Check the visible effect separately.
 wait: {ms:1..2000}; resize: {width,height} in viewport bounds; reload: no fields.
 expect-in-viewport: {selector}. Check that essential controls and canvas fit at 568x320, 640x360 and 1031x580, before gestures can auto-scroll. Requires one visible element entirely inside the viewport.

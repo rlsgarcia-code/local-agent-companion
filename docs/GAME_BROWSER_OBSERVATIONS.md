@@ -293,3 +293,19 @@ são exercitados também nos testes do serviço.
 As interfaces ainda precisam apresentar e permitir revisar essas evidências,
 e os coletores de qualidade semântica, visual, áudio, desempenho físico, licença
 e avaliação humana continuam previstos no plano integral.
+
+### Diagnóstico de controles cobertos
+
+Confirme a primeira interação e a retomada com `click-element` ou
+`tap-element`. Visibilidade, posição na janela e ativação por teclado
+não bastam para provar que a entrada por ponteiro chega ao controle.
+
+Após falha de uma dessas ações, o coletor pode amostrar o centro do alvo
+com `elementFromPoint` na página isolada. Se o ponto atingir um elemento
+externo ao alvo, o resumo avisa se ele era um canvas ou outro elemento.
+A amostra é posterior à falha. Animação, rolagem ou mudança de layout podem
+mover o alvo. Inspecione a ordem das camadas e as regiões interativas antes
+de alterar a interface. Um filho do alvo conta como parte do controle.
+A consulta é fixa, limitada a 250 ms e não publica texto, atributos ou nomes
+de elementos do projeto no aviso. Seletores ausentes ou ambíguos conservam
+a falha original. Não se força o gesto nem se altera o resultado da prova.
