@@ -188,6 +188,16 @@ export class ArtifactReview {
     return [...new Set(scopes.values())];
   }
 
+  // Scheduling hint only. Checking IDs is cheap, but says nothing about current
+  // bytes, quality or approval. Those still require review and accepted receipts.
+  hasReportedChecks() {
+    const required = this.report.validationCriteria;
+    if (!required?.length) return false;
+    const receipts = this.latest();
+    return receipts.every(item => item.status === "passed") &&
+      required.every(id => receipts.some(item => item.proof!.criterionIds.includes(id)));
+  }
+
   async current(items = this.latest()) {
     try {
       for (const item of items) {

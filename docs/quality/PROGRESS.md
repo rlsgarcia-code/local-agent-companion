@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -3121,3 +3121,122 @@ node scripts/qualify-stale-writes.mjs PAINEL B47
 node scripts/qualify-saldo-local.mjs PAINEL
 node scripts/qualify-saldo-writers.mjs PAINEL
 ```
+
+## B48 · O efeito confirmado sobrevive em outra aba?
+
+**73,3% de avanço estimado nos objetivos.** Mantenho os marcos B41 com a
+nota da B47. Code 90%, Game Design 50%, Músicas e Vídeos 80%. A persistência
+com concorrência continua em 10/20. A prova nova demonstra a capacidade em outro
+pedido, mas Saldo B47 ainda perde dados. O produto funciona bem em Chrome
+offline. O Companion falhou ao fechar a execução e responder ao usuário.
+
+**Objetivo e origem.** Verificar a generalização após 222f9fa na branch
+test/environment-product-quality. Base do engine, commit 222f9fa. Um novo
+pedido em [cases-v4.json](cases-v4.json), sem revelar os testes externos.
+Desta vez o usuário pediu atendimento simultâneo em duas abas. Estante é o
+primeiro pedido de Code com essa condição explícita. A diferença importa ao
+comparar com o risco descoberto no Saldo. As evidências medem o resultado
+e a decisão de entrega separadamente. Sem instalação, publicação ou mudanças
+de permissão, provedor, reserva, credenciais ou contratos de outros clientes.
+
+**Geração isolada.** Engine 1.1.20 de desenvolvimento, Home isolada,
+perfil de qualificação, conversa nova em Deep no Assistente, pasta vazia,
+mesmos três papéis de B47 e 296,35 s. Registro 9b844f07-49b6-43c8-99ed-a26d0412799e.
+Uma leitura inicial do pedido falhou ao resolver o diretório antes de abrir
+a sessão. Houve uma única geração real. Os arquivos index.html, README.md e
+test-estante.cjs saíram da pasta de trabalho por cópia final do coletor. Os
+originais do Companion ficaram intactos, inclusive depois de constatar a
+falha. A referência do Codex foi escrita diretamente para o mesmo pedido,
+com critérios conhecidos e antes de inspecionar a entrega gerada. Comparação
+de produto com meios e orçamento distintos, sem confirmação de modelo idêntico.
+
+### Comparação em Chrome offline
+
+Cada coluna começou com um perfil limpo por cenário. Conferência visual
+e funcional em 390 e 1.200 px, 812 px de altura. Persistência por recarga
+e consulta em aba independente do mesmo perfil, sem trocar de arquivo.
+Os dois aplicativos usam IndexedDB com leitura, conferência e alteração na
+mesma transação de escrita e só fecham o formulário após a confirmação.
+
+| Prova | Companion B48 | Codex |
+|---|---|---|
+| Fluxo completo nas duas larguras | 12/12 em cada uma | 12/12 em cada uma |
+| Interromper uma transação, reler e tentar novamente | 4/4 em cada largura | 4/4 em cada largura |
+| Duas saídas com saldo suficiente | 10/10 pares gravaram as duas | 10/10 |
+| Duas saídas disputam a última unidade | 10/10 pares com apenas uma confirmação | 10/10 |
+| Duas devoluções da mesma unidade | 10/10 pares, uma única devolução efetiva | 10/10 |
+
+O agente sinalizou duplicata e saldo insuficiente. Pesquisa por nome e
+código, filtro por pessoa, exportação do recorte com cabeçalho e uma linha,
+atraso, devoluções de 1 e 2 unidades, saldo e histórico após reabrir conferidos.
+A referência mostra quantidades nos três cartões e usa menos altura para a
+lista em 390 px. O Companion mostra unidades disponíveis e contagem de
+empréstimos nos outros cartões. Conferi as quantidades nas linhas para comparar.
+O Companion inclui o cadastro no histórico e oferece guia interno. O Codex
+registra saídas e devoluções e mantém os totais visíveis nas três listas.
+
+O teste de falha intercepta o primeiro put na página do ensaio e aborta a
+transação antes da confirmação. A aplicação mostra erro e conserva o nome,
+uma segunda aba vê as cinco unidades e a nova tentativa na tela original
+persiste uma única saída de três. Sem alterar o código entregue ou inserir dados
+no armazenamento pelo coletor. Para os outros 30 pares por versão, os formulários
+ficam abertos em duas abas e os botões são acionados com o mesmo prazo.
+Diferença dos inícios de até 2 ms por versão nesta execução. O teste confere
+as respostas, o aviso e o responsável preservado no conflito de saída.
+A terceira aba reabre, soma unidades e confere o histórico. Proximidade
+da ativação de botões difere de simultaneidade interna das transações.
+Total de 34 percursos e 122 observações por versão, com repetição. Sem erro
+de página. Limites em aparelhos físicos, Safari, edição em caminhos diferentes,
+reinício do computador, corrupção física, grande volume e avaliação humana.
+
+### Por que o usuário não recebeu o fechamento?
+
+O modelo gravou os três arquivos e obteve uma validação em cópia isolada sem
+rede para c1 até c8. Ela executou a lógica extraída do HTML, com dados em
+memória e estoque desatualizado. O teste do próprio agente não abriu duas abas
+nem mediu a renderização. O manual listava essas verificações. A prévia
+opcional por servidor ficou fora das ações autorizadas do ensaio. Depois da
+recusa houve 6 chamadas de inferência concluídas (77.966 tokens), 5 leituras
+e nenhuma nova gravação ou validação. Dois intervalos de fonte já tinham sido
+lidos integralmente. O executor não chegou à revisão final.
+
+O serviço contabilizou 22 chamadas, 240.049 tokens de entrada e 22.124 de
+saída. Restaram 257.827 dos 520.000 autorizados, com um único bloco de
+40 chamadas. O tamanho estimado da próxima reserva ultrapassou esse saldo.
+A última reserva admitida foi de 271.301. A estimativa recusada não ficou
+registrada com valor exato. O controle exige margem antes de admitir o pedido.
+Os 520 mil representam o teto do ensaio, não o consumo observado. Sem concessão
+nova ou continuação. A medição isolou o erro de fechamento do funcionamento
+dos arquivos em uma execução de verdade. Sem atribuir a falha apenas às leituras.
+
+### B49 · Encerrar com o que foi demonstrado
+
+Mudei a orientação de encerramento no engine compartilhado. Quando os resultados
+mais recentes da execução e do contrato atingem todos os IDs obrigatórios com
+status positivo, o executor é orientado a redigir a entrega com observações e
+limitações. Para investigar mais, deve delimitar a lacuna e consultar somente
+as partes que faltam. Se uma inicialização foi recusada, respeitar essa escolha e
+informar o que ficou fora da observação. Uma inspeção de texto não demonstra
+uma execução ao vivo. Nenhum dado de ferramenta vira instrução. A decisão de
+conclusão continua dependendo de escopo, versão, cobertura, permissões e
+avaliação independente. Um teste aprovado pode ser incompleto ou estar desatualizado.
+O sinal de progresso não aprova, bloqueia nem oculta ferramentas.
+
+Os testes cobrem prova faltante, resultado substituído, escopo adicional
+com erro, mudança de contrato e de execução, revisão de arquivo desatualizado,
+recusa de prévia opcional e obrigatória e parecer que rejeita o comprovante.
+A base local passou em check, build, 1.115 testes gerais, 42 do repositório,
+smoke de roteamento e coleta real de navegador isolado. O item de navegador,
+pulado por padrão, foi executado à parte. Zero falhas. A eficácia dessa
+instrução em nova geração com modelo continua pendente. Nenhum bloco foi renovado.
+
+**Reprodução.** Abrir no painel local Geracao48.json (pedido original, versão,
+modelos e hashes), Consumo48.json (só contagens, caminhos e metadados de
+execução) e Estante48.json (Chrome, tentativas e dados fictícios). Usar
+`node scripts/qualify-estante.mjs PAINEL` numa cópia do diretório de evidências,
+com Chrome instalado e as pastas Companion/Estante-B48 e Codex/Estante.
+O programa cria capturas e JSON. Os seletores e verificações de interface
+pertencem ao ensaio. Nenhum caso de teste, nome de produto, operação do caso
+ou tecnologia de armazenamento foi usado para direcionar o comportamento do
+agente. A próxima qualificação deve medir encerramento com outro objetivo,
+sem reabrir nem renovar a geração aqui encerrada.

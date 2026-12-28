@@ -31,6 +31,35 @@ async function fixture(t: test.TestContext, runId = "run") {
   return { review, report, plan, options, dir, write };
 }
 
+test("closing hint follows current-run scopes without elevating reported coverage to proof", async t => {
+  const {dir, review, plan, report, options, write} = await fixture(t);
+  const hint = () => review.hasReportedChecks();
+  assert.equal(hint(), false);
+  await write("2");
+  await review.run(plan,options);
+  assert.equal(hint(),true);
+  assert.equal(new ArtifactReview(dir, report, "unrelated").hasReportedChecks(),false);
+  await write("3");
+  assert.equal(hint(),true); // A cheap hint cannot detect changes on disk.
+  assert.equal((await review.review(["data/count"]))?.status,"failed");
+  await review.run(plan,{...options,callId:"failed"});
+  assert.equal(hint(),false);
+  await write("2");
+  await review.run(plan,{...options,callId:"fixed"});
+  assert.equal(hint(),true);
+  report.criteria.push("independent observation");
+  report.validationCriteria = ["c1","c2"];
+  assert.equal(hint(),false);
+  await review.run(plan,{...options,callId:"partial"});
+  assert.equal(hint(),false);
+  await review.run({...plan,criterionIds:["c2"]},{...options,callId:"second"});
+  assert.equal(hint(),true);
+  await review.run({...plan,dimension:"integrity"},{...options,callId:"another",execute:async()=>"bad"});
+  assert.equal(hint(),false);
+  report.validationCriteria = [];
+  assert.equal(hint(),false);
+});
+
 test("review sees opening and closing observations within the source budget, separate from stored receipts", async t => {
   const { dir, review, report, plan, options, write } = await fixture(t);
   await write("2");
