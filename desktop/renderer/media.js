@@ -152,11 +152,12 @@ function audioDiagnostics() {
       const info = await request(remote ? "audio-update-check" : "audio-check");
       online.hidden = !info.homebrew;
       const summary = info.blocked && info.videoBlocked ? "Aquisição indisponível" :
-        info.blocked ? "Áudio indisponível" : info.issues.length ? "Verifique as ferramentas" : "Ferramentas prontas";
+        info.blocked ? "Áudio indisponível" : info.videoBlocked ? "Vídeo indisponível" : info.issues.length ? "Verifique as ferramentas" : "Ferramentas prontas";
       report.replaceChildren(node("strong", summary),
         node("div", "yt-dlp " + (info.version || "—") + " · Testado com " + info.testedRelease),
         node("div", (info.runtime === "node" ? "Node " : "Deno ") + (info.js || "—") +
-          " · EJS " + (info.ejs || "—") + " · FFmpeg " + (info.ffmpeg || "—") + (info.mp3 ? " · MP3 ✓" : "")));
+          " · EJS " + (info.ejs || "—") + " · FFmpeg " + (info.ffmpeg || "—") + (info.mp3 ? " · MP3 ✓" : "") +
+          (info.hasProbe ? " · FFprobe ✓" : "")));
       for (const issue of info.issues) report.append(node("div", issue));
       showRelease(info);
       help.textContent = info.homebrew

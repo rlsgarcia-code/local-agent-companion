@@ -8,11 +8,11 @@ import { promisify } from "node:util";
 // browser session, proxy credentials, plugin, config or shell command.
 export function audioPrograms() {
   if (process.platform === "linux" && process.env.FLATPAK_ID) {
-    return { downloader: "/app/bin/yt-dlp", ffmpeg: "/usr/bin/ffmpeg",
+    return { downloader: "/app/bin/yt-dlp", ffmpeg: "/usr/bin/ffmpeg", ffprobe: "/usr/bin/ffprobe",
       js: "node:/app/lib/companion/resources/companion-engine/node" };
   }
   const dir = process.arch === "arm64" ? "/opt/homebrew/bin" : "/usr/local/bin";
-  return { downloader: dir + "/yt-dlp", ffmpeg: dir + "/ffmpeg", js: "deno:" + dir + "/deno" };
+  return { downloader: dir + "/yt-dlp", ffmpeg: dir + "/ffmpeg", ffprobe: dir + "/ffprobe", js: "deno:" + dir + "/deno" };
 }
 
 export function audioEnvironment(cwd: string) {
@@ -30,7 +30,7 @@ export function releaseNumber(value: unknown) {
   if (month >= 1 && month <= 12 && new Date(utc).getUTCDate() === day) return utc;
 }
 
-export function describeAudio(versionOutput: string, debug: string, encoders: string, runtime: "deno" | "node", executable: boolean) {
+export function describeAudio(versionOutput: string, debug: string, encoders: string, runtime: "deno" | "node", executable: boolean, hasProbe: boolean) {
   const candidate = versionOutput.trim();
   const installed = releaseNumber(candidate);
   const version = installed ? candidate : undefined;
@@ -43,7 +43,7 @@ export function describeAudio(versionOutput: string, debug: string, encoders: st
   // Missing verbose metadata alone must not disable working Flatpak or custom builds.
   const blocked = !candidate || !mp3 || !executable;
   // Video is remuxed, so it does not depend on an MP3 encoder.
-  const videoBlocked = !candidate || !encoders.trim() || !executable;
+  const videoBlocked = !candidate || !encoders.trim() || !executable || !hasProbe;
   const issues: string[] = [];
   if (!candidate) issues.push("yt-dlp indisponível.");
   else if (!version) issues.push("Versão do yt-dlp não identificada.");
@@ -51,14 +51,15 @@ export function describeAudio(versionOutput: string, debug: string, encoders: st
   if (!executable) issues.push("Runtime JavaScript indisponível.");
   else if (!js || !ejs) issues.push("Suporte JavaScript não confirmado pelo yt-dlp.");
   if (!mp3) issues.push(encoders ? "Codificador MP3 ausente." : "FFmpeg indisponível.");
-  return { version, runtime, js, ejs, ffmpeg, mp3, blocked, videoBlocked, issues, testedRelease,
+  if (!hasProbe) issues.push("FFprobe indisponível para validar vídeo.");
+  return { version, runtime, js, ejs, ffmpeg, hasProbe, mp3, blocked, videoBlocked, issues, testedRelease,
     homebrew: process.platform === "darwin" };
 }
 
 async function probe() {
   const cwd = await mkdtemp(path.join(tmpdir(), "companion-audio-"));
   try {
-    const { downloader, ffmpeg, js } = audioPrograms();
+    const { downloader, ffmpeg, ffprobe, js } = audioPrograms();
     const run = async (bin: string, args: string[]) => {
       try {
         return await promisify(execFile)(bin, args, {
@@ -69,15 +70,16 @@ async function probe() {
     };
     const flags = ["--ignore-config", "--no-plugin-dirs", "--no-cache-dir"];
     // Offline inventory only. Never return or persist raw verbose logs.
-    const [release, inventory, codecs, executable] = await Promise.all([
+    const [release, inventory, codecs, probeVersion, executable] = await Promise.all([
       run(downloader, [...flags, "--version"]),
       run(downloader, [...flags, "--no-remote-components", "--no-js-runtimes", "--js-runtimes", js,
         "--verbose", "--list-impersonate-targets"]),
       run(ffmpeg, ["-nostdin", "-encoders"]),
+      run(ffprobe, ["-version"]),
       access(js.slice(js.indexOf(":") + 1), constants.X_OK).then(() => true, () => false),
     ]);
     return describeAudio(release.stdout, inventory.stderr, codecs.stderr + "\n" + codecs.stdout,
-      js.startsWith("node:") ? "node" : "deno", executable);
+      js.startsWith("node:") ? "node" : "deno", executable, /^ffprobe version /m.test(probeVersion.stdout));
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

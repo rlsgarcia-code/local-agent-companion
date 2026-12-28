@@ -348,15 +348,16 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["video", "wrong-format", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
       const refusedPlay = action === "decline-play";
       const ranked = action === "ranked-page";
       const mismatch = action === "partial-mismatch";
-      const playAvailable = action === "partial-play" || action === "partial-denied" || mismatch;
-      const playApproved = action === "partial-play";
+      const videoBatch = action === "partial-video";
+      const playAvailable = videoBatch || action === "partial-play" || action === "partial-denied" || mismatch;
+      const playApproved = videoBatch || action === "partial-play";
       const onlyCopies = action === "only-copies";
       const partial = onlyCopies || playAvailable || action === "partial-copies";
       const acquisitionIds: string[] = [];
@@ -364,7 +365,8 @@ for (const agentRuntime of ["standard", "deep"])
       const redirect = action === "redirect-copies";
       const copies = partial || restricted || redirect;
       const wrongFormat = action === "wrong-format";
-      const video = action === "video" || wrongFormat;
+      const video = videoBatch || action === "video" || wrongFormat;
+      const selectedFormat = videoBatch ? { format:"video" } : {};
       const audio = copies || video || action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
@@ -383,7 +385,7 @@ for (const agentRuntime of ["standard", "deep"])
       if (copies) {
         steps[0]!.data.items = ids.map(id => ({id,title:"Aula "+id}));
         steps.splice(1,3,...ids.slice(0,3).map((sourceId,i)=>({
-          name:"media_acquire",args:{sourceId}, data:{itemId:String(i+1).repeat(64),duplicate:false,sourceId}
+          name:"media_acquire",args:{sourceId,...selectedFormat}, data:{itemId:String(i+1).repeat(64),duplicate:false,sourceId}
         })));
       }
       if (ranked) {
@@ -512,7 +514,7 @@ for (const agentRuntime of ["standard", "deep"])
             if (copies && calls) {
               const selected = calls===1 ? ids.slice(0,3) : calls===2 && !onlyCopies ? [ids[1],ids[3]] : [];
               const message = selected.length ? new AIMessage({content:"",tool_calls:selected.map((sourceId,i) => ({
-                name:"media_acquire", args:{sourceId}, id:"select"+calls+i, type:"tool_call" as const
+                name:"media_acquire", args:{sourceId,...selectedFormat}, id:"select"+calls+i, type:"tool_call" as const
               }))}) : new AIMessage("Tudo pronto.");
               calls++;
               return {generations:[{message,text:message.text}]};
@@ -727,7 +729,7 @@ for (const agentRuntime of ["standard", "deep"])
             ...(audio ? { authorizedAudio: true } : {}),
             ...(video ? { authorizedVideo: true } : {}),
             request:
-              (continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : video ? "Baixe e reproduza o vídeo autorizado da minha aula." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : videoBatch ? "Baixe e reproduza o vídeo autorizado de cada uma das três aulas, mesmo se só algumas estiverem disponíveis." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : video ? "Baixe e reproduza o vídeo autorizado da minha aula." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -745,13 +747,15 @@ for (const agentRuntime of ["standard", "deep"])
         const lib = partial ? new MediaLibrary(directory, {
           allowed: () => true,
           search: async () => references(ids.map(id => ({href:"/watch?v="+id.slice(3),title:"Aula "+id}))),
-          acquire: async (source, folder, _signal, grant) => {
-            await grant!.authorize("audio",async () => {
+          acquire: async (source, folder, _signal, grant, format) => {
+            assert.equal(format, videoBatch ? "video" : "audio");
+            await grant!.authorize(format,async () => {
               prompts++;
               return {response:2,checkboxChecked:true};
             },()=>true);
-            await writeFile(path.join(folder,"audio.mp3"),Buffer.concat([Buffer.from("ID3"+source.id),Buffer.alloc(1024)]));
-            if (source.id === ids[1]) throw new AcquisitionError("unavailable");
+            await writeFile(path.join(folder,videoBatch ? "video.mp4" : "audio.mp3"),
+              Buffer.concat([Buffer.from((videoBatch ? "0000ftypisom" : "ID3")+source.id),Buffer.alloc(1024)]));
+            if (source.id === ids[1]) throw new AcquisitionError(videoBatch ? "conversion" : "unavailable");
           },
         }) : undefined;
         if (lib) t.after(()=>lib.close());
@@ -778,7 +782,7 @@ for (const agentRuntime of ["standard", "deep"])
                 await api("approvals.respond",{id:w.id,value:playApproved || mismatch});
                 continue;
               }
-              if (video && approvals===1) assert.equal(w.payload.mediaFormat,"video");
+              if (video && (approvals===1 || videoBatch)) assert.equal(w.payload.mediaFormat,"video");
               assert.equal(w.payload.mediaOperation, audio && (copies || approvals === 1) ? "media_acquire" : undefined);
               await api("approvals.respond", { id: w.id, value: redirect && approvals===2
                 ? {approved:false,guidance:"Pare após a primeira aula."}
@@ -805,7 +809,7 @@ for (const agentRuntime of ["standard", "deep"])
               assert.deepEqual(w.payload.input, step.args);
               if (lib) {
                 const value = await lib.invoke(step.name as MediaTool,step.args,w.id,false,undefined,consent).catch(error => {
-                  if (!(error instanceof AcquisitionError) || !consent.canSkipTarget(error.code)) throw error;
+                  if (!(error instanceof AcquisitionError) || !consent.canSkipTarget(error.code,videoBatch ? "video" : "audio")) throw error;
                   return {ok:false,code:error.code,recovery:"skip_target",error:error.message,data:undefined};
                 });
                 if (step.name==="media_acquire" && value.ok) acquisitionIds.push((value.data as {itemId:string}).itemId);
@@ -904,7 +908,7 @@ for (const agentRuntime of ["standard", "deep"])
           }
           if (lib) {
             assert.equal(prompts,1);
-            assert.equal(consent.snapshot().audio,2);
+            assert.deepEqual(consent.snapshot(),{search:0, audio:videoBatch ? 0 : 2, video:videoBatch ? 2 : 0});
             assert.equal(new Set(acquisitionIds).size,2);
             assert.match(message.text,/Aula yt-0123456789b/);
             const saved = message.text.split("Cópias disponíveis na biblioteca (2)")[1]!;

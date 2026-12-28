@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { audioEnvironment, audioPrograms, inspectAudio } from "./media-diagnostics";
 import { createWriteStream } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
@@ -31,14 +32,18 @@ const restrictions = {
 } as const;
 
 export class AcquisitionError extends Error {
-  constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions, limitReason?: "filter") {
+  constructor(readonly code: keyof typeof reasons, restriction?: keyof typeof restrictions, detail?: "filter" | "video-format" | "video-integrity") {
     super(code === "restricted" && restriction
       ? restrictions[restriction] + " Nenhuma cópia foi salva."
         + (restriction === "forbidden" ? " Confira a versão em Biblioteca → Diagnóstico de mídia." : "")
         + " Se você já tem o arquivo autorizado, use Biblioteca → Importar."
-      : code === "limit" && limitReason === "filter"
+      : code === "limit" && detail === "filter"
         ? "O filtro exige uma gravação de até uma hora, fora de uma transmissão ao vivo. Nenhuma cópia foi salva."
-        : reasons[code]);
+        : code === "unavailable" && detail === "video-format"
+          ? "O vídeo recebido exige outro formato. É necessário MP4 com H.264 e AAC até 720p. Nenhuma cópia foi salva."
+          : code === "conversion" && detail === "video-integrity"
+            ? "Não foi possível verificar as trilhas de imagem e áudio. Nenhuma cópia foi salva."
+            : reasons[code]);
   }
 }
 
@@ -190,14 +195,67 @@ export async function downloadMedia(id: string, dir: string, signal: AbortSignal
   if ((await stat(output)).size > seconds * 24000 + 4096) throw new AcquisitionError("limit");
 }
 
+const videoIntegrityError = () => new AcquisitionError("conversion", undefined, "video-integrity");
+
+// Parse only ffprobe's selected fields. No filenames, metadata or stderr
+// from external media ever cross the adapter boundary.
+export function videoInventory(text: string, source: boolean) {
+  let info;
+  try { info = JSON.parse(text); } catch { throw videoIntegrityError(); }
+  if (!Array.isArray(info?.streams)) throw videoIntegrityError();
+  const v = info.streams.find((s: {codec_type?:string}) => s?.codec_type === "video");
+  const a = info.streams.find((s: {codec_type?:string}) => s?.codec_type === "audio");
+  if (!v || !a || (!source && info.streams.length !== 2)) throw videoIntegrityError();
+  if (![v.width, v.height].every(n => Number.isSafeInteger(n) && n > 0)) throw videoIntegrityError();
+  if (v.codec_name !== "h264" || a.codec_name !== "aac" || v.height > 720)
+    throw new AcquisitionError("unavailable", undefined, "video-format");
+  const durations = [v.duration, a.duration, info?.format?.duration];
+  for (const duration of durations) {
+    if (typeof duration !== "string" || !Number.isFinite(Number(duration)) || Number(duration) <= 0) throw videoIntegrityError();
+    // Fragmented MP4 can include preroll. Enforce the source limit before remux.
+    if (source && Number(duration) > seconds) throw new AcquisitionError("limit");
+  }
+  const packets = [v.nb_read_packets, a.nb_read_packets];
+  if (!packets.every(n => typeof n === "string" && /^[1-9][0-9]*$/.test(n) && Number.isSafeInteger(Number(n))))
+    throw videoIntegrityError();
+  return { video: String(v.nb_read_packets), audio: String(a.nb_read_packets) };
+}
+
+async function inspectVideo(dir: string, signal: AbortSignal, source: boolean) {
+  signal.throwIfAborted();
+  try {
+    const {stdout, stderr} = await promisify(execFile)(audioPrograms().ffprobe, [
+      "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2",
+      "-count_packets", "-show_entries", "stream=codec_type,codec_name,width,height,nb_read_packets,duration:format=duration",
+      "-of", "json", "-i", path.join(dir, source ? "input" : "video.mp4"),
+    ], {cwd:dir, env:audioEnvironment(dir), shell:false, signal, timeout:30000,
+      killSignal:"SIGKILL", maxBuffer:64 * 1024, encoding:"utf8"});
+    signal.throwIfAborted();
+    // A partial MP4 can produce a successful exit and a short packet count.
+    if (stderr.trim()) throw videoIntegrityError();
+    return videoInventory(stdout, source);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof AcquisitionError) throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "EACCES") throw new AcquisitionError("dependency");
+    throw videoIntegrityError();
+  }
+}
+
 // Require both streams, drop auxiliary data and never follow external references.
 // A single multiplexed HTTPS rendition keeps both byte limits enforceable.
 export async function prepareVideo(ffmpeg: string, dir: string, signal: AbortSignal) {
+  const before = await inspectVideo(dir, signal, true);
   await run(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
     "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2", "-i", path.join(dir,"input"),
     "-map", "0:v:0", "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
-    "-sn", "-dn", "-c", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-    "-f", "mp4", "pipe:1"], dir, path.join(dir,"video.mp4"), signal, () => {}, false);
+    "-sn", "-dn", "-c", "copy", "-movflags", "frag_keyframe+delay_moov+default_base_moof",
+    // Delay the header to preserve the initial track offsets. Limit fragments
+    // even when keyframes are sparse (large offsets on non-seekable output).
+    "-frag_duration", "2000000", "-f", "mp4", "pipe:1"], dir, path.join(dir,"video.mp4"), signal, () => {}, false);
+  const after = await inspectVideo(dir, signal, false);
+  if (before.video !== after.video || before.audio !== after.audio) throw videoIntegrityError();
 }
 
 export const downloadAudio = downloadMedia;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { audioEnvironment, checkHomebrew, describeAudio, releaseNumber, testedRelease } from "../desktop/media-diagnostics";
-import { acquisitionFailure, downloadAudio } from "../desktop/audio-acquisition";
+import { acquisitionFailure, downloadAudio, videoInventory } from "../desktop/audio-acquisition";
 
 const inventory = "[debug] Optional libraries: other-0, yt_dlp_ejs-0.9.0, private-42\n[debug] JS runtimes: deno-2.9.10";
 const codecs = "ffmpeg version 8.1.2 Copyright\n A....D libmp3lame    encoder";
@@ -17,31 +17,31 @@ test("audio releases compare as calendar dates including unpadded formula versio
 
 test("local inventory never leaks paths, environment, URLs or raw output", () => {
   const secret = "https://private.invalid/?token=secret /tmp/private";
-  const info = describeAudio(testedRelease+"\n", inventory+"\n"+secret, codecs+"\n"+secret, "deno", true);
+  const info = describeAudio(testedRelease+"\n", inventory+"\n"+secret, codecs+"\n"+secret, "deno", true, true);
   assert.deepEqual(info.issues, []);
   assert.equal(info.blocked, false);
   assert.equal(info.js, "2.9.10");
   assert.equal(info.ejs, "0.9.0");
   assert.equal(info.ffmpeg, "8.1.2");
   assert.doesNotMatch(JSON.stringify(info), /private|secret|tmp/);
-  assert.doesNotMatch(JSON.stringify(describeAudio(secret, secret, secret, "node", false)), /private|secret|tmp/);
+  assert.doesNotMatch(JSON.stringify(describeAudio(secret, secret, secret, "node", false, true)), /private|secret|tmp/);
   const env = audioEnvironment("/scratch");
   assert.equal(env.HOME, "/scratch");
   assert.deepEqual(Object.keys(env).sort(), ["HOME","LANG","PATH","PYTHONNOUSERSITE","PYTHONUTF8","TMPDIR"]);
 });
 
 test("old or unfamiliar versions warn without blocking, missing dependencies or encoder block", () => {
-  const old = describeAudio("2026.06.09", inventory, codecs, "deno", true);
+  const old = describeAudio("2026.06.09", inventory, codecs, "deno", true, true);
   assert.equal(old.blocked, false);
   assert.match(old.issues.join(" "), /anterior/);
-  const flatpak = describeAudio("custom", inventory.replace("deno-2.9.10", "node-22.23.4"), codecs, "node", true);
+  const flatpak = describeAudio("custom", inventory.replace("deno-2.9.10", "node-22.23.4"), codecs, "node", true, true);
   assert.equal(flatpak.js, "22.23.4");
   assert.equal(flatpak.blocked, false);
   assert.equal(flatpak.version, undefined);
-  assert.equal(describeAudio(testedRelease, "", codecs, "node", true).blocked, false);
-  assert.equal(describeAudio("", inventory, codecs, "deno", true).blocked, true);
-  assert.equal(describeAudio(testedRelease, "", codecs, "deno", false).blocked, true);
-  assert.equal(describeAudio(testedRelease, inventory, "--enable-libmp3lame", "deno", true).blocked, true);
+  assert.equal(describeAudio(testedRelease, "", codecs, "node", true, true).blocked, false);
+  assert.equal(describeAudio("", inventory, codecs, "deno", true, true).blocked, true);
+  assert.equal(describeAudio(testedRelease, "", codecs, "deno", false, true).blocked, true);
+  assert.equal(describeAudio(testedRelease, inventory, "--enable-libmp3lame", "deno", true, true).blocked, true);
   assert.match(acquisitionFailure("HTTP Error 403").message, /403.*Diagnóstico de mídia/);
   assert.equal(acquisitionFailure("HTTP Error 403").code, "restricted");
 });
@@ -73,10 +73,38 @@ test("update check uses only the permitted Homebrew formula and fails safely off
 });
 
 test("MP4 remux requires the downloader, runtime and FFmpeg but not libmp3lame",()=>{
-  const noMp3=describeAudio(testedRelease,inventory,"ffmpeg version 8.1.2","deno",true);
+  const noMp3=describeAudio(testedRelease,inventory,"ffmpeg version 8.1.2","deno",true, true);
   assert.equal(noMp3.blocked,true);
   assert.equal(noMp3.videoBlocked,false);
-  assert.equal(describeAudio(testedRelease,inventory,"","deno",true).videoBlocked,true);
-  assert.equal(describeAudio(testedRelease,inventory,codecs,"deno",false).videoBlocked,true);
-  assert.equal(describeAudio("",inventory,codecs,"deno",true).videoBlocked,true);
+  assert.equal(describeAudio(testedRelease,inventory,"","deno",true, true).videoBlocked,true);
+  assert.equal(describeAudio(testedRelease,inventory,codecs,"deno",false, true).videoBlocked,true);
+  assert.equal(describeAudio("",inventory,codecs,"deno",true, true).videoBlocked,true);
+});
+
+test("a missing video probe blocks only video acquisition", () => {
+  const info = describeAudio(testedRelease, inventory, codecs, "deno", true, false);
+  assert.equal(info.blocked, false);
+  assert.equal(info.videoBlocked, true);
+  assert.match(info.issues.join(" "), /FFprobe/);
+});
+
+test("MP4 inventory checks the actual packets, both codecs, video height and source limit", () => {
+  const video = { codec_type:"video", codec_name:"h264", width:1280, height:720, nb_read_packets:"240", duration:"3600.000" };
+  const audio = { codec_type:"audio", codec_name:"aac", nb_read_packets:"444", duration:"3599.96" };
+  const inspect = (streams: unknown[], duration = "3600", source = true) =>
+    videoInventory(JSON.stringify({ streams, format:{ duration } }), source);
+  assert.deepEqual(inspect([audio,video]), {video:"240", audio:"444"});
+  assert.throws(() => inspect([audio,video],"3600.1"), {code:"limit"});
+  assert.throws(() => inspect([audio,{...video,duration:"3601"}]), {code:"limit"});
+  assert.throws(() => inspect([audio,{...video,height:722}]), {code:"unavailable"});
+  assert.throws(() => inspect([audio,{...video,codec_name:"mpeg4"}]), {code:"unavailable"});
+  assert.throws(() => inspect([video,{...audio,codec_name:"mp3"}]), {code:"unavailable"});
+  for (const broken of ["0",null,undefined,"-1","1x","2.5", "Infinity"])
+    assert.throws(() => inspect([video,{...audio,nb_read_packets:broken}]), {code:"conversion"});
+  for (const broken of ["0","NaN","-1","Infinity"])
+    assert.throws(() => inspect([video,{...audio,duration:broken}]), {code:"conversion"});
+  assert.throws(() => inspect([audio]), {code:"conversion"});
+  assert.throws(() => inspect([video]), {code:"conversion"});
+  assert.throws(() => inspect([video,audio,audio],"3600",false), {code:"conversion"});
+  assert.throws(() => videoInventory("private/path",true), {code:"conversion"});
 });

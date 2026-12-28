@@ -114,12 +114,14 @@ não instala ferramentas nem executa um comando sugerido pelo agente.
 ### Diagnóstico de mídia
 
 Em **Biblioteca → Diagnóstico de mídia**, confira a versão instalada do yt-dlp,
-o runtime reconhecido, EJS e o codificador MP3 do FFmpeg. A checagem também
+o runtime reconhecido, EJS, o codificador MP3 do FFmpeg e o FFprobe. A checagem também
 ocorre após o consentimento de aquisição, antes da transferência. Ela é local,
 sem URLs de mídia, e não armazena saídas brutas. A referência de teste do Mac
 é 2026.12.12. Uma versão anterior ou metadados não reconhecidos geram aviso.
 A ausência do executável ou do runtime impede a transferência. Apenas a
-conversão de áudio exige o codificador MP3.
+conversão de áudio exige o codificador MP3. O download de vídeo exige
+FFprobe ao lado do FFmpeg. A falta do FFprobe bloqueia apenas a nova
+aquisição de vídeo. Instalações anteriores podem ter outro comportamento.
 Uma recusa HTTP 403 pode ocorrer mesmo com as ferramentas em dia.
 
 No Mac, **Consultar Homebrew** solicita uma vez a versão estável em
@@ -515,3 +517,35 @@ exige os recibos dos alvos, um lote encerrado e, quando solicitada, a
 reprodução confirmada. Recusa, troca de alvo ou fila divergente impedem
 esse destaque. O resultado continua bloqueado para consumidores automáticos.
 O histórico antigo permanece legível sem inferir resultados pelo texto.
+
+## Integridade da aquisição de vídeo · B35
+
+Na versão em teste o desktop confere o MP4 recebido antes de cadastrá-lo.
+O seletor do yt-dlp continua restringindo o formato da fonte. FFprobe lê
+somente arquivos locais no diretório temporário da operação, com limite de
+30 s e 64 KiB de saída por inspeção. O adaptador confere H.264 e AAC,
+dimensões positivas, altura até 720 px, durações positivas e a duração
+máxima de uma hora na entrada. FFmpeg preserva as trilhas selecionadas e
+remove metadados globais e capítulos. O cabeçalho aguarda o início dos
+fluxos e os fragmentos são divididos também por tempo, a cada dois segundos,
+mesmo em vídeos com poucos quadros-chave. A saída precisa conter as duas
+trilhas e conservar o número de pacotes legíveis de cada uma. O catálogo
+só recebe a cópia depois dessas verificações. Diagnósticos brutos não
+entram no histórico.
+
+Uma falha de formato ou conversão anterior à gravação obedece às mesmas
+regras de lote e aprovação. Uma dependência ausente exige correção local.
+Os arquivos antigos, importações manuais e cópias reutilizadas permanecem
+como estavam. A inspeção de pacotes não decodifica cada quadro nem confirma
+a qualidade do conteúdo ou a sincronização percebida.
+
+Para reproduzir no Mac, compile os testes e o desktop. Use
+`node scripts/qualify-media-recovery.mjs CAMINHO_DO_DESKTOP` com o engine de
+desenvolvimento ao lado do diretório do desktop. Requer o ambiente local de
+diagnóstico e FFmpeg com libx264, libmp3lame e AAC. O teste cria um perfil
+privado vazio, referências sintéticas, arquivos de teste e report.json no
+diretório indicado por QUALIFICATION_ROOT. A transferência é local e
+simulada. O catálogo, a preparação de vídeo, o IPC e o player são reais.
+O teste compara os dados de áudio e todos os quadros decodificados com a
+fonte e uma cópia independente, testa cancelamento, repetição após queda,
+fila, persistência, reuso e avanço para o fim de um vídeo de dez minutos.

@@ -2050,3 +2050,88 @@ O primeiro processo de quatro voos da B34a demorou a encerrar após gravar
 todos os resultados e foi interrompido. Repetimos os quatro em um único
 processo, com os mesmos resultados e saída normal. A repetição ficou fora
 da contagem acumulada.
+
+## B35 · A cópia de vídeo chega inteira à biblioteca?
+
+**Objetivo e escopo.** Base 2827af5 na branch test/environment-product-quality.
+Bloco companion-macos, adaptador local compartilhado pelo desktop. A B28
+provou uma aquisição real curta pelo agente padrão. Aqui testamos a integridade
+da cópia e a recuperação de falhas, incluindo vídeos longos com poucos
+quadros-chave. Requisitos para aceitar uma cópia de teste são imagem e áudio
+iguais à fonte, início preservado, fila e reprodução verificáveis ao reabrir.
+Sem alteração no contrato, nas permissões, no limite de tamanho ou no engine.
+
+**Defeito reproduzido.** O seletor do yt-dlp pedia um formato específico.
+Ao receber MP4 com vídeo MPEG-4 Part 2, áudio MP3 ou altura de 722 pixels,
+o adaptador anterior concluía a preparação. Também aceitava uma entrada de
+3.601 s nessa etapa sem o filtro do downloader. Os testes alimentaram o
+adaptador diretamente, sem atribuir ao YouTube a entrega desses arquivos.
+Em duas amostras com um quadro por segundo, FFmpeg 8.1.2 retornou sucesso
+ao reempacotar para a saída não posicionável do processo. O leitor só
+recuperou 250 quadros e 3.876 pacotes de áudio, com erros de decodificação.
+Limitar a duração dos fragmentos resolveu a perda de pacotes. A imagem ainda
+começava 2 s depois do início. Adiar a escrita do cabeçalho corrigiu o desvio.
+
+**Comparação no mesmo Mac.** O controle Codex fez outra cópia diretamente
+em arquivo com FFmpeg e faststart. Para cada entrada, comparamos os hashes
+da sequência de quadros decodificados e dos pacotes AAC com os da origem,
+além dos tempos. A referência compartilha a ferramenta de mídia. O diferencial
+é a forma de gravação. A verificação independente não repetiu a busca.
+
+| Entrada | Base · quadros legíveis | Companion B35 | Controle Codex |
+|---|---:|---:|---:|
+| Sinal curto A | 24 | 24 | 24 |
+| Sinal curto B após interrupção simulada | 24 | 24 | 24 |
+| 600 s | 250 | 600 | 600 |
+| Variante de 602 s | 250 | 602 | 602 |
+| Cópia local de teste preservada da B28 | 242 | 242 | 242 |
+
+Os dois caminhos atuais igualaram os hashes da origem nos cinco casos.
+As amostras longas conservaram 9.376 pacotes AAC cada. Nos dois sinais
+curtos e no de 600 s, a duração declarada pelo contêiner do Companion
+excedeu a do controle em 64 ms, equivalente a um quadro AAC a 16 kHz.
+A imagem começa em 0 s nas três amostras. Não houve regravação dos arquivos
+de B28. Esta comparação não cobre percepção de sincronia ou qualidade sonora.
+
+**Correção e ensaio integrado.** FFprobe inspeciona entrada e saída reais,
+confere formato, durações, dimensões e contagens de pacotes antes do recibo.
+Falta do FFprobe bloqueia somente a aquisição de vídeo, com indicação em
+Diagnóstico. As verificações no produto não fazem a comparação integral de
+hashes usada no ensaio. Ver [biblioteca e reprodução](../HOME_MEDIA.md).
+
+No Electron de desenvolvimento, perfil descartável, engine 1.1.20,
+yt-dlp 2026.12.12 no diagnóstico e FFmpeg 8.1.2, alimentamos dez referências
+sintéticas locais por IPC manual. Simulamos a pesquisa inicial, a origem dos
+bytes e a confirmação individual. Nenhum pedido de mídia saiu para a rede.
+O desktop recusou os três formatos incompatíveis, ausência de áudio,
+transferência truncada e excesso de duração. Cancelar durante uma espera
+não criou uma cópia. A interrupção após 2.048 bytes gerou uma única nova
+tentativa da mesma fonte. Três cópias válidas, nenhuma sobra em staging.
+O player silenciado tocou os dois vídeos curtos em ordem, 24 quadros em cada.
+A fila reabriu pausada no segundo. Três reaproveitamentos, zero transferências
+ou confirmações adicionais. Após avançar para 597 s no controle de posição,
+o vídeo longo terminou em 600,064 s. O teste decodificou todos os quadros
+por fora, sem aguardar dez minutos de reprodução contínua no player.
+
+Em testes separados com modelo e adaptador simulados, tanto o agente
+padrão quanto o Deep processaram um lote de três vídeos com falha na
+preparação do segundo. Uma autorização de lote para vídeo, duas cópias,
+fila com os dois IDs confirmados em ordem, resultado parcial persistido.
+A permissão de áudio permaneceu em zero. Nenhuma inferência paga na B35.
+
+**Regressão e evidência.** Tipos do desktop e engine, build, roteamento
+LiteLLM e 1.137 testes aprovados (1.094 principais, 42 de repositório e
+um de navegador executado à parte). A bateria focada de 93 se sobrepõe.
+Executar `node scripts/qualify-media-recovery.mjs CAMINHO_DO_DESKTOP`
+conforme HOME_MEDIA.md. O painel inclui Video-recuperacao35.json e
+Video-comparacao35.json com a comparação histórica. Conferimos 131
+referências locais, 18 imagens, 29 aberturas incluindo repetições e larguras
+390 e 1.130 px sem estouro nem erro de página.
+
+**Lacunas.** Ainda falta uma rodada do Deep com modelo real, pesquisa
+externa e lote autorizado com falha e recuperação na mesma execução.
+O teste local não comprova a interpretação desse pedido. Uma fonte que
+já possua trilhas com durações diferentes pode ser preservada assim.
+A versão não repara cópias anteriores e não garante o conteúdo de todos
+os quadros. Falta confirmar o FFprobe no Flatpak. Sem instalação, assinatura,
+publicação ou alterações no Alien. As metas de jogos e Code continuam abertas.
