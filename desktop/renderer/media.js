@@ -213,6 +213,25 @@ export function libraryPanel(open, report, discuss) {
   const btn = (title, fn) => button(title, fn, fail);
   const player = (action, itemIds) =>
     tool("media_player", { action, itemIds, expectedRevision: queue?.revision });
+  const interruption = $("home-interruption");
+  function showInterruption(text = "") {
+    interruption.textContent = text;
+    interruption.hidden = !text;
+    $("mini-open").title = text || "Abrir fila";
+  }
+  function warnNext(current) {
+    showInterruption("A fila parou antes do item " + (current.index + 2) + " de " + current.ids.length +
+      ". Confira a cópia local e use Avançar para tentar novamente.");
+  }
+  async function advance() {
+    const current = queue;
+    try { await player("next"); }
+    catch (error) {
+      if (current && !current.playing && current.revision === queue?.revision && current.index + 1 < current.ids.length)
+        warnNext(current);
+      throw error;
+    }
+  }
   const playback = () => player(queue?.playing ? "pause" : "play");
   const search = () => {
     queueView = false;
@@ -443,10 +462,12 @@ export function libraryPanel(open, report, discuss) {
   click("mini-detach", () => request("detach"));
   async function sync() {
     const q = await player("state");
+    const previous = queue;
     queue = q;
     const id = q.ids[q.index];
     $("home-player").classList.toggle("hidden", !id);
     $("home-mini").classList.toggle("hidden", !id || visible);
+    if (!id || q.playing || previous?.index !== q.index || previous?.ids[q.index + 1] !== q.ids[q.index + 1]) showInterruption();
     if (!id) {
       video.pause();
       video.removeAttribute("src");
@@ -460,7 +481,7 @@ export function libraryPanel(open, report, discuss) {
     $("home-now").textContent =
       q.index + 1 + "/" + q.ids.length + " · " + (item?.title ?? "Mídia indisponível");
     $("mini-title").textContent = item?.title ?? "Fila";
-    $("mini-open").title = item?.title ? "Abrir fila · " + item.title : "Abrir fila";
+    $("mini-open").title = interruption.textContent || (item?.title ? "Abrir fila · " + item.title : "Abrir fila");
     $("mini-open").setAttribute("aria-label", $("mini-open").title);
     $("mini-play").classList.toggle("playing", q.playing);
     $("mini-play").title = q.playing ? "Pausar" : "Reproduzir";
@@ -509,12 +530,15 @@ export function libraryPanel(open, report, discuss) {
   const stopped = (position = 0) =>
     request("position", { id: loadedId, position, stopped: true, revision: queue?.revision }).catch(fail);
   video.onended = async () => {
-    if (queue?.index + 1 < queue?.ids.length) {
+    const finished = queue;
+    if (finished?.index + 1 < finished?.ids.length) {
       try {
         await player("next");
         return;
       } catch (e) {
-        fail(e);
+        // A different command or a replacement queue wins over a late end event.
+        if (queue?.revision !== finished.revision) return;
+        warnNext(finished);
       }
     }
     await stopped();
@@ -652,8 +676,8 @@ export function libraryPanel(open, report, discuss) {
   click("home-clear", () => request("clear-queue"));
   click("home-play", playback);
   click("mini-play", playback);
-  click("home-next", () => player("next"));
-  click("mini-next", () => player("next"));
+  click("home-next", advance);
+  click("mini-next", advance);
   click("mini-open", open);
   return {
     openCollection(id) {

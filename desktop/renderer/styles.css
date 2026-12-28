@@ -803,6 +803,7 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 #audio-report {margin:8px 0;line-height:1.5;overflow-wrap:anywhere}
 #audio-diagnostics .home-row {flex-wrap:wrap}
 #audio-help code {display:block;user-select:text;overflow-wrap:anywhere;color:var(--text)}
+#home-interruption { margin:0; color:var(--message-link); font-size:12px; line-height:1.45; }
 #home-status {margin:0} #home-status:empty {display:none}
 #home-results {min-height:0;overflow:auto;padding:0 12px}
 .home-item {padding:13px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}

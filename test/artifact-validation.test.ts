@@ -34,17 +34,21 @@ async function fixture(t: test.TestContext, runId = "run") {
 test("closing hint follows current-run scopes without elevating reported coverage to proof", async t => {
   const {dir, review, plan, report, options, write} = await fixture(t);
   const hint = () => review.hasReportedChecks();
+  assert.match(review.nextCheck(), /checks: c1\./);
   assert.equal(hint(), false);
   await write("2");
   await review.run(plan,options);
   assert.equal(hint(),true);
   assert.equal(new ArtifactReview(dir, report, "unrelated").hasReportedChecks(),false);
   await write("3");
+  assert.equal(review.nextCheck(), "");
   assert.equal(hint(),true); // A cheap hint cannot detect changes on disk.
   assert.equal((await review.review(["data/count"]))?.status,"failed");
   await review.run(plan,{...options,callId:"failed"});
   assert.equal(hint(),false);
   await write("2");
+  assert.match(review.nextCheck(), /actually reached/);
+  assert.match(review.nextCheck(), /compatible runtime/);
   await review.run(plan,{...options,callId:"fixed"});
   assert.equal(hint(),true);
   report.criteria.push("independent observation");
@@ -52,6 +56,7 @@ test("closing hint follows current-run scopes without elevating reported coverag
   assert.equal(hint(),false);
   await review.run(plan,{...options,callId:"partial"});
   assert.equal(hint(),false);
+  assert.match(review.nextCheck(), /checks: c2\./);
   await review.run({...plan,criterionIds:["c2"]},{...options,callId:"second"});
   assert.equal(hint(),true);
   await review.run({...plan,dimension:"integrity"},{...options,callId:"another",execute:async()=>"bad"});
@@ -308,4 +313,25 @@ test("aborting a validation lane stops waiting siblings without dispatch and lea
   await results[0];
   await assert.rejects(Promise.resolve(results[1]),{name:"AbortError"});
   assert.deepEqual(started.sort(),["c0","c2"]);
+});
+
+test("missing evidence guidance stops on denied validation and preserves all required IDs", async t => {
+  const { review, report, plan, options } = await fixture(t);
+  const denied = await review.run(plan,{...options, approve:async()=>false});
+  assert.equal(denied.status,"blocked");
+  assert.equal(review.nextCheck(), "");
+  assert.deepEqual(report.validationCriteria, ["c1"]);
+  assert.equal(await review.accept(),false);
+});
+
+test("failed direct target invocation guides recovery without rejecting a legitimate direct check", async t => {
+  const { review, plan, options, write } = await fixture(t);
+  const direct = { ...plan, inputs: [], targets: ["data/count"], args: ["data/count"] };
+  assert.equal((await review.run(direct, options)).status, "failed");
+  assert.match(review.nextCheck(), /c1 declared no separate test input/);
+  assert.equal(review.hasReportedChecks(), false);
+  await write("2");
+  assert.equal((await review.run(direct, { ...options, callId: "corrected" })).status, "passed");
+  assert.equal(review.nextCheck(), "");
+  assert.equal((await review.review(["data/count"]))?.status, "passed");
 });

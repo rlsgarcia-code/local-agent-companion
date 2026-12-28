@@ -21,7 +21,7 @@ import { Store } from "../packages/agent-service/src/store";
 import { PersonalMemory } from "../packages/agent-service/src/personal-memory";
 import { DesktopStateStore } from "../desktop/state-store";
 import { MediaLibrary } from "../desktop/media-library";
-import type { MediaTool } from "../packages/contracts/src/home";
+import { type MediaTool, mediaTools, mediaRead, operationDescriptions } from "../packages/contracts/src/home";
 import { AgentService } from "../packages/agent-service/src/service";
 import { ProviderModels } from "../packages/agent-core/src/provider-models";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
@@ -1540,4 +1540,15 @@ test("video download only selects one directly multiplexed H264/AAC MP4 with the
   const at=video.indexOf("--format")+1;
   assert.equal(video[at],"best[protocol=https][ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=720]");
   assert.deepEqual(video.map((v,i)=>i===at ? audio[i] : v),audio);
+});
+
+test("planner and executor see the same effects for every state-changing player action", () => {
+  const actions = mediaTools.media_player.shape.action;
+  const changes = actions.options.filter(action => !mediaRead("media_player", {action}));
+  const effects = operationDescriptions.media_player!;
+  assert.deepEqual(Object.keys(effects).sort(), changes.sort());
+  assert.deepEqual(JSON.parse(actions.description!),effects);
+  assert.equal(new Set(Object.values(effects)).size, changes.length);
+  assert.match(effects.next!,/one position/);
+  assert.match(effects.play!,/CURRENT position/);
 });

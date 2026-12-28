@@ -871,3 +871,83 @@ test("explicit evidence keeps a late read after compaction without replaying a c
   assert.deepEqual(missingEffects(["workflow.begin"],history),[]);
   assert.deepEqual(missingEffects(["workflow.begin","workflow.finish"],history),["workflow.finish"]);
 });
+
+test("an ordered inspection can report gaps without claiming a change in this turn", () => {
+  const progress = {revision:7, position:1, total:5, remaining:4, active:false};
+  const state:TaskExecutionEvidence = {kind:"browser_observed",detail:"private",progress};
+  const check:TaskExecutionEvidence = {...state, progress:{...progress, prerequisites:{
+    available:2, unavailable:[2,4], unavailableCount:2, unknown:1,
+  }}};
+  assert.equal(progressGuidance([state]), "");
+  const guidance = progressGuidance([state,check]);
+  assert.match(guidance,/Read-only snapshot/);
+  assert.doesNotMatch(guidance,/private|lastChange/);
+  assert.deepEqual(JSON.parse(guidance.slice(guidance.indexOf("{"))),{latestObservation:check.progress});
+  assert.equal(progressGuidance([check,{...state,progress:{...progress,revision:8}}]),"");
+  assert.equal(progressGuidance([check,state]),"");
+  assert.equal(missingEffects(["workflow.begin"],[state,check]).length,1);
+});
+
+test("two written scopes preserve independent inspection and cannot invent a booking", async () => {
+  const request = "Confira quais datas estão livres. Só relate a disponibilidade.";
+  const stages:string[] = [];
+  let accepted:string|undefined;
+  const model = {withStructuredOutput:(schema:any,{name}:{name:string})=>({invoke:async(messages:BaseMessage[])=>{
+    stages.push(name);
+    if (name === "completion_verdict") return {verdict:"satisfied", reason:"Checked"};
+    assert.ok(["task_contract","delivery_intent_review"].includes(name),name);
+    assert.deepEqual(schema.properties.requiredEvidence.enum,["none","web_search","command_success"]);
+    assert.match(JSON.stringify(messages),/Inspect dates/);
+    assert.doesNotMatch(JSON.stringify(messages),/Unavailable service/);
+    return {outcome:"answer",objective:request,requiredEvidence:name==="task_contract"?"none":"web_search",
+      requiredEffects:name==="task_contract"?["calendar.add"]:[],groups:[]};
+  }})} as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model,mode:"execute",structuredOutput:true,availableTools:["calendar"],webEvidence:()=>["https://example.test"],
+    signal:new AbortController().signal, conversation:[{role:"user",content:request}],
+    deliveryContext:{request,reads:["web_search"],effects:[
+      {name:"calendar.add",description:"Change a reservation",evidence:"command_success"},
+      {name:"calendar.remove",description:"Change a reservation",evidence:"command_success"},
+      {name:"private.save",description:"Unavailable service",evidence:"browser_verified"},
+    ]},
+    environment:{id:"assistant",role:"Desk",index:[{id:"availability",purpose:"Inspect dates",forResults:["web_search"]}]},
+    onContract:value=>{accepted=value.requiredEvidence;assert.deepEqual(value.requiredEffects,[]);},
+    onRetry:async()=>{},
+  });
+  await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[middleware]})
+    .invoke({messages:[{role:"user",content:request}]});
+  assert.equal(accepted,"web_search");
+  assert.deepEqual(stages.slice(0,2),["task_contract","delivery_intent_review"]);
+  assert.ok(!stages.includes("continuation_destination"));
+});
+
+test("empty delivery review cannot silently verify behavior or reuse unrelated criterion positions", async () => {
+  for (const sample of ["missing","inconsistent","direct","independent","without_runner","rewrite","external","inspection"]) {
+    let called = 0;
+    let observed: string[] | undefined;
+    const request = "Prepare the requested deliverable";
+    const model = {invoke:async()=>{
+      const call = ++called;
+      return {text:JSON.stringify(call>2 ? {verdict:"satisfied",reason:"files found"} : {
+        outcome:"workspace_change", decision:"confirm_workspace_change", objective:"Update the project",
+        acceptanceCriteria:call===1?["old A","old B"]:sample==="rewrite"?[]:["show results","retain evidence","restore"],
+        directEdit:sample==="direct"||sample==="inconsistent",
+        requiredEvidence:sample==="external"||sample==="inconsistent"&&call===1?"command_success":
+          sample==="inspection"?"workspace_read":"none",
+        validationCriteria:call===1&&["rewrite","inconsistent"].includes(sample)?["c2"]:
+          call===2&&sample==="independent"?["c2"]:[]
+      })};
+    }} as unknown as BaseChatModel;
+    const gate = createTaskCompletionMiddleware({
+      model, mode:"execute", tracker:tracker(0), deliveryContext:{request,effects:[]},
+      conversation:[{role:"user", content:request}],
+      availableTools:sample==="without_runner"?[]:["run_validation"],
+      validationContext:()=>"Validate observable criteria", signal:new AbortController().signal,
+      onRetry:async()=>{}, onContract:c=>{observed=c.validationCriteria}
+    });
+    await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[gate]})
+      .invoke({messages:[{role:"user",content:request}]});
+    assert.deepEqual(observed,["direct","without_runner","external"].includes(sample)?[]:
+      sample==="independent"||sample==="rewrite"?["c2"]:["c1","c2","c3"],sample);
+  }
+});

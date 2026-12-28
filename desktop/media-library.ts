@@ -309,16 +309,19 @@ export class MediaLibrary {
       if (probe) item.available = await probe;
     }
   }
+  private async matchesFile(file: string, expected: string | undefined) {
+    try {
+      return await realpath(file) === file && identity(await stat(file)) === expected;
+    } catch {
+      // The catalog path is private. Surface one actionable, path-free error.
+      return false;
+    }
+  }
   async resolve(id: string) {
     const e = this.get(id);
-    if (
-      !e?.file ||
-      !e.mime ||
-      e.item.mode === "reference" ||
-      (await realpath(e.file)) !== e.file ||
-      identity(await stat(e.file)) !== e.identity
-    )
-      throw Error("Arquivo indisponível. Localize novamente.");
+    if (!e?.file || !e.mime || e.item.mode === "reference" ||
+        !await this.matchesFile(e.file, e.identity))
+      throw Error("Arquivo indisponível. Confira se a cópia local está acessível.");
     return { file: e.file, mime: e.mime };
   }
   // Chromium probes byte ranges before it knows a local track's duration.

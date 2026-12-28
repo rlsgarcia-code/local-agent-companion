@@ -9,11 +9,11 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B58 · Gravações e revisão](#b58--duas-confirmações-e-um-único-registro-após-a-recarga) · [B57 · Fila](#b57--o-que-ficou-indisponível-enquanto-a-sequência-estava-parada) · [B56 · Progresso após o início](#b56--o-que-aconteceu-depois-do-início) · [B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B59 a B71 · Code e mídia](#b59-a-b71--game-design-em-espera-foco-em-code-e-músicas-e-vídeos) · [B58 · Gravações e revisão](#b58--duas-confirmações-e-um-único-registro-após-a-recarga) · [B57 · Fila](#b57--o-que-ficou-indisponível-enquanto-a-sequência-estava-parada) · [B56 · Progresso após o início](#b56--o-que-aconteceu-depois-do-início) · [B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
-Produzir e avaliar entregas completas nos três ambientes. Registrar o pedido,
+**Game Design em espera por decisão do usuário.** A qualificação ativa cobre Code e Músicas e Vídeos. Os dados de jogos ficam como histórico. Registrar o pedido,
 a lacuna atual, a observação do produto, a comparação com a entrega do Codex,
 a melhoria no Companion e o resultado da repetição. Conservar as limitações
 medidas. Repetir casos com defeito e conferir a transferência para novos pedidos.
@@ -4517,3 +4517,105 @@ execuções locais, sem nova inferência paga, distribuição ou instalação.
 O próximo aceite exige verificar em uma nova entrega a preservação das
 operações confirmadas ou um conflito claro com recuperação do rascunho.
 O ganho adicional na proteção contra gravações sobrepostas continua em aberto.
+
+## B59 a B71 · Game Design em espera, foco em Code e Músicas e Vídeos
+
+Em 28 de dezembro o usuário suspendeu a qualificação de Game Design. A régua
+de B58 fica como histórico. Os resultados anteriores de 90% em Code e 80% em
+mídia são cobertura da bateria anterior. Os dois ambientes ainda precisam
+demonstrar que concluem pedidos novos por conta própria. O aceite exige
+observação do produto e repetição com outros pedidos. Correções são comuns ao
+agente ou ao contrato público da capacidade, sem roteamento por frase, tipo de
+projeto ou caso da comparação.
+
+Fonte de trabalho em worktrees/companion/home-media, branch de teste sobre
+cc22468. Escopo do motor em task-completion, capability-discovery,
+desktop-runtime e artifact-validation, contrato em contracts/home, cliente
+desktop em media-library e renderer, testes correspondentes e roteiro local
+scripts/qualify-player-interruption.mjs. O contrato acrescenta descrições de
+operações. Consultar estado, observar pré-requisitos e modificar uma fila
+continuam sujeitos ao catálogo, à revisão e às permissões do host.
+
+### Code · comprovar o comportamento antes de aceitar
+
+Repeti o mesmo texto em perfis novos com OpenAI, Deep Agent, executor GPT-4.1
+de 14/04/2025 e revisão e planejamento GPT-4.1-mini da mesma data. A tarefa
+pede o Saldo offline e explicita sobrevivência de dois lançamentos confirmados
+e recuperação de um rascunho em conflito. A referência do Codex foi atualizada
+para esse enunciado fora do produto. O Codex conhecia o protocolo. A comparação
+mede as entregas e não controla igualdade de orçamento ou modelo.
+
+- B60 bloqueou oito critérios sem observações. B62 tentou uma execução fora
+  das permissões do ensaio. B63 passou um documento como programa para o Node.
+  As três versões perderam um de dois registros confirmados quando as duas
+  abas chegaram à gravação antes da primeira persistir. Foram 9 perdas em 9
+  pares forçados em Chrome. Testes de cliques comuns e gravações sequenciais
+  podiam passar. B63 protegeu o rascunho em edições defasadas, mas em inclusão
+  sequencial aceitou apenas a primeira e guardou a segunda em rascunho.
+- A referência Codex usou exclusão mútua e revisão de versão dentro da seção
+  crítica. Em três sobreposições a segunda aba esperou a primeira gravar.
+  Em outras três gravações sequenciais ambas persistiram. Nos três testes de
+  edição conflitante o aviso manteve o rascunho e permitiu salvar uma cópia.
+- B65 recebeu veredito verificado sem nenhuma execução independente. O Chrome
+  detectou expressão regular inválida nas duas larguras. A revisão vazia
+  eliminava todas as provas exigidas. A revisão agora preserva obrigações
+  compatíveis e volta a exigir observações por critério quando a entrega
+  executável fica sem cobertura. Edição puramente textual e canais específicos
+  continuam tratados à parte. B67 parou para perguntar uma preferência de
+  design. O agente passou a receber instruções para resolver escolhas
+  reversíveis dentro do escopo e perguntar por decisões indispensáveis.
+- B68 exigiu os dez critérios e bloqueou a entrega parcial. A tentativa no
+  sandbox falhou antes das medições por incompatibilidade de ambiente. No
+  Chrome de 390 e 1230 px o cadastro pediu confirmação, mas o botão só existia
+  para itens já cadastrados. Zero de duas primeiras inclusões reapareceram
+  na lista após recarga, ante duas de duas na referência. A versão estreita
+  ocupou 450 px. Os casos posteriores ficaram impedidos nessa versão.
+- O agente recebe agora verificações pendentes, a diferença entre alvo e
+  instrumento de teste e orientação de correção quando o comando falha sem
+  entrada de teste separada. A orientação respeita interrupções e recusas.
+  Um comando direto válido continua permitido. A nova regressão cobre a
+  passagem de falha para sucesso após correção. A última orientação ainda
+  precisa de uma nova geração autônoma para medir ganho. Nenhum arquivo
+  produzido pelo Companion foi corrigido à mão.
+
+### Músicas e Vídeos · diagnóstico e retomada após interrupção
+
+Em A, B, B, A o teste afastou temporariamente a cópia local de B durante A.
+Com GPT-4.1 e GPT-4.1-mini no cliente de desenvolvimento, o agente inicialmente
+pediu nova autorização para uma transição já especificada. A exposição do
+catálogo passou a distinguir consultas e efeitos, a preservar observações
+ordenadas de recursos repetidos e a mostrar as transições disponíveis no
+contrato da ferramenta. O escopo de consulta continua sem autorização de escrita.
+
+B61 concluiu os dois pedidos no mesmo ensaio. B67 e B68 repetiram cada fase em
+perfis independentes. O primeiro pedido consultou o estado e a disponibilidade,
+identificou 2 e 3 e preservou a revisão. O segundo recebeu a cópia restaurada,
+leu o estado e executou um único avanço. Na revisão 3 começou o item 2. O
+cliente registrou os finais de B, B e A com 24 quadros cada, preservou a
+ordem e terminou parado no quarto item. A resposta do modelo descreveu o
+início da retomada. A automação mediu o término de todos os itens.
+
+A referência independente do Codex B55 já avisava em qual posição a sequência
+parou. O cliente passou a manter o aviso junto à fila até a recuperação.
+O teste B71 em Electron verificou indisponibilidade em 2 e 3, repetição
+frustrada sem alterar o estado, recuperação pelo botão e retirada do aviso.
+Usei padrões de vídeo sintéticos sem áudio em perfil isolado. A restauração
+foi externa. Permanece pendente uma nova cadeia de busca, obtenção autorizada,
+incorporação, contingência e reprodução no mesmo pedido.
+
+### Validação e uso
+
+Em cópia temporária, npm run check, build, compile:tests e build do motor
+passaram. Suíte B71 com 1.163 aprovados, 1 opcional pulado e zero falhas.
+Mais 42 de repositório e roteamento local aprovados. Na B70 o cancelamento
+do coletor de navegador entrou em reconciliação uma vez. Passou isolado e na
+suíte B71. Não houve nova qualificação de jogos. Para reproduzir o ensaio do
+player em macOS, compile os testes, prepare um bundle de desenvolvimento com
+SDK compatível e execute node scripts/qualify-player-interruption.mjs DIRETORIO
+RELATORIO.json com um caminho novo e ffmpeg local. O teste usa mídia sintética.
+
+Nos seis perfis isolados de Code houve 105 chamadas registradas. Cinco chamadas
+ficaram sem contagem final de tokens. Em mídia as leituras intermediárias
+incluem reservas. Os limites dos ensaios são locais. O saldo financeiro da conta
+e o consumo exato da rodada permanecem indeterminados. Distribuição, assinatura,
+instalação e aceite em produção continuam pendentes.

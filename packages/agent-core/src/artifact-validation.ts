@@ -15,9 +15,11 @@ export const validationPlan = z.object({
   criterionIds: z.array(line(8)).min(1).max(20),
   dimension: z.enum(["integrity", "conformance", "behavior", "environment"]),
   targets: z.array(line(4096)).min(1).max(32).describe("Delivered files/directories relative to the workspace, never the root"),
-  inputs: z.array(line(4096)).max(32).describe("Additional local test files or dependencies. [] if none"),
-  image: line(256), executable: line(128), args: z.array(z.string().max(12000)).max(64),
-  expected: line(300).describe("Specific literal observation required in successful output"),
+  inputs: z.array(line(4096)).max(32).describe("Additional local test files and dependencies. Write the executable test before invoking this tool if no appropriate test exists. [] only for a direct check."),
+  image: line(256).describe("Exact alias from list_sandbox_images"),
+  executable: line(128).describe("Direct program compatible with the test file, not necessarily the target's runtime"),
+  args: z.array(z.string().max(12000)).max(64).describe("Direct argv. For interpreters the first argument is a test script already saved in inputs. Never execute a data or presentation file as a script."),
+  expected: line(300).describe("Exact short substring printed by the test on observed success. Never the objective or a narrative of expected behavior."),
   method: line(800).describe("Reusable independent test steps, prerequisites and target parameters. No secrets"),
   justification: line(500).describe("Why this test covers these criteria. Explain any change of method"),
   limits: line(500).describe("Coverage boundaries and any missing environment"),
@@ -244,6 +246,37 @@ export class ArtifactReview {
         scopes.set(JSON.stringify([id, p.dimension, [...p.targets].sort()]), item);
     }
     return [...new Set(scopes.values())];
+  }
+
+  // Schedule missing observations separately from failed or denied checks.
+  // Recompute from scoped receipts, including after a restart. A plan, a
+  // validation script and a successful ordinary command are not receipts.
+  nextCheck() {
+    const required = this.report.validationCriteria;
+    if (!required?.length) return "";
+    const receipts = this.latest();
+    if (receipts.some(v => v.status === "blocked")) return "";
+    if (receipts.some(v => v.status === "failed")) {
+      // A direct check can be valid. On failure, flag missing test inputs
+      // without inferring a specific runtime or trusting diagnostic text.
+      const direct = receipts.filter(v => v.status === "failed" && !v.proof!.inputs.length);
+      const affected = [...new Set(direct.flatMap(v => v.proof!.criterionIds))];
+      const context = affected.length
+        ? "Failed checks " + affected.join(", ") + " declared no separate test input. " +
+          "Verify that this exact invocation can exercise the required behavior and emit the expected measurement. If it cannot, create a separate test driver using the existing authorized edit tools before rerunning. "
+        : "";
+      return context + "Inspect failed observations before finalizing. Determine whether the test actually reached the target behavior. " +
+        "If execution failed before observation, write or repair an independent executable test and use a compatible runtime. Put the test path in inputs and args and keep the original coverage. A target is what is tested, not the test driver. " +
+        "If a real assertion failed, repair the cause in the deliverable. Rerun run_validation with corrected inputs, preserving criterion IDs, dimension and targets. " +
+        "Never repeat an unchanged failure, weaken a check, retry a refusal or report uncovered criteria as passed.";
+    }
+    const pending = required.filter(id => !receipts.some(v => v.proof!.criterionIds.includes(id)));
+    if (!pending.length) return "";
+    return "Missing run_validation checks: " + pending.join(", ") + ". " +
+      "Plan evidence before writing production files. Inspect list_sandbox_images once. Use a compatible installed runtime to exercise actual deliverables, including isolated behavior when the full environment is absent. " +
+      "Build critical transitions as independently testable units with explicit dependencies. Exercise the exact shipped code, never a reimplementation. " +
+      "Save an executable test in the workspace if edits are authorized and needed. Pass the file path in inputs and args to run_validation with the deliverable in targets. Use the installed alias. The first argument is the executable test path when invoking an interpreter, not a data target. Network is disabled. Measure outcomes per criterion. " +
+      "Ordinary commands, host processes, checklists and instructions cannot produce these receipts. Never request host execution for a weaker substitute. Report any unobserved behavior or missing prerequisite.";
   }
 
   // Scheduling hint only. Checking IDs is cheap, but says nothing about current

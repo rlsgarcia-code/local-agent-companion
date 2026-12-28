@@ -62,6 +62,19 @@ const filters = z
   })
   .strict();
 const ids = z.array(id).max(100);
+// Operation-level effects for planning. Tool descriptions also contain setup
+// examples for other operations and are unsuitable for choosing a transition.
+const playerEffects = {
+  play: "Start playback. Without itemIds resume at the CURRENT position. With itemIds REPLACE the entire queue and start at its first position.",
+  pause: "Pause the current position without changing the queue.",
+  next: "Advance exactly one position in the existing queue and start playback there. Preserve the order and repeated items. Omit itemIds. Requires a following position.",
+  enqueue: "Append itemIds to the end of the current queue. Does not advance or start playback.",
+} as const;
+
+export const operationDescriptions: Partial<Record<MediaTool, Readonly<Record<string, string>>>> = {
+  media_player: playerEffects,
+};
+
 export const mediaTools = {
   media_search: z
     .object({
@@ -106,12 +119,12 @@ export const mediaTools = {
     .strict().describe("Create a playlist with title, kind=playlist and ordered members in one call. Accepts library IDs and recent public search IDs, saved together as bookmarks after confirmation. No separate import or download. For an existing collection use add with id and revision."),
   media_player: z
     .object({
-      action: z.enum(["state", "play", "pause", "next", "enqueue"]),
+      action: z.enum(["state", "play", "pause", "next", "enqueue"]).describe(JSON.stringify(playerEffects)),
       itemIds: z.array(z.string().regex(/^[a-f0-9]{64}$/, "Look up local item IDs before playback.")).max(100).optional()
         .describe("Copy the exact 64-character local item IDs from the library or collection members, never an external or collection ID. Omit for state and to resume the existing queue."),
       expectedRevision: z.number().int().nonnegative().optional().describe("Required for every action except state. Read revision from state immediately before the action."),
     })
-    .strict().describe("For a collection use media_collection list and get to look up its members before playback. Call state and wait for data.revision. Use it as expectedRevision and copy the member IDs into itemIds to play."),
+    .strict().describe("Call state first and wait for data.revision. Pass it as expectedRevision. Choose one action according to its effect. To start a new queue from a collection first use media_collection list and get for its members."),
 };
 export type MediaTool = keyof typeof mediaTools;
 export type MediaInput<K extends MediaTool> = z.infer<(typeof mediaTools)[K]>;

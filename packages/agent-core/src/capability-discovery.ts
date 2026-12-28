@@ -57,7 +57,10 @@ export function capabilityCatalog(groups: Group[], available: Set<string>) {
   function allows(name: string, selected: Set<string>) {
     return name === discoveryName || (available.has(name) && selected.has(owners.get(name)?.id ?? ""));
   }
-  const index = enabled.map((g) => ({ id: g.id, purpose: g.purpose }));
+  const index = enabled.map(g => ({
+    id: g.id, purpose: g.purpose,
+    ...(g.forResults?.length ? { forResults: [...g.forResults] } : {}),
+  }));
   return { index, ids, active, allows, enabled };
 }
 

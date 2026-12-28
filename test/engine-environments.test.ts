@@ -179,3 +179,15 @@ for (const runtime of ["standard", "deep"])
     assert.equal(host.length, 11);
     assert.ok(!JSON.stringify(host).includes("identical read"));
   });
+
+test("catalog advertises available result channels without activating a dependent write", () => {
+  const services = [
+    {...groups[0]!, forResults:["web_search"]},
+    {...groups[1]!, forResults:["command_success"], onDemand:true},
+    {...groups[2]!, forResults:["live_preview"]},
+  ];
+  const catalog = capabilityCatalog(services, new Set(["dates", "reserve"]));
+  assert.deepEqual(catalog.index.map(g => g.forResults), [["web_search"], ["command_success"]]);
+  assert.equal(catalog.allows("reserve", catalog.active({requiredEvidence:"web_search"}, [])), false);
+  assert.equal(catalog.allows("move", catalog.active({requiredEvidence:"live_preview"}, [])), false);
+});
