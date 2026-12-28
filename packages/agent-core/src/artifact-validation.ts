@@ -69,39 +69,97 @@ async function snapshot(root: string, paths: string[], destination?: string) {
   return hash.digest("hex");
 }
 
-// Keep setup and final observations in the same sample. Redact before sampling
-// so a split assignment cannot leak its value at either side of a cut.
-async function sampleTestInputs(directory: string, inputs: string[]) {
-  const samples: string[] = [];
-  const names = [...new Set(inputs)].slice(0, 3);
-  if (!names.length) return "";
-  const limit = Math.floor((3200 - names.length + 1) / names.length);
-  for (const name of names) {
+type TestInput = { name: string; text: string };
+
+// Keep only bounded, redacted inputs from the approved copy in this run.
+// Take cuts after redaction, even when a later receipt exposes a different part.
+async function testInputs(directory: string, inputs: string[]) {
+  const files: TestInput[] = [];
+  for (const name of [...new Set(inputs)].slice(0, 3)) {
     const file = path.join(directory, name);
     const stat = await lstat(file);
     if (!stat.isFile() || stat.size > 64 * 1024) continue;
     const source = await readFile(file, "utf8");
     if (source.includes("\0") || source.includes("\uFFFD")) continue;
-    const text = redactSensitiveText(source);
+    files.push({ name, text: redactSensitiveText(source) });
+  }
+  return files;
+}
+
+const gap = "\n[… omitted …]\n";
+type Region = { start: number; end: number };
+type Coverage = { remaining: Region[]; prefix: number; suffix: number };
+
+// Allocate across the current receipts only. Replaced checks must not consume
+// the setup or final observations of their replacement.
+function sampleInputs(inputs: TestInput[], snapshotId: string, unseen: Map<string, Coverage>) {
+  if (!inputs.length) return "";
+  const limit = Math.floor((3200 - inputs.length + 1) / inputs.length);
+  return inputs.map(({ name, text }) => {
     const label = name.slice(0, 160) + "\n";
     const available = limit - label.length;
-    if (text.length <= available) {
-      samples.push(label + text);
-      continue;
+    const key = JSON.stringify([snapshotId, name]);
+    const seen = unseen.get(key);
+    if (text.length <= available) return label + text;
+    const budget = available - gap.length;
+    const prefix = Math.floor(budget / 3);
+    const suffix = budget - prefix;
+    if (!seen) {
+      const end = text.length - suffix;
+      unseen.set(key, { remaining: [{ start: prefix, end }], prefix, suffix });
+      return label + text.slice(0, prefix) + gap + text.slice(end);
     }
-    const gap = "\n[… omitted …]\n";
-    // Most test harnesses put their checks after setup. Keep more space for the result.
-    const length = available - gap.length;
-    const prefix = Math.floor(length / 3);
-    const suffix = length - prefix;
-    samples.push(label + text.slice(0, prefix) + gap + text.slice(-suffix));
-  }
-  return samples.join("\n");
+    const { remaining } = seen;
+    if (!remaining.length) return label + gap;
+    const parts: Region[] = [];
+    // A receipt with fewer dependencies has a wider sample. Retain the
+    // additional setup and closing lines it would have shown in isolation.
+    if (prefix > seen.prefix) {
+      const start = seen.prefix;
+      const end = text.length - seen.suffix;
+      const next = text.length - suffix;
+      parts.push({ start, end: prefix }, { start: next, end });
+      seen.prefix = prefix;
+      seen.suffix = suffix;
+      for (const region of remaining) {
+        region.start = Math.max(region.start, prefix);
+        region.end = Math.min(region.end, next);
+      }
+      seen.remaining = remaining.filter(r => r.end > r.start);
+    }
+    const open = seen.remaining;
+    const spare = available - parts.reduce((n, r) => n + r.end - r.start + gap.length, 0);
+    // Preserve contiguous evidence when the hole fits. Otherwise spread
+    // the budget over the beginning, middle and end of the unseen region.
+    if (open.length === 1) {
+      const { start, end } = open[0]!;
+      if (end - start > spare - 2 * gap.length) {
+        const step = Math.floor((end - start) / 3);
+        open.splice(0, 1, { start, end: start + step }, { start: start + step, end: end - step },
+          { start: end - step, end });
+      }
+    }
+    open.sort((a, b) => (b.end - b.start) - (a.end - a.start));
+    const count = Math.min(open.length, 3);
+    const length = count && Math.floor((spare - (count + 1) * gap.length) / count);
+    for (const { start, end } of open.splice(0, count)) {
+      const center = start + Math.max(0, Math.floor((end - start - length) / 2));
+      // Keep a whole first line where possible, without starving long lines.
+      const lineStart = text.lastIndexOf("\n", center - 1) + 1;
+      const left = lineStart >= start && center - lineStart < length / 2 ? lineStart : center;
+      const right = Math.min(end, left + length);
+      if (left > start) open.push({ start, end: left });
+      if (right < end) open.push({ start: right, end });
+      if (left < right) parts.push({ start: left, end: right });
+    }
+    return label + gap + parts.sort((a, b) => a.start - b.start)
+      .map(({ start, end }) => text.slice(start, end)).join(gap) + gap;
+  }).join("\n");
 }
 
 export class ArtifactReview {
   private busy = false;
-  private readonly excerpts = new Map<string, string>();
+  private readonly excerpts = new Map<string, TestInput[]>();
   private previousFailure?: string;
   constructor(private readonly root: string, private readonly report: DesktopReport, private readonly runId: string) {}
 
@@ -155,7 +213,7 @@ export class ArtifactReview {
       if (existing.some(v => v.status === "failed" && v.snapshot === version && v.proof?.testHash === testHash && v.proof.imageId === imageId))
         return save("blocked", "Teste já falhou com estas entradas. Corrija a causa ou escolha outra verificação.");
       signal.throwIfAborted();
-      this.excerpts.set(id, await sampleTestInputs(directory, inputs));
+      this.excerpts.set(id, await testInputs(directory, inputs));
       signal.throwIfAborted();
       let output;
       try { output = await options.execute(directory, imageId); }
@@ -232,8 +290,12 @@ export class ArtifactReview {
       this.previousFailure = evidence;
       return { status, detail };
     }
+    const unseen = new Map<string, Coverage>();
     return { status: "passed", detail: "Verificações executadas",
-      receipts: receipts.map(v => ({ ...v, testSource: this.excerpts.get(v.proof!.id) })) };
+      receipts: receipts.map(v => {
+        const inputs = this.excerpts.get(v.proof!.id);
+        return { ...v, testSource: inputs && sampleInputs(inputs, v.snapshot, unseen) };
+      }) };
   }
 
   async accept() {

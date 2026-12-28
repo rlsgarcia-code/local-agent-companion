@@ -97,6 +97,68 @@ test("review keeps late assertions and masks values spanning the sample boundary
   assert.doesNotMatch(sample, /vvvv/);
 });
 
+test("independent scopes expose complementary parts of the same input only while both are current", async t => {
+  const { dir, review, plan, report, options, write } = await fixture(t);
+  await write("2");
+  const source = "begin\n" + "p".repeat(1900) + "\nfirst observation\npassword=masked-value\n" +
+    "m".repeat(1800) + "\nsecond observation\n" + "z".repeat(3100) + "\nend";
+  await writeFile(path.join(dir, "check.js"), source);
+  await review.run(plan, options);
+  const first = (await review.review([]))?.receipts?.[0]?.testSource;
+  assert.ok(first && first.includes("begin") && first.includes("end"));
+  assert.doesNotMatch(first, /observation/);
+  await review.run({ ...plan, dimension: "integrity" }, { ...options, callId: "second" });
+  const pair = (await review.review([]))?.receipts;
+  assert.equal(pair?.[0]?.testSource, first);
+  const other = pair?.[1]?.testSource;
+  assert.ok(other && other.length <= 3200);
+  assert.match(other, /first observation[\s\S]*REDACTED[\s\S]*omitted[\s\S]*second observation/);
+  assert.doesNotMatch(other, /masked-value|begin|end/);
+  assert.deepEqual((await review.review([]))?.receipts, pair);
+  assert.ok(!JSON.stringify(report).includes("first observation"));
+  await writeFile(path.join(dir, "check.js"), "replacement");
+  assert.equal((await review.review([]))?.receipts, undefined);
+  await review.run(plan, { ...options, callId: "third" });
+  await review.run({ ...plan, dimension: "integrity" }, { ...options, callId: "fourth" });
+  assert.deepEqual((await review.review([]))?.receipts?.map(v => v.testSource),
+    ["check.js\nreplacement", "check.js\nreplacement"]);
+});
+
+test("retries preserve opening and closing evidence and never borrow other input paths", async t => {
+  const { dir, review, plan, options, write } = await fixture(t);
+  await write("2");
+  for (const name of ["check.js", "different.js"])
+    await writeFile(path.join(dir, name), "start\n" + "x".repeat(8000) + "\nfinish");
+  await review.run(plan, options);
+  await review.run(plan, { ...options, callId: "new" });
+  await review.run({ ...plan, inputs: ["different.js"], dimension: "integrity" }, { ...options, callId: "other" });
+  const items = (await review.review([]))?.receipts;
+  assert.ok(items && items.length === 2);
+  for (const item of items) {
+    assert.ok(item.testSource?.startsWith(item.proof!.inputs[0] + "\nstart") && item.testSource.endsWith("finish"));
+  }
+});
+
+test("complementary excerpts retain extended boundaries and avoid repeating fully covered inputs", async t => {
+  const { dir, review, plan, options, write } = await fixture(t);
+  await write("2");
+  const source = "a".repeat(800) + "setup extension" + "b".repeat(3200) + "closing extension" + "c".repeat(1300);
+  await writeFile(path.join(dir, "check.js"), source);
+  await writeFile(path.join(dir, "note"), "notes");
+  await review.run({ ...plan, inputs: ["check.js", "note"] }, options);
+  await review.run({ ...plan, dimension: "integrity" }, { ...options, callId: "second" });
+  const pieces = (await review.review([]))?.receipts?.map(item => item.testSource);
+  assert.ok(pieces && pieces.every(piece => piece && piece.length <= 3200));
+  assert.doesNotMatch(pieces[0]!, /extension/);
+  assert.match(pieces[1]!, /setup extension[\s\S]*closing extension/);
+  await writeFile(path.join(dir, "check.js"), "begin" + "a".repeat(3300) + "last");
+  for (const dimension of ["behavior", "integrity", "environment"] as const)
+    await review.run({ ...plan, dimension }, { ...options, callId: "new-" + dimension });
+  const next = (await review.review([]))?.receipts;
+  assert.ok(next && next.length === 3);
+  assert.equal(next[2]?.testSource, "check.js\n\n[… omitted …]\n");
+});
+
 test("validation samples short text intact and skips binary and oversized dependencies", async t => {
   const { dir, review, plan, options, write } = await fixture(t);
   await write("2");

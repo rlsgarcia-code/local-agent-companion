@@ -530,7 +530,8 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
         assert.equal(evidence.validation.status, "passed");
         assert.ok(messages.some(m => m.text.includes("actual assertions and measured results") &&
           m.text.includes("demonstrating recovery") && m.text.includes("testSource as partial") &&
-          m.text.includes("evidence of overlap") && m.text.includes("all successful participants")));
+          m.text.includes("evidence of overlap") && m.text.includes("all successful participants") &&
+          m.text.includes("complementary excerpts") && m.text.includes("not independent confirmation")));
         if (decline) assert.deepEqual(evidence.declined, ["process_launch"]);
         if (scenario === "rejected-proof") return { verdict: "satisfied", acceptedChecks: [], reason: "Uncovered" };
         return { verdict: "satisfied", acceptedChecks: [evidence.validation.receipts[0].proof.id], reason: "Local package checked." };

@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B56 · Progresso após o início](#b56--o-que-aconteceu-depois-do-início) · [B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B58 · Gravações e revisão](#b58--duas-confirmações-e-um-único-registro-após-a-recarga) · [B57 · Fila](#b57--o-que-ficou-indisponível-enquanto-a-sequência-estava-parada) · [B56 · Progresso após o início](#b56--o-que-aconteceu-depois-do-início) · [B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -4424,3 +4424,96 @@ do perfil de teste e restaurando-a em finally. A versão publicada do
 ensaio registra os mesmos resultados com nomes de posição e sem dados locais.
 A saída qualifica o fluxo controlado. A consulta veio do roteiro. O aplicativo
 instalado, a assinatura e o aceite humano ficam fora desta qualificação.
+
+## B58 · Duas confirmações e um único registro após a recarga
+
+**73,3% de cobertura demonstrada** pela régua B46. Code 90%, Músicas e
+Vídeos 80%, Game Design 50%. O avanço desta rodada está na observabilidade
+da revisão. A nota de produto depende de nova entrega autônoma e aceita.
+A meta do produto inclui preservar o trabalho que a interface declarou salvo.
+
+### Code · observar a diferença entre edições antigas e gravações sobrepostas
+
+Comparei o Saldo B47 do Companion e o controle original do Codex para o mesmo
+pedido. O pedido exigia reabertura offline. O guia do Companion declara o
+limite de uma aba por vez. A concorrência é um teste adicional de robustez.
+A B52 já tinha mostrado a perda com cliques próximos. Agora medi o que as
+duas abas estavam prestes a salvar. Mantive os HTML originais, com o hash
+de cada um registrado nos resultados, gravação real e Chrome offline.
+Usei 24 perfis descartáveis, dois lançamentos sintéticos distintos de R$ 10 e
+uma terceira aba aberta após os dois envios e recarregada para conferir os dados.
+
+| Dois formulários preparados sobre a mesma base | Companion | Codex |
+|---|---:|---:|
+| Segunda gravação iniciada após a primeira confirmação, dois itens preservados | 6/6 | 0/6 |
+| Ambas as abas prontas para gravar antes da primeira escrita, dois itens preservados | 0/6 | 0/6 |
+| Pares sobrepostos com indicação de sucesso nas duas abas e perda silenciosa | 6/6 | 6/6 |
+
+Usei uma pausa do depurador imediatamente antes da escrita em cada página,
+com sessões independentes. Capturei os rascunhos em memória sem substituir o
+armazenamento ou alterar os arquivos. No Companion, a segunda aba releu a
+primeira alteração no controle sequencial. O controle Codex montou a lista
+com os dados do carregamento anterior. Com as duas operações sobrepostas,
+cada aba enviou apenas o próprio lançamento em ambos os aplicativos. Após
+inverter a ordem de liberação três vezes em seis, nas duas versões sempre
+restou só o último lançamento. O Companion indicou sucesso. O controle Codex
+fechou a janela do formulário, sinal indireto de aceite. A pausa força uma
+ordem possível e mede o efeito, sem estimar a frequência de uso normal.
+
+### O que chegou ao revisor
+
+Repeti as duas validações B47 com a imagem Docker local fixada pelo mesmo
+hash, sem rede, entradas copiadas em modo de leitura e comparação de versão e
+saída com os registros arquivados. O mesmo comando produziu a mesma saída
+em dois escopos, um funcional e outro de conformidade. O script usa
+armazenamento simulado, finaliza uma gravação, notifica a outra instância e
+então testa o conflito. O texto final do agente e o manual indicam limitações.
+Esta investigação identifica uma oportunidade de revisão e preserva o escopo
+original do pedido. O teste de recarga individual passou.
+
+O motor repetia o começo e o fim de um arquivo quando vários testes usavam
+a mesma entrada. Agora distribui os trechos entre as verificações válidas da
+mesma versão e caminho. Aproveita o espaço adicional para preservar o início
+e o fim, depois mostra partes internas ainda ausentes. A separação por regiões
+usa posições, tamanhos e quebras de linha. A revisão considera que o mesmo
+resultado repetido vale como uma observação e que cortes omitem etapas.
+O revisor ainda precisa comparar cada comando com suas próprias alegações.
+Nenhuma regra lê o tema do projeto, procura nomes de funções ou altera o
+resultado da validação.
+
+| Script com 10.044 caracteres após mascaramento | Antes | Depois |
+|---|---:|---:|
+| Posições distintas do script nas duas amostras | 3.165 (31,5%) | 4.653 (46,3%) |
+| Tamanho total do campo de fontes, incluindo o manual | 6.399 | 6.398 |
+| Escrita simulada, ordem entre chamadas, reação a conflito, recusa de inválidos | 1/4 | 4/4 |
+
+A primeira tentativa recuperou as operações e perdeu a verificação de
+inválidos. Retive o espaço já ocupado nas extremidades. Comparando os trechos
+repetidos, percebi que o corte interno começava dentro de uma instrução.
+Agora o corte volta ao início da linha quando isso cabe na metade inicial
+da janela. Os quatro pontos acima medem visibilidade, com 53,7% do script
+ainda fora das amostras. O limite de 3.200 caracteres por comprovante inclui
+rótulos e indicadores de omissão. Caracteres e tokens são medidas distintas.
+O texto das entradas é mascarado antes do corte e fica em memória durante a
+execução. As verificações atuais são recalculadas a cada avaliação. Um teste
+substituído ou uma versão anterior não consome a amostra do teste novo.
+
+### Validação e saldo de trabalho
+
+A mudança está no engine comum, em packages/agent-core/src/artifact-validation.ts
+e task-completion.ts. Os testes de regressão ficam em test/artifact-validation.test.ts
+e test/workspace-usability.test.ts. A suíte focada passou em 45 casos, incluindo
+mascaramento, troca da versão, orçamentos diferentes, arquivos com o mesmo
+conteúdo em caminhos distintos, execuções repetidas e omissões explícitas.
+O relatório persistido continua sem os recortes de código de teste.
+
+A checagem TypeScript e a compilação passaram. Registrei 1.199 testes com
+sucesso, 1.156 na suíte principal, 42 de repositório e o único caso opcional
+de navegador executado separadamente no Chrome. Nenhuma falha. O ensaio local
+de roteamento LiteLLM passou. A reexecução Docker mediu a entrada construída
+para a revisão. A escolha do modelo sobre essas evidências e a geração de
+uma aplicação corrigida continuam sem validação em modelo real. Usei apenas
+execuções locais, sem nova inferência paga, distribuição ou instalação.
+O próximo aceite exige verificar em uma nova entrega a preservação das
+operações confirmadas ou um conflito claro com recuperação do rascunho.
+O ganho adicional na proteção contra gravações sobrepostas continua em aberto.
