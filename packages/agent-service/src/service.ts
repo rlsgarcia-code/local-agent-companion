@@ -2056,8 +2056,15 @@ export class AgentService {
               try { saved = this.gameAgent.savedProgress(reg, run.id); }
               catch { /* A missing report must not hide the actual admission error. */ }
             }
-            if (saved) throw new AgentError(errors.forbidden,
-              `O saldo de inferência não comporta outra chamada. A rodada foi interrompida.\n\n${saved}`);
+            if (saved) {
+              const constraint = blocked.find(b => !b.canContinue)!;
+              const required = constraint.nextReservationTokens ?? constraint.reservedTokensPerCall;
+              const available = Math.max(0, constraint.authorizedTokens - constraint.chargedTokens);
+              const reason = constraint.calls >= constraint.authorizedCalls
+                ? "O limite de chamadas do Companion foi atingido."
+                : `A próxima chamada exigia uma reserva estimada de ${required} tokens. Restavam ${available} no orçamento do Companion.`;
+              throw new AgentError(errors.forbidden, `${reason} A rodada foi interrompida.\n\n${saved}`);
+            }
             throw new AgentError(errors.forbidden, minimumReservationTokens===undefined?"The installed inference budget is exhausted. Progress is saved; administrative policy review is required.":
             'The installed inference budget is exhausted for this model request. Its estimated reservation exceeds the remaining allocation. Progress is saved; administrative policy review is required.');
           }

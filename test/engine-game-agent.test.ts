@@ -1165,3 +1165,41 @@ test("only a confirmed current scoped build with a runtime collector focuses the
     {id:"other"},{revision:2},{projectId:"other"},{collectors:[]},{collectors:[{collectorId:"x",categories:["static"]}]}])
     assert.equal(studioTestTurn(batch(patch),()=>live),false);
 });
+
+test("matching report reads keep review focus and all quality blockers until the evidence or intent changes", () => {
+  const project = {projectId:"demo",revision:4,sourceHash:"a".repeat(64)};
+  const stamp = {...project,buildId:"build",artifactHash:"b".repeat(64)};
+  const binding = {...stamp,id:"report",jobId:"job",collectorId:"runtime"};
+  const counts = {checks:1,passed:1,failed:0,unverified:0};
+  const checks = [{status:"passed",id:"input",detail:"observed"}];
+  const receipt = {...project,kind:"validate",state:"completed",id:"job",adapterId:"runtime",buildId:"build",
+    reportIds:["report"],reports:[{id:"report",counts,failures:[]}],omittedReports:0};
+  const page = {section:"checks",report:{...binding,counts},items:checks,cursor:1,total:1,hasMore:false};
+  const quality = {...stamp,ready:false,blockers:["missing-human-assessment"],stale:false,reports:[{...binding,checks}]};
+  const evidence = () => ({changes:[{...project,beforeHash:null,filesChanged:["src/main.ts"]}],
+    projects:[{...project,ready:false,blockers:quality.blockers,check:{...stamp,validation:{
+      ...counts,jobId:"job",collectorId:"runtime",runtimeScenarios:1,withInput:1,examples:["test"],
+    }}}]});
+  const batch = (...items:[string,string,Record<string,unknown>,unknown][]) => [
+    new AIMessage({content:"",tool_calls:items.map(([id,name,args])=>({id,name,args}))}),
+    ...items.map(([id,name,,value])=>new ToolMessage({name,tool_call_id:id,status:"success",content:JSON.stringify(value)})).reverse()
+  ];
+  const validation = batch(["test","game_job",{id:"job"},receipt]);
+  const read = (result=page,args:Record<string,unknown>={reportId:"report"})=>batch(["read","game_report",args,result]);
+  const assess = (result=quality)=>batch(["audit","game_quality",{projectId:"demo",revision:4},result]);
+  const both = batch(["read","game_report",{reportId:"report"},page],["audit","game_quality",{projectId:"demo"},quality]);
+  const messages = [...validation,...both];
+  const snapshot = JSON.stringify(messages);
+  assert.equal(studioReportTurn(messages,evidence),true);
+  assert.equal(JSON.stringify(messages),snapshot);
+  assert.equal(studioReportTurn([...validation,...assess(),...read()],evidence),true);
+  for (const other of [
+    read({...page,hasMore:true}), read({...page,items:[]}), read(page,{reportId:"other"}),
+    read({...page,report:{...page.report,jobId:"another"}}), read({...page,report:{...page.report,artifactHash:"c".repeat(64)}}),
+    read({...page,items:[{...checks[0]!,status:"failed"}]}), assess({...quality,stale:true}), assess({...quality,revision:5}),
+    assess({...quality,reports:[]}), assess({...quality,reports:[{...binding,checks:[{...checks[0]!,status:"unverified"}]}]}),
+    [new HumanMessage("next")], batch(["code","game_read_file",{},{}]),both.slice(0,2),[both[0]!,both[1]!,both[1]!],
+  ]) assert.equal(studioReportTurn([...validation,...other,...read()],evidence),false);
+  assert.equal(studioReportTurn(both,evidence),false);
+  assert.equal(studioReportTurn(messages,()=>({...evidence(),approvalWasDenied:true})),false);
+});

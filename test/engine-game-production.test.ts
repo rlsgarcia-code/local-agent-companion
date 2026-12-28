@@ -77,6 +77,7 @@ test("installed collector format guidance is bounded/product-scoped metadata wit
 
 test("the installed browser format reference has a valid bounded recipe and names every canonical action", () => {
   assert.ok(gameBrowserTestGuide.length <= 4000);
+  assert.match(gameBrowserTestGuide, /waits after cues and between taps.*Automated timing cannot establish human difficulty/);
   const example = gameBrowserTestGuide.match(/^Example: (.+)$/m)?.[1];assert.ok(example);
   const parsed = gameBrowserTestSuite.parse(JSON.parse(example));
   assert.equal(parsed.scenarios[0]!.steps.at(-1)!.action, "expect-image");

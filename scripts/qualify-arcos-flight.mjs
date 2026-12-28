@@ -16,11 +16,16 @@ const dirs = ["Up","Down","Left","Right"];
 const flights = { up:["Up"], center:[], left:["Left"], right:["Right"], down:["Down"],
   topLeft:["Up","Left"], topRight:["Up","Right"], bottomLeft:["Down","Left"], bottomRight:["Down","Right"],
   pilot:[], touch:[], coast2:[], coast3:[] };
+// Optional paced touch probes, outside the original 13-flight baseline.
+// Artificial latency budgets, not estimates of human reaction time.
+const pacing = { paced:{reaction:420, interval:210}, delayed:{reaction:750, interval:320} };
 const browser = await chromium.launch({channel:"chrome", headless:true, chromiumSandbox:true, args:["--mute-audio"]});
 async function fly(name, initial) {
-  const touch = name === "touch";
+  const pace = pacing[name];
+  const touch = name === "touch" || !!pace;
   const viewport = touch ? {width:390,height:844} : {width:960,height:540};
   const record = {variant,scriptHash,browser:browser.version(),name,viewport,errors:[],stages:[],actions:[]};
+  if (pace) Object.assign(record, {pace, targets:[]});
   const p = await browser.newPage({offline:true,hasTouch:true,viewport});
   p.on("pageerror", e=>record.errors.push(e.message));
   const shot = label => p.screenshot({path:path.join(out,name+"-"+label+".png")});
@@ -52,19 +57,41 @@ async function fly(name, initial) {
         pilot: cells.findIndex(c=>visible(c)&&(ref?c.innerText==="▲":c.classList.contains("pilot"))),
         goal: cells.findIndex(c=>visible(c)&&c.classList.contains(ref?"goal":"target"))};
     },ref);
-    const follow = ["pilot","touch","coast2","coast3"].includes(name);
+    let current, nextInput;
+    const follow = !!pace || ["pilot","touch","coast2","coast3"].includes(name);
     while(Date.now()-start<90000) {
       const v=await observe();
       if(v.end) break;
       if(!v.sector || v.pilot<0 || v.goal<0) throw Error("Radar or stage missing");
+      if(pace && (!current || current.goal!==v.goal || current.sector!==v.sector)) {
+        const seen = Date.now()-start;
+        current = {sector:v.sector,goal:v.goal,from:v.pilot,seen,taps:[]};
+        record.targets.push(current);
+        nextInput = seen + pace.reaction;
+      }
       if(!record.stages.includes(v.sector)) {
         record.stages.push(v.sector);
-        if(follow || name==="up") await shot("stage"+record.stages.length);
+        if(!pace && (follow || name==="up")) await shot("stage"+record.stages.length);
       }
       if(!follow && record.position===undefined) {
         const expected=4+initial.reduce((i,d)=>i+[-3,3,-1,1][dirs.indexOf(d)],0);
         record.position=v.pilot;
         if(expected!==v.pilot) throw Error("Starting lane mismatch");
+      }
+      if(pace) {
+        const elapsed = Date.now()-start;
+        if(v.pilot===v.goal) current.aligned ??= elapsed;
+        else if(elapsed>=nextInput) {
+          // Re-read the radar before every tap so a missed gate cannot
+          // leave a queue of inputs aimed at the previous target.
+          const dx=v.goal%3-v.pilot%3, dy=Math.floor(v.goal/3)-Math.floor(v.pilot/3);
+          await command(dx ? (dx>0?"Right":"Left") : (dy>0?"Down":"Up"));
+          const completed=Date.now()-start;
+          current.taps.push({dir:record.actions.at(-1),elapsed,completed});
+          nextInput=completed+pace.interval;
+        }
+        await p.waitForTimeout(25);
+        continue;
       }
       if(follow && (!name.startsWith("coast") || record.stages.length<Number(name.at(-1)))) {
         for(const [delta,pos,neg] of [[v.goal%3-v.pilot%3,"Right","Left"],[Math.floor(v.goal/3)-Math.floor(v.pilot/3),"Down","Up"]])
@@ -78,7 +105,7 @@ async function fly(name, initial) {
     await shot("end");
     record.result = ref ? (/Céu\s+livre/i.test(record.text)?"win":/Rota perdida|Fim de voo/i.test(record.text)?"loss":"unknown")
       : await panel.evaluate(el=>el.classList.contains("mode-win")?"win":(el.classList.contains("mode-lose")||el.classList.contains("mode-missed"))?"loss":"unknown");
-    record.pass=record.result===(["pilot","touch"].includes(name)?"win":"loss") &&
+    record.pass=record.result===((pace || ["pilot","touch"].includes(name))?"win":"loss") &&
       (!follow || record.stages.length===(name==="coast2"?2:3));
   } catch(e) {
     record.errors.push(e.message.slice(0,300));
@@ -91,7 +118,7 @@ async function fly(name, initial) {
 }
 try {
   for(const name of selected.length?selected:Object.keys(flights)){
-    if(!Object.hasOwn(flights,name))throw Error("Unknown test");
-    await fly(name,flights[name]);
+    if(!Object.hasOwn(flights,name) && !Object.hasOwn(pacing,name))throw Error("Unknown test");
+    await fly(name,flights[name] ?? []);
   }
 } finally {await browser.close();}

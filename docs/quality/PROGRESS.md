@@ -1837,3 +1837,121 @@ com modelo real nesta bateria. O próximo critério de autonomia em Game Design
 é receber uma resposta final com os resultados da última revisão na mesma
 rodada, sem intervenção externa, dentro do mesmo orçamento.
 Persiste o aviso de empacotamento de @resvg/resvg-wasm no build do engine.
+
+## B33 · O jogo ficou pronto. O agente consegue concluir a revisão?
+
+**Objetivo e aceite.** Game Design, engine e SDK local no Mac. Árvore
+`worktrees/companion/home-media`, branch `test/environment-product-quality`,
+base dbb2f48. Repetir a revisão 3D de `g3-repair.json` a partir dos mesmos
+sete arquivos da B16. O agente precisa editar, compilar, verificar a revisão
+atual e informar ao usuário o resultado com suas limitações. Comparar os
+jogos salvos com a referência Codex do mesmo pedido, sem retocar os produtos.
+Medir também a tolerância do comando por toque a atrasos deliberados.
+
+**Duas tentativas independentes.** Engine de desenvolvimento 1.1.20, SDK
+com perfis limpos, Deep, gpt-6.2-sol, planejamento e avaliação com
+gpt-4.1-mini-2025-04-14. Cada rodada teve teto de 40 chamadas e 520 mil
+tokens, sem renovação. Aprovações automáticas restritas às operações
+ordinárias do Studio. Sem acesso adicional ao host.
+
+| Medida | B33a · base | B33b · guia e diagnóstico |
+|---|---:|---:|
+| Tempo da rodada | 164,296 s | 171,338 s |
+| Chamadas | 14 | 13 |
+| Entrada, incluindo cache | 260.065 | 245.656 |
+| Entrada em cache | 163.924 | 120.457 |
+| Saída | 5.608 | 6.607 |
+| Coleta do próprio agente | 82,621 s | 82,773 s |
+| Inicialização, console e sete cenários | 9/9 | 9/9 |
+| Relato final autônomo | interrompido | interrompido |
+
+Na B33a o primeiro build falhou no fim de `src/main.ts`, linha 87.
+O agente releu, corrigiu e recompilou na revisão 3. O observador da B32
+acompanhou a validação longa com atualizações a cada 15 s até 75 s, em
+uma submissão. Depois de ler quatro relatórios e a avaliação de qualidade,
+o agente voltou a receber o manual inteiro de criação. Restavam 254.327
+tokens. A estimativa exata da chamada recusada não havia sido registrada.
+
+**Mudança e limite.** O perfil de produção mantém as instruções de revisão
+após leituras completas e bem-sucedidas de verificações e de qualidade da
+mesma coleta. Confere os pares de chamadas e recibos, revisão, artefato e
+evidência do serviço. Leituras parciais, outras ferramentas, falhas, nova
+mensagem ou divergência encerram esse modo. Os resultados e impedimentos
+continuam visíveis. O serviço informa o limite de chamadas ou a reserva
+estimada e o saldo ao interromper com progresso salvo. Mantidos o contrato
+de autorização, os critérios de aceite, os limites e o histórico persistido.
+
+Reprodução parcial do histórico B33a em memória, com os relatórios e
+evidência reconstituída. O trecho de contexto medido após as leituras caiu
+de 198.374 para 183.086 bytes. O cálculo parcial subestimava o custo até
+na versão que falhou. Essa economia de 15.288 bytes não comprova que o
+provedor receberia a próxima chamada.
+
+Na B33b o agente alterou o projeto e salvou a revisão 3. Consultou cinco
+relatórios, qualidade e o próprio projeto no mesmo lote. Essa combinação
+restaurou o manual completo. Depois leu sete arquivos de rastreamento
+em paralelo. O diagnóstico registrou reserva estimada de 333.106 tokens
+e saldo de 267.737. Faltaram 65.369 para admitir a chamada. A reserva é
+preventiva, não corresponde a tokens cobrados por uma chamada rejeitada.
+Os históricos são diferentes, portanto não se pode atribuir a variação de
+custo ou tempo apenas à mudança. O próximo teste deve medir o peso de cada
+parte da requisição efetiva e verificar se uma visão resumida com acesso
+aos detalhes basta para concluir sem ocultar falhas ou ampliar o orçamento.
+
+**Rastreabilidade.** IDs no formato rodada, build, validação e hash SHA-256
+do manifesto local.
+
+- B33a · e6d4085f-b612-407f-b85e-4fccb4f6851d,
+  b46a64a6-74d8-4441-8fab-1116fc2e267a, 652332cd-3451-49ba-a413-4c5274346aab,
+  `50591c5f9e08b118dd78bcdbff94c42eb6d7b2603215e4333957cbdf75a36c2c`.
+- B33b · 272d09a0-7a83-4885-be20-ca46e5d34efc,
+  8a77deb9-dd7f-4aec-b14c-6aafe153c1f0, fb0e19b2-bb6e-414b-ae15-a3f7b054a325,
+  `4021fdea03948afa95f990dbdfe85fb489dc9a06560c6dd10cc59544794c6ea6`.
+
+**Jogo entregue e referência.** Chrome 159 offline, áudio silenciado,
+mesmos controles públicos da B32. As duas revisões passaram nos 13 voos
+externos cada. Nove posições fixas e abandono nos setores 2 ou 3 deram
+derrota. Seguir a rota com teclado ou toque deu vitória em cerca de 23 s
+com 12 movimentos e 2.325 pontos. Os dois builds passaram nas quatro
+larguras de tela e nos dois casos com armazenamento negado. Os controles
+atingiram o mínimo de 48 px que a referência não atingiu nas quatro telas.
+A B33a separa os contadores de setor e percurso. Nas duas versões uma
+rocha em primeiro plano ainda oculta parte da nave na transição ao setor 3.
+
+Além dos 13 casos, aplicamos duas cadências artificiais em 390 × 844.
+O primeiro número é o atraso mínimo, em ms, após observar uma mudança de
+alvo ou setor no radar. O segundo é o intervalo mínimo após cada toque.
+Uma partida por condição, sem inferir tempo humano de reação. O radar
+indica alinhamento na interface. A tela final confirma vitória ou derrota.
+
+| Versão | 420 / 210 ms | 750 / 320 ms |
+|---|---|---|
+| Companion B32b | vitória em 22,968 s | vitória em 23,018 s |
+| Companion B33a | vitória em 22,955 s | vitória em 23,047 s |
+| Companion B33b | vitória em 22,966 s | vitória em 23,019 s |
+| Referência Codex | vitória em 29,598 s | derrota em 29,632 s |
+
+O Codex exige 38 movimentos para a rota perfeita, com mais contraste da
+nave e maior densidade de decisões. Com o atraso maior, fez 34 movimentos
+e atingiu apenas três dos cinco arcos necessários no setor final. O
+Companion tolera melhor esses atrasos, embora a rota demande pouca variação.
+Acrescentei a orientação para comparar cadências no guia de testes após
+as rodadas reais. A prova de diversão e acabamento para publicação depende
+de partidas humanas. Continua em aberto a conclusão autônoma da revisão.
+
+**Reprodução e regressão.** Usar o procedimento da B32 com as variantes
+B33 e B33b. Em diretório de evidência separado com as mesmas cópias, usar
+`node scripts/qualify-arcos-flight.mjs DIRETORIO VARIANTE paced delayed`
+para cada linha da tabela. Ver Arcos-ritmo33.json, Arcos-voos33.json
+(143 voos acumulados), Arcos-layout33.json, Arcos-resiliencia-B33*.json,
+Arcos-contexto33.json e relatórios de g3v33-b46a64a6 e g3v33b-8a77deb9.
+Painel offline de 390 e 1.130 px sem estouro horizontal, 113 referências
+locais conferidas, 16 imagens e 26 aberturas incluindo repetições, sem
+erro de página. O painel identifica Agenda diária como teste do Assistente
+para uma recepção fictícia. Nenhuma integração com o Calendário do Mac.
+
+Tipos de desktop e engine, builds de desenvolvimento, roteamento LiteLLM e
+1.132 testes passaram (1.089 principais, 42 do repositório e um de navegador
+isolado). Após a orientação de cadência, os 74 testes focados passaram.
+Persiste o aviso de empacotamento de @resvg/resvg-wasm. Sem instalação,
+assinatura ou publicação. Sem nova geração de Code ou Músicas e Vídeos.

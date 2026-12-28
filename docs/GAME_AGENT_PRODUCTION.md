@@ -189,10 +189,24 @@ com coletor de runtime e ferramenta de validação disponível, orienta a
 testar. Após `game_validate` ou `game_job` com relatórios completos,
 todos aprovados, e evidência de interação em todas as revisões alteradas,
 orienta a relatar cobertura e limites. O recibo precisa corresponder à
-chamada e à evidência do serviço. Recusa, nova edição, consulta ao manual
-ou evidência insuficiente preservam a orientação completa. A otimização
+chamada e à evidência do serviço. Consultar os checks completos com
+`game_report` ou a avaliação com `game_quality` conserva o foco no relato
+enquanto todas as consultas estiverem vinculadas à mesma coleta. O agente
+continua vendo detalhes, lacunas, bloqueios e o estado de prontidão. Uma
+avaliação pode indicar que falta o teste humano mesmo com os checks
+automatizados aprovados. Recusa, mudança de turno ou de fonte, consulta ao
+manual, falha ou página incompleta restauram a orientação completa. A otimização
 não altera o histórico salvo, ferramentas, aprovações, verificador ou
 critérios de entrega completa.
+
+Quando o limite impedir nova chamada e houver trabalho salvo no Studio,
+o diagnóstico indica se faltam chamadas ou saldo para a reserva estimada
+e identifica o que foi salvo. Reserva é uma estimativa conservadora de
+admissão local. A recusa não comprova falta de créditos no provedor.
+
+Em jogos cronometrados, comparar o controle ativo com pausas entre o
+estímulo e o primeiro toque e entre toques sucessivos. Informar os tempos
+usados e separar medições automatizadas da avaliação humana de dificuldade.
 A prévia da validação concluída mostra até 16 relatórios. Verifique
 `omittedReports` e recupere os restantes antes de afirmar cobertura completa.
 

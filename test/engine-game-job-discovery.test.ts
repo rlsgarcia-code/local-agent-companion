@@ -158,6 +158,9 @@ test("validation preflight refuses impossible targets before consent and revalid
       assert.equal(studio.evidence(reg, "other-run", f.session.id).projects[0]!.check, undefined);
       const progress = f.service["gameAgent"].savedProgress(reg, run.id);
       assert.match(progress ?? "", /Build da revisão 1 salvo.*0 verificações aprovadas, 0 falhas e 1 sem confirmação/);
+      const port = f.service["inferencePort"](reg,run,new AbortController().signal,true,true);
+      await assert.rejects(port.begin("too-large", 900_000_000),
+        /reserva estimada de 900000000 tokens.*Restavam [0-9]+ no orçamento do Companion[\s\S]*Build da revisão 1 salvo/);
       assert.equal(f.service["gameAgent"].savedProgress(foreignReg, run.id), undefined);
       assert.equal(f.service["gameAgent"].savedProgress(reg, "another-run"), undefined);
       const changed = f.observed[6]!.value as { ok: boolean; error: { code: number }; rejectedBeforeExternalDispatch?: boolean };
