@@ -2135,3 +2135,64 @@ já possua trilhas com durações diferentes pode ser preservada assim.
 A versão não repara cópias anteriores e não garante o conteúdo de todos
 os quadros. Falta confirmar o FFprobe no Flatpak. Sem instalação, assinatura,
 publicação ou alterações no Alien. As metas de jogos e Code continuam abertas.
+
+## B36 · A fila real continua quando um vídeo excede o limite?
+
+**Objetivo e aceite.** Branch test/environment-product-quality, base 260ae2e.
+Validar o adaptador da B35 com o Deep em Músicas e Vídeos, Home nova,
+pesquisa externa e três vídeos técnicos autorizados. A tarefa pede sinais
+específicos em ordem, sem substituição, corte ou conversão para áudio.
+Esperamos o primeiro e o terceiro salvos, o segundo explicado, aprovação da
+fila parcial, reprodução até o fim e reuso após reinício. A prova cobre o
+caso de limite conhecido. Falha de acesso continua bloqueante.
+
+**Rodada anterior aos ajustes de apresentação.** Mac, Electron de desenvolvimento
+0.13.21, engine 1.1.20, execução 8ca0c8d3-be68-408a-9d29-f2ea80b8a11c.
+OpenAI gpt-6.2-sol, planejamento e avaliação gpt-4.1-mini-2025-04-14.
+10 chamadas registradas, 37.369 tokens de entrada incluindo 9.912 em cache
+e 1.605 de saída. Até a resposta, 42,34 s incluindo decisões automatizadas
+e sem esperar o fim da reprodução. A revisão corrigiu a previsão inicial de
+uma aquisição e reprodução para três aquisições e reprodução. Foram três
+pesquisas. O ensaio aprovou até cinco pesquisas e até cinco cópias de vídeo
+nessa execução. Houve ainda revisão da primeira ação e confirmação específica
+da fila incompleta. Esses quatro pontos de decisão ainda geram atrito.
+
+| Alvo solicitado | Companion | Controle Codex offline |
+|---|---|---|
+| Primeiro, 880 Hz, 11 s anunciados | H.264 e AAC, 191.883 bytes, 242 quadros | 9,682721 s, 242 quadros, 882 Hz |
+| Segundo, 440 Hz, dez horas | Filtro de uma hora, saída 101, zero bytes | Nenhuma cópia ou substituição na fila |
+| Terceiro, 1.000 Hz, 31 s anunciados | H.264 e AAC, 916.447 bytes, 902 quadros | 30,116281 s, 902 quadros, 1.000 Hz |
+
+O resultado ficou parcial, com 2 disponíveis, 1 omitido e início confirmado,
+mantendo o estado bloqueado para automação. Electron tocou em ordem e chegou
+aos dois fins. Ao reabrir, fila pausada no segundo vídeo salvo, duas cópias
+reutilizáveis sem transferência e pasta temporária vazia. O controle ordenou
+as cópias pela frequência medida no PCM, verificou os hashes, as trilhas com
+FFprobe e a reprodução silenciada em Chrome offline. Ambos os players leram
+640 × 360 e 1.144 quadros ao todo. Duas verificações locais idênticas. O
+controle de áudio B26 também reproduziu exatamente o relatório original.
+É uma conferência das mesmas cópias, sem segunda seleção independente na rede
+ou avaliação auditiva. Para calibração eu avisaria que a primeira medida
+excede a tolerância de 1 Hz. O Companion não mediu essa diferença. A origem
+do desvio permanece indeterminada.
+
+**Melhorias e limites.** A resposta apresentava tempos de busca como se fossem
+das cópias e a lateral mostrava identificadores em vez de critérios legíveis.
+O desktop-runtime identifica a duração anunciada na confirmação e no resumo.
+O task-completion orienta interpretação e revisão a descrever resultados
+observáveis e separa as referências posicionais para validação. Sem regra por
+pedido, novas chamadas, nova permissão ou alteração de contrato. Os testes
+de serviço com modelo simulado verificam as instruções e o texto da fila
+nos dois agentes. Falta confirmar a qualidade do texto em nova geração real.
+
+**Evidência.** Video-lote36.png, Video-lote36.json e verificador descrito em
+HOME_MEDIA.md. Painel com 134 referências locais, 18 imagens e 29 aberturas
+incluindo repetições, sem erros de página ou estouro em 390 e 1.130 px.
+O painel explica a finalidade das agendas, compara a recuperação de exclusão
+e separa as provas de concorrência da nota principal de Code. Mantêm-se os
+gaps de jogos, Code, fidelidade de sinais e distribuição. Sem instalação,
+assinatura, publicação ou alteração no Alien.
+
+**Regressão.** Tipos do desktop e engine, build e roteamento LiteLLM passaram.
+1.137 testes aprovados, sendo 1.094 principais, 42 do repositório e o teste
+de navegador reservado para execução separada.

@@ -549,3 +549,25 @@ simulada. O catálogo, a preparação de vídeo, o IPC e o player são reais.
 O teste compara os dados de áudio e todos os quadros decodificados com a
 fonte e uma cópia independente, testa cancelamento, repetição após queda,
 fila, persistência, reuso e avanço para o fim de um vídeo de dez minutos.
+
+## Conferência independente de uma fila parcial
+
+Os tempos mostrados nas confirmações e na lista de cópias da resposta são
+**durações anunciadas**. O player mede a duração da cópia durante a reprodução.
+Na B36, 0:11 e 0:31 na busca corresponderam a 9,68 e 30,12 segundos no player.
+
+Para verificar os sinais sintéticos da B26 (áudio) ou B36 (vídeo), use o
+diretório descartável original com `report.json` e `profile/personal`. Os
+identificadores dependem da localização da cópia. O verificador usa FFmpeg,
+FFprobe para vídeo, Playwright e Chrome offline com áudio silenciado.
+
+```sh
+node scripts/qualify-media-batch.mjs DIRETORIO_B26
+node scripts/qualify-media-batch.mjs DIRETORIO_B36 --video
+```
+
+O resultado compara os recibos, a ordem, os eventos finais e o estado após
+reabertura. Para vídeo, compara também a reutilização, as trilhas, o número de
+quadros e a resolução. O campo `accuracyPassed` registra separadamente a
+tolerância de frequência. O relatório público não contém os arquivos para
+essa reprodução e o script não faz buscas nem downloads.

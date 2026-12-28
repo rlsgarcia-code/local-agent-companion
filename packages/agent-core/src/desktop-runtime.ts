@@ -565,7 +565,10 @@ export class OllamaDesktopRuntime extends OllamaModels {
               for (const candidate of page.items) {
                 const entry = candidate as {id?:unknown;title?:unknown;artist?:unknown;duration?:unknown} | null;
                 if (!entry || typeof entry.id !== "string" || typeof entry.title !== "string") continue;
-                const label = [entry.title,entry.artist,entry.duration].filter(v => typeof v === "string" && v)
+                // Search metadata can differ from the decoded duration of a saved copy.
+                const duration = typeof entry.duration === "string" && entry.duration
+                  ? `duração anunciada ${entry.duration}` : undefined;
+                const label = [entry.title,entry.artist,duration].filter(v => typeof v === "string" && v)
                   .join(" · ").replace(/[\u0000-\u001f\u007f]/g," ").slice(0,260);
                 if (observedInputs.size >= 300) observedInputs.delete(observedInputs.keys().next().value!);
                 observedInputs.set(entry.id,redactSensitiveText(label));

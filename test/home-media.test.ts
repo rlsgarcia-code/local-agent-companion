@@ -623,6 +623,10 @@ for (const agentRuntime of ["standard", "deep"])
               return searching ? { goal: "Procurar", primary:"information",lookup:"media_read",additional:[],inputs:[] }
                 : { goal: "Criar coleção", primary:"media_collection.create",lookup:"media_read",inputs:[],additional:[] };
             }
+            if (videoBatch && ["task_contract","delivery_intent_review"].includes(name)) {
+              assert.match(JSON.stringify(messages), /self-contained observable result or question/);
+              assert.doesNotMatch(JSON.stringify(messages), /Number acceptanceCriteria/);
+            }
             if (onlyCopies && ["task_contract","delivery_intent_review"].includes(name))
               return {outcome:"execution",objective:"Baixar",requiredEvidence:"media_effect",
                 requiredEffects:["media_acquire","media_acquire","media_acquire"]};
@@ -746,7 +750,8 @@ for (const agentRuntime of ["standard", "deep"])
         if (partial) await mkdir(path.join(directory,"media"), {recursive:true});
         const lib = partial ? new MediaLibrary(directory, {
           allowed: () => true,
-          search: async () => references(ids.map(id => ({href:"/watch?v="+id.slice(3),title:"Aula "+id}))),
+          search: async () => references(ids.map(id => ({href:"/watch?v="+id.slice(3),title:"Aula "+id,
+            ...(videoBatch ? {duration:"0:31"} : {})}))),
           acquire: async (source, folder, _signal, grant, format) => {
             assert.equal(format, videoBatch ? "video" : "audio");
             await grant!.authorize(format,async () => {
@@ -778,6 +783,7 @@ for (const agentRuntime of ["standard", "deep"])
               approvals++;
               if (playAvailable && approvals === (mismatch ? 1 : 4)) {
                 assert.match(JSON.stringify(w.payload),/disponíveis/);
+                if (videoBatch) assert.match(JSON.stringify(w.payload), /duração anunciada 0:31/);
                 assert.equal(w.payload.mediaOperation, undefined);
                 await api("approvals.respond",{id:w.id,value:playApproved || mismatch});
                 continue;
@@ -912,6 +918,7 @@ for (const agentRuntime of ["standard", "deep"])
             assert.equal(new Set(acquisitionIds).size,2);
             assert.match(message.text,/Aula yt-0123456789b/);
             const saved = message.text.split("Cópias disponíveis na biblioteca (2)")[1]!;
+            if (videoBatch) assert.equal(saved.match(/duração anunciada 0:31/g)?.length,2);
             assert.match(saved,/Aula yt-0123456789a/);
             assert.match(saved,/Aula yt-0123456789c/);
             assert.doesNotMatch(saved,/Aula yt-0123456789[bd]/);
