@@ -14,7 +14,7 @@ import { AgentService, type GraphExecutor } from "../packages/agent-service/src/
 import { Store } from "../packages/agent-service/src/store";
 import { Transfers } from "../packages/agent-service/src/transfers";
 import { executeGraph, type ExecutionContext } from "../packages/agent-core/src/index";
-import { studioTestTurn, studioReportTurn, studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
+import { studioDiagnosisTurn, studioTestTurn, studioReportTurn, studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
 import { createTaskCompletionMiddleware, completionGateResult, taskContractSchema } from "../packages/agent-core/src/task-completion";
 import { gameContentHash, prepareGameProduction, gameProductionModule } from "../packages/game-design/src/index";
 import { GAME_AGENT_TOOLS } from "../packages/agent-service/src/game-agent-tools";
@@ -1213,4 +1213,87 @@ test("matching report reads keep review focus and all quality blockers until the
   ]) assert.equal(studioReportTurn([...validation,...other,...read()],evidence),false);
   assert.equal(studioReportTurn(both,evidence),false);
   assert.equal(studioReportTurn(messages,()=>({...evidence(),approvalWasDenied:true})),false);
+});
+
+test("Studio references only identical retained indexes within the same user turn", () => {
+  const value = { module:{id:"game-production"}, guide:"See the identical production guide in your system instructions.",
+    project:null, capabilities:{collectors:[{id:"browser",projectGuide:"s".repeat(4200)}]} };
+  const studio = (id:string,patch:object={}) => new ToolMessage({name:"game_studio",tool_call_id:id,
+    status:"success",content:JSON.stringify({...value,...patch})});
+  const build = new ToolMessage({name:"game_build",tool_call_id:"compile",status:"success",
+    content:JSON.stringify({kind:"build",state:"completed",artifactId:"artifact"})});
+  const a=studio("first"), b=studio("latest"), c=studio("again");
+  const original=JSON.stringify(a);
+  const view=studioHistoryAfterBuild([a,b,build,c]);
+  assert.equal(JSON.parse(String(view[0]?.content)).sameStudioIndexAs,"latest");
+  assert.equal(view[1],b);
+  assert.equal(view[3],c);
+  assert.equal(JSON.stringify(a),original);
+  assert.equal(studioHistoryAfterBuild([a,b])[0],a);
+  assert.equal(studioHistoryAfterBuild([a,new HumanMessage("next"),b,build])[0],a);
+  for(const patch of [{project:{id:"other"}},{capabilities:{}},{ok:false},{error:true},{denied:true}])
+    assert.equal(studioHistoryAfterBuild([a,studio("latest",patch),build])[0],a);
+});
+
+test("diagnosis keeps failed checks and follows only matching report and source reads", async () => {
+  const project={projectId:"demo",revision:3,sourceHash:"a".repeat(64)};
+  const check={buildId:"build",artifactHash:"c".repeat(64),validation:{jobId:"job",collectorId:"collector",
+    passed:0,failed:1,unverified:0,runtimeScenarios:0,withInput:0,examples:[]}};
+  const evidence=()=>({changes:[],projects:[{...project,ready:false,blockers:["unresolved"],check}]});
+  const report={...project,id:"report",jobId:"job",collectorId:"collector",buildId:"build",artifactHash:check.artifactHash};
+  const binding={id:"report",counts:{checks:1,passed:0,failed:1,unverified:0},failures:[{id:"scenario",detail:"failed"}]};
+  const job={...project,id:"job",adapterId:"collector",buildId:"build",kind:"validate",state:"completed",
+    reportIds:["report"],omittedReports:0,reports:[binding]};
+  const batch=(...items:[string,string,Record<string,unknown>,unknown][])=>[
+    new AIMessage({content:"",tool_calls:items.map(([id,name,args])=>({id,name,args}))}),
+    ...items.map(([id,name,,result])=>new ToolMessage({name,tool_call_id:id,status:"success",content:JSON.stringify(result)})).reverse()
+  ];
+  const observed=(patch:object={})=>batch(["run","game_validate",{collectorId:"collector",buildId:"build"},{...job,...patch}]);
+  const file={path:"src/a.ts",sha256:"b".repeat(64)};
+  const reads=(patch:object={})=>batch(
+    ["page","game_report",{reportId:"report"},{report,section:"checks"}],
+    ["src","game_read_file",{projectId:"demo",path:file.path,textPage:{revision:3,sha256:file.sha256}},
+      {...project,kind:"text-source-page",file,...patch}]);
+  const trace=(patch:object={})=>batch(["trace","game_read_report_file",{reportId:"report",path:"log.json"},
+    {kind:"text-evidence",file:{path:"log.json"},report:{...report,...patch}}]);
+  const full=(revision:number|undefined,content:string)=>batch(
+    ["full","game_read_file",{projectId:"demo",path:file.path,revision},
+      {content,encoding:"utf-8",file:{...file,mime:"text/plain",transferId:"blob",size:2,
+        sha256:createHash("sha256").update("á").digest("hex")}}]);
+  const messages=[...observed(),...reads(),...full(3,"á"),...trace()];
+  const snapshot=JSON.stringify(messages);
+  assert.equal(studioDiagnosisTurn(messages,evidence),true);
+  assert.equal(studioDiagnosisTurn(batch(["poll","game_job",{id:"job"},job]),evidence),true);
+  assert.equal(studioReportTurn(observed(),evidence),false);
+  assert.equal(studioDiagnosisTurn(messages,()=>({...evidence(),approvalWasDenied:true})),false);
+  assert.equal(JSON.stringify(messages),snapshot);
+  for (const patch of [{omittedReports:1},{reportIds:["wrong"]},{state:"running"},{id:"other"},{sourceHash:"d".repeat(64)},
+    {reports:[{...binding,failures:[]}]},{reports:[{...binding,counts:{...binding.counts,unverified:1}}]}])
+    assert.equal(studioDiagnosisTurn(observed(patch),evidence),false);
+  for(const other of [trace({jobId:"different"}),trace({id:"wrong"}),trace({artifactHash:"wrong"}),
+    full(3,"ab"),full(2,"á"),full(undefined,"á"),reads({revision:1}),reads({file:{...file,sha256:"d".repeat(64)}}),reads().slice(0,2),
+    [new HumanMessage("new scope")],batch(["refresh","game_studio",{},{}]),batch(["edit","game_edit_file",{},{}])])
+    assert.equal(studioDiagnosisTurn([...messages,...other],evidence),false);
+
+  for (const runtime of ["standard","deep"]) {
+    const model=new FakeToolCallingModel({toolCalls:[[{name:"game_job",args:{id:"job"},id:"poll"}],
+      [{name:"game_studio",args:{detailedGuides:true},id:"manual"}],[]]});
+    const profile=gameProductionProfile({catalog:GAME_AGENT_TOOLS.filter(t=>["game_job","game_studio"].includes(t.name)),
+      invoke:async name=>name==="game_job"?job:{guide:gameProductionModule.guide},evidence},
+      {mode:"execute",compact:true,signal:new AbortController().signal,modelForRole:()=>model,readTools:[]})!;
+    const contract=createMiddleware({name:"TestDiagnosis",stateSchema:z.object({taskContract:taskContractSchema.optional()}),
+      beforeAgent:()=>({taskContract:taskContractSchema.parse({outcome:"game_delivery",objective:"Play",reason:"test",requiredEvidence:"none",acceptanceCriteria:[]})})});
+    const systems:string[]=[];
+    const observe=createMiddleware({name:"ObserveDiagnosis",wrapModelCall:(request,handler)=>{
+      systems.push(request.systemMessage.text);
+      return handler(request);
+    }});
+    const options={model,tools:profile.tools,middleware:[contract,...profile.middleware,observe]};
+    await (runtime==="deep"?createDeepAgent(options):createAgent(options)).invoke({messages:[new HumanMessage("Review")]});
+    assert.equal(systems.length,3);
+    assert.ok(systems[0]!.includes(gameProductionModule.guide));
+    assert.match(systems[1]!,/failed checks/);
+    assert.ok(!systems[1]!.includes(gameProductionModule.guide));
+    assert.ok(systems[2]!.includes(gameProductionModule.guide));
+  }
 });

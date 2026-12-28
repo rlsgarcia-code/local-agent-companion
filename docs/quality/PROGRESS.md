@@ -2280,3 +2280,78 @@ e o caso de Chromium isolado executado à parte. O painel offline verificou
 148 referências locais, 20 imagens e 31 aberturas de produto com repetições,
 sem erros de página nem estouro horizontal em 390 e 1.130 px. Alteração local
 de fonte. Sem assinatura, instalação no Mac ou Alien, nem publicação.
+
+## B38 · O agente corrige uma falha do próprio teste sem perder cobertura?
+
+**Objetivo e fonte.** Branch `test/environment-product-quality` em bf6b19e.
+Engine, orientação do Studio e testes de qualificação. Critério para a
+[revisão de Pulso de Luz](g1-b38-repair.json) na cópia intacta da B37:
+reproduzir a falha, justificar a regra, preservar o produto e as ações do
+teste, corrigir, recompilar, jogar e explicar limites. Hipótese de custo:
+manter visíveis os dados da investigação e abreviar instruções repetidas.
+Sem alterações em permissões, regras de reserva, tarefa ou aceite.
+
+**Comparação controlada de contexto.** Aplicamos os dois middlewares
+ao mesmo histórico de B37 em três pontos, após a coleta, as leituras de
+código e a leitura do rastreamento. A projeção mede a parte variável do
+pedido serializado no callback local, fora de qualquer chamada paga.
+O histórico de resultados a partir da validação foi comparado por igualdade.
+A mudança preservou a origem dos dados e todos os resultados. Retirou
+8.021 bytes de um catálogo duplicado e 14.788 de orientação genérica por
+pedido. No último ponto, 118.284 → 95.475 bytes. Com o restante igual, a
+reserva cairia de 265.872 para 243.063, deixando 12.446 disponíveis.
+Essa margem estimada para uma chamada não prova o fim da geração original
+nem uma redução medida de tokens faturados. Ver Pulso-projecao38.json.
+
+**Teste com modelo real.** Nova sessão isolada no SDK Mac e engine dev
+1.1.20, Deep gpt-6.2-sol, planejamento e avaliação gpt-4.1-mini-2025-04-14.
+Seis arquivos da revisão original conferidos por SHA-256 e importados na
+revisão 1 sem conversa anterior. O pedido revelou a falha no percurso
+completo sem dar o placar, a causa ou a solução. Permissões automatizadas
+no perfil descartável só para editar, escrever, compilar e validar o jogo.
+Sem host, web ou renovação. Rodada `99337d6c-0c36-437e-9f88-e133613113e1`,
+manifesto `5dce7c99a7b1f6b829b1d2f1a39820f70b0dbb114ebe0c69aa449581d839063c`.
+Resultado completed / verified em 222,24 s. Dos 17 registros de inferência,
+16 reportaram 272.643 tokens de entrada (157.462 em cache) e 2.675 de
+saída. Um ficou sem medição e manteve a reserva de 72.436. O contador local
+totalizou 347.754 de 520.000 e nenhuma chamada pendente. Não equivale a
+uma fatura do provedor.
+
+| Prova | Primeira validação | Revisão do agente |
+|---|---|---|
+| Build | e76465de-2096-4864-ad46-9f1d5cb4f9d3 | 05bcfb71-432e-45ea-9283-e6c94a23e13d |
+| Validação | 3514cf58-8de3-4b36-8571-a767af87cb35 | ae52dfdd-df44-434e-bcad-4e97537b8236 |
+| Inicialização, console e cinco cenários | 6/7 | 7/7 |
+| Percurso completo | falhou no passo 22 de 23 | 28/28 |
+| Pontuação final | esperava 1.575 e observou 1.725 | confirmou 1.725 |
+
+**Crítica e comparação com Codex.** O modelo explicou a base de 900 e
+825 de bônus. Alterou somente `data/playtests.json`, manteve o percurso e
+os outros quatro cenários e adicionou cinco asserções. A pontuação passou
+a ser testada em 375, 975 e 1.725. Comparei byte a byte os outros seis
+arquivos do build. Meu controle independente confirma os placares nas
+nove ondas pelo teclado e pelo toque. Também deixei passar o segundo
+cristal. A partida continuou vencível, a sequência de bônus recomeçou
+e o resultado caiu a 1.325. Foram 27 placares, nove leituras de carga,
+vidas intactas, três reinícios e zero erros de página. O agente ainda
+não testou uma vitória com perda de bônus nem o percurso completo por
+toque. Para repetir, execute `node scripts/qualify-pulso-repair.mjs DIRETORIO`
+com os dois builds do painel, Chrome e as dependências instaladas.
+
+**Limites e mudança posterior.** A prévia já continha os dois valores
+na primeira validação. O modelo ainda pediu o rastreamento e leu o arquivo
+principal três vezes. Na execução real o foco de diagnóstico foi perdido
+quando duas leituras completas vieram junto de uma página. Estendemos a
+checagem a leituras integrais UTF-8 com revisão, caminho, tamanho e hash
+conferidos. Repetição local das três decisões sobre o histórico B38:
+com a alteração, o guia curto permaneceu nas três (Pulso-leituras38.json).
+Esse último ajuste foi testado offline e na regressão. Falta uma nova geração
+completa no mesmo bloco, resolver o corte em 568 × 320, testar toque físico
+e obter avaliação humana. Mantêm-se os demais resultados de 2D, 3D, Code
+e mídia. Sem assinatura, distribuição, instalação ou mudança no Alien.
+
+**Regressão.** Tipos do engine e desktop, build e roteamento local LiteLLM
+passaram. 1.141 testes aprovados, sendo 1.098 principais, 42 do repositório e
+um de Chromium reservado para execução separada. Painel offline com 159
+referências locais conferidas, 22 imagens e 32 aberturas com repetições,
+sem erro de página nem excesso horizontal em 390 e 1.130 px.

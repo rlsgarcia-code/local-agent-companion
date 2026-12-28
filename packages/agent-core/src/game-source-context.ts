@@ -60,29 +60,45 @@ export function projectCommittedGameSources(messages: BaseMessage[]): BaseMessag
 
 // This is eligibility for projecting source, never a quality verdict. Keep
 // incomplete, failed, omitted and ambiguous observations at full fidelity.
-const collected = z.object({
+const observed = z.object({
   id:identifier, projectId:identifier, buildId:identifier,
   adapterId:identifier, revision:z.number().int().positive(), sourceHash:z.string().regex(/^[a-f0-9]{64}$/),
   kind:z.literal("validate"), state:z.literal("completed"), omittedReports:z.literal(0),
   reportIds:z.array(identifier).min(1).max(16),
   reports:z.array(z.object({
-    id:identifier, failures:z.array(z.never()).max(0),
-    counts:z.object({ checks:z.number().int().positive(), passed:z.number().int().positive(),
-      failed:z.literal(0), unverified:z.literal(0) }),
+    id:identifier, failures:z.array(z.object({id:z.string(),detail:z.string().optional()})).max(4),
+    counts:z.object({ checks:z.number().int().positive(), passed:z.number().int().nonnegative(),
+      failed:z.number().int().nonnegative(), unverified:z.literal(0) }),
   })).min(1).max(16),
 }).refine(job => job.reportIds.length === job.reports.length && new Set(job.reportIds).size === job.reports.length &&
-  job.reports.every((r,i) => r.id === job.reportIds[i] && r.counts.passed === r.counts.checks));
+  job.reports.every((r,i) => r.id === job.reportIds[i] && r.counts.passed + r.counts.failed === r.counts.checks &&
+    r.failures.length === Math.min(4,r.counts.failed)));
 
 // Shared by the history projection and the prompt for reporting results.
 // This shape alone never grants a quality verdict.
-export function matchedCollection(name: "game_validate" | "game_job", input: unknown, value: unknown) {
-  const job = collected.safeParse(value);
+export function observedCollection(name: "game_validate" | "game_job", input: unknown, value: unknown) {
+  const job = observed.safeParse(value);
   const args = gameAgentSchemas[name].safeParse(input);
   if (!job.success || !args.success) return;
   const matched = "id" in args.data ? args.data.id === job.data.id :
     args.data.buildId === job.data.buildId && args.data.collectorId === job.data.adapterId &&
     args.data.testSuite === (value as {testSuite?: unknown}).testSuite;
   return matched ? job.data : undefined;
+}
+
+export function matchedCollection(name: "game_validate" | "game_job", input: unknown, value: unknown) {
+  const job = observedCollection(name,input,value);
+  return job?.reports.every(r => r.counts.failed === 0) ? job : undefined;
+}
+
+// The unpaged read carries the project/revision in the call, not the result.
+// Only accept a pinned read with an intact UTF-8 body for that path.
+export function verifiedGameFile(value: unknown, path: string) {
+  const result = z.object({file:gameFile,encoding:z.literal("utf-8"),content:z.string()}).strict().safeParse(value);
+  if (!result.success) return;
+  const {file,content} = result.data;
+  return file.path === path && Buffer.byteLength(content) === file.size &&
+    createHash("sha256").update(content).digest("hex") === file.sha256 ? file : undefined;
 }
 
 // A completed edit or collection closes a phase. Walk backwards so a later
@@ -137,19 +153,16 @@ export function projectGameReadHistory(messages: BaseMessage[], canInspectReport
         const { projectId, revision, textPage, path } = parsed.data;
         const pinned = textPage?.revision ?? revision;
         const newer = edits.get(projectId);
-        const file = gameFile.safeParse(value.file);
         if (!pinned) continue;
         const superseded = newer !== undefined && pinned < newer;
         const testedHash = tested.get(key(projectId, pinned));
         if (!superseded && (!testedHash || (textPage && testedHash !== value.sourceHash))) continue;
-        if (!file.success || file.data.path !== path ||
-            value.encoding !== "utf-8" || typeof value.content !== "string" ||
-            Buffer.byteLength(value.content) !== file.data.size ||
-            createHash("sha256").update(value.content).digest("hex") !== file.data.sha256) continue;
+        const file = verifiedGameFile({file:value.file,encoding:value.encoding,content:value.content},path);
+        if (!file) continue;
         if (textPage ? (value.kind !== "text-source-page" || value.projectId !== projectId ||
             value.revision !== pinned || (revision !== undefined && revision !== pinned) ||
-            textPage.sha256 !== file.data.sha256 || textPage.cursor !== 0 || value.offset !== 0 ||
-            value.cursor !== file.data.size || value.totalBytes !== file.data.size || value.hasMore !== false)
+            textPage.sha256 !== file.sha256 || textPage.cursor !== 0 || value.offset !== 0 ||
+            value.cursor !== file.size || value.totalBytes !== file.size || value.hasMore !== false)
           : Object.keys(value).some(k => !["content", "encoding", "file"].includes(k))) continue;
         const { content, ...binding } = value;
         projected = { ...binding, historicalRevision:pinned,

@@ -506,3 +506,29 @@ assets e o hash recalculado do documento baterem com o build verificado.
 A consulta pode ocorrer junto de uma avaliação de qualidade. Permanecem
 visíveis documento, arquivos, bloqueios e resultados. Se o design vier
 abreviado ou houver divergência, volta o guia completo de produção.
+
+### Diagnóstico depois de uma coleta com falhas
+
+No perfil compacto, o executor de Game Design recebe instruções específicas
+para investigar quando a coleta mais recente terminou com falhas verificadas.
+O serviço precisa confirmar o mesmo projeto, revisão, hash da fonte, build,
+coletor, trabalho e totais. Os relatórios precisam estar presentes, sem
+omissões nem verificações inconclusivas. Uma recusa impede essa troca.
+Os resultados observados, falhas e fontes de diagnóstico ficam disponíveis.
+A evidência de falha não ativa o resumo de fontes de uma coleta aprovada.
+
+O foco permanece durante leituras do mesmo relatório ou da mesma revisão
+fixada do projeto. Uma leitura integral exige caminho, bytes e SHA-256
+coerentes. Uma página exige a revisão e o hash do arquivo no pedido e no
+resultado. Lotes incompletos, mudança de intenção, gravação ou consulta a
+`game_studio` encerram esse foco. A edição continua sujeita às permissões,
+ao controle da revisão e à revalidação. O modelo precisa justificar se a
+causa está no teste ou no produto, sem substituir o esperado pelo observado
+só para aprovar a entrega.
+
+Quando duas respostas anteriores do Studio produzem exatamente o mesmo
+índice compacto após o build, a mais antiga pode apontar para a mais nova
+por `sameStudioIndexAs` dentro do turno. O índice mais recente e os
+identificadores das ferramentas são mantidos. Isso só muda o pedido enviado
+ao executor. O checkpoint, os recibos, os limites de inferência e os critérios
+de aceite permanecem iguais.

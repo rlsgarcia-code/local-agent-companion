@@ -1,0 +1,3 @@
+{
+  "g1": "Revise o jogo Pulso de Luz já aberto no Studio. A validação do percurso completo falhou. Execute os testes existentes, identifique a causa e corrija o problema sem enfraquecer a cobertura. Preserve a proposta, a jogabilidade e as regras de pontuação. Faça o build e teste a versão corrigida. Explique com evidências o que mudou e o que ainda falta verificar."
+}
