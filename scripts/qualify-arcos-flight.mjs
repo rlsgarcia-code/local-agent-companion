@@ -19,13 +19,18 @@ const flights = { up:["Up"], center:[], left:["Left"], right:["Right"], down:["D
 // Optional paced touch probes, outside the original 13-flight baseline.
 // Artificial latency budgets, not estimates of human reaction time.
 const pacing = { paced:{reaction:420, interval:210}, delayed:{reaction:750, interval:320} };
+// Optional boundary probes. Intentionally miss one gate per sector, or
+// two in the last sector after a perfect start. Check the actual score too.
+const boundaries = ["oneMissEach","twoMissLast"];
 const browser = await chromium.launch({channel:"chrome", headless:true, chromiumSandbox:true, args:["--mute-audio"]});
 async function fly(name, initial) {
   const pace = pacing[name];
+  const boundary = boundaries.includes(name);
   const touch = name === "touch" || !!pace;
   const viewport = touch ? {width:390,height:844} : {width:960,height:540};
   const record = {variant,scriptHash,browser:browser.version(),name,viewport,errors:[],stages:[],actions:[]};
   if (pace) Object.assign(record, {pace, targets:[]});
+  if (boundary) record.gates = [];
   const p = await browser.newPage({offline:true,hasTouch:true,viewport});
   p.on("pageerror", e=>record.errors.push(e.message));
   const shot = label => p.screenshot({path:path.join(out,name+"-"+label+".png")});
@@ -58,7 +63,7 @@ async function fly(name, initial) {
         goal: cells.findIndex(c=>visible(c)&&c.classList.contains(ref?"goal":"target"))};
     },ref);
     let current, nextInput;
-    const follow = !!pace || ["pilot","touch","coast2","coast3"].includes(name);
+    const follow = boundary || !!pace || ["pilot","touch","coast2","coast3"].includes(name);
     while(Date.now()-start<90000) {
       const v=await observe();
       if(v.end) break;
@@ -68,6 +73,17 @@ async function fly(name, initial) {
         current = {sector:v.sector,goal:v.goal,from:v.pilot,seen,taps:[]};
         record.targets.push(current);
         nextInput = seen + pace.reaction;
+      }
+      if(boundary) {
+        const last=record.gates.at(-1);
+        if(!last || last.goal!==v.goal || last.sector!==v.sector) {
+          const index=last?.sector===v.sector ? last.index+1 : 1;
+          const miss=name==="oneMissEach" ? index===2 :
+            record.stages.length===3 && (index===2 || index===3);
+          record.gates.push({sector:v.sector,index,goal:v.goal,miss,
+            aim:miss ? (v.goal===7 ? 1 : 7) : v.goal});
+        }
+        v.goal=record.gates.at(-1).aim;
       }
       if(!record.stages.includes(v.sector)) {
         record.stages.push(v.sector);
@@ -107,6 +123,16 @@ async function fly(name, initial) {
       : await panel.evaluate(el=>el.classList.contains("mode-win")?"win":(el.classList.contains("mode-lose")||el.classList.contains("mode-missed"))?"loss":"unknown");
     record.pass=record.result===((pace || ["pilot","touch"].includes(name))?"win":"loss") &&
       (!follow || record.stages.length===(name==="coast2"?2:3));
+    if(boundary) {
+      const counts=record.stages.map(s=>record.gates.filter(g=>g.sector===s).length);
+      const course=ref ? [4,5,6] : [3,4,5];
+      const clear=name==="oneMissEach";
+      // The reference awards 100/200/300 per gate in sectors 1/2/3.
+      const expected=ref ? (clear ? /2600 pontos.*3\/3/ : /4 de 5 arcos/) :
+        (clear ? /9\/12 acertos.*Casco 3\/3/ : /3 de 4 acertos[\s\S]*10\/12 acertos.*Casco 3\/3/);
+      record.pass=record.result===(clear?"win":"loss") && expected.test(record.text) &&
+        counts.length===3 && counts.every((n,i)=>n===course[i]);
+    }
   } catch(e) {
     record.errors.push(e.message.slice(0,300));
     await shot("error").catch(()=>{});
@@ -118,7 +144,7 @@ async function fly(name, initial) {
 }
 try {
   for(const name of selected.length?selected:Object.keys(flights)){
-    if(!Object.hasOwn(flights,name) && !Object.hasOwn(pacing,name))throw Error("Unknown test");
+    if(!boundaries.includes(name) && !Object.hasOwn(flights,name) && !Object.hasOwn(pacing,name))throw Error("Unknown test");
     await fly(name,flights[name] ?? []);
   }
 } finally {await browser.close();}

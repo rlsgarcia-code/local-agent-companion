@@ -1769,7 +1769,8 @@ export class AgentService {
             },
           },
           gameProduction: spec.spec.capabilityProfile === "game-production"
-            ? this.gamePort(reg, run, spec.spec.mode, () => spec.spec.environment === "game-design" && activeTools.has("game_job"))
+            ? this.gamePort(reg, run, spec.spec.mode, () => spec.spec.environment === "game-design" && activeTools.has("game_job"),
+              () => activeTools.has("game_report") && activeTools.has("game_read_report_file"))
             : undefined,
           workspaceProcesses: spec.spec.capabilityProfile === "workspace"
             ? {
@@ -2094,7 +2095,7 @@ export class AgentService {
       finish: (callId, usage) => { this.inferenceBudgets.finish(reg, run.id, callId, usage); starts.delete(callId); },
     };
   }
-  private gamePort(reg: Registration, run: Run, mode: "plan" | "review" | "execute", canObserve = () => false): GameAgentPort {
+  private gamePort(reg: Registration, run: Run, mode: "plan" | "review" | "execute", canObserve = () => false, canReadSteps = () => false): GameAgentPort {
     if (reg.product === "kidos") throw new AgentError(errors.forbidden, "KidOS cannot use workspace game tools.");
     return { catalog: GAME_AGENT_TOOLS, evidence: () => this.gameAgent.evidence(reg, run.id, run.sessionId),
       currentProject: () => {
@@ -2170,7 +2171,7 @@ export class AgentService {
             id: "studio-observation:" + callId, kind: "verification", status: "complete",
             title: "Última consulta à validação", detail: detail + " · " + seconds + " s de espera", createdAt: Date.now(),
           });
-        });
+        }, canReadSteps());
       if (observed === receipt) return receipt;
       const safe = this.protect(reg, this.gameAgent.bounded(observed));
       this.emit(reg, run.sessionId, run.id, "game.activity", { tool: "game_job", effect: "read",

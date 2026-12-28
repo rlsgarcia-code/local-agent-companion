@@ -16,7 +16,7 @@ import { Transfers } from "../packages/agent-service/src/transfers";
 import { executeGraph, type ExecutionContext } from "../packages/agent-core/src/index";
 import { studioTestTurn, studioReportTurn, studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
 import { createTaskCompletionMiddleware, completionGateResult, taskContractSchema } from "../packages/agent-core/src/task-completion";
-import { prepareGameProduction, gameProductionModule } from "../packages/game-design/src/index";
+import { gameContentHash, prepareGameProduction, gameProductionModule } from "../packages/game-design/src/index";
 import { GAME_AGENT_TOOLS } from "../packages/agent-service/src/game-agent-tools";
 import { gameAgentSchemas, type GameTaskProjectContext } from "../packages/contracts/src/game-agent";
 import { gameDocument } from "../packages/contracts/src/games";
@@ -1167,7 +1167,8 @@ test("only a confirmed current scoped build with a runtime collector focuses the
 });
 
 test("matching report reads keep review focus and all quality blockers until the evidence or intent changes", () => {
-  const project = {projectId:"demo",revision:4,sourceHash:"a".repeat(64)};
+  const document = fixtureGameDocument();
+  const project = {projectId:"demo",revision:4,sourceHash:gameContentHash(document)};
   const stamp = {...project,buildId:"build",artifactHash:"b".repeat(64)};
   const binding = {...stamp,id:"report",jobId:"job",collectorId:"runtime"};
   const counts = {checks:1,passed:1,failed:0,unverified:0};
@@ -1193,7 +1194,17 @@ test("matching report reads keep review focus and all quality blockers until the
   assert.equal(studioReportTurn(messages,evidence),true);
   assert.equal(JSON.stringify(messages),snapshot);
   assert.equal(studioReportTurn([...validation,...assess(),...read()],evidence),true);
+  const bindingData = {revision:4,contentHash:project.sourceHash};
+  const current = {project:{id:"demo",...bindingData},revision:{projectId:"demo",...bindingData,document},
+    files:{cursor:document.files.length,total:document.files.length,hasMore:false},assetCount:document.assets.length};
+  const inspect = (patch:object={},args:object={})=>batch(["project","game_project",{projectId:"demo",...args},
+    {...current,...patch}],["quality","game_quality",{projectId:"demo"},quality]);
+  assert.equal(studioReportTurn([...validation,...inspect()],evidence),true);
   for (const other of [
+    inspect({},{projectId:"wrong"}),inspect({},{fileCursor:1}),inspect({assetCount:80}),
+    inspect({project:{...current.project,revision:3}}),inspect({files:{...current.files,hasMore:true}}),
+    inspect({revision:{...current.revision,document:{...document,title:"Different snapshot"}}}),
+    inspect({revision:{...current.revision,document:{...document,design:{message:"abridged"}}}}),
     read({...page,hasMore:true}), read({...page,items:[]}), read(page,{reportId:"other"}),
     read({...page,report:{...page.report,jobId:"another"}}), read({...page,report:{...page.report,artifactHash:"c".repeat(64)}}),
     read({...page,items:[{...checks[0]!,status:"failed"}]}), assess({...quality,stale:true}), assess({...quality,revision:5}),

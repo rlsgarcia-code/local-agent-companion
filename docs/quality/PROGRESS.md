@@ -1955,3 +1955,98 @@ Tipos de desktop e engine, builds de desenvolvimento, roteamento LiteLLM e
 isolado). Após a orientação de cadência, os 74 testes focados passaram.
 Persiste o aviso de empacotamento de @resvg/resvg-wasm. Sem instalação,
 assinatura ou publicação. Sem nova geração de Code ou Músicas e Vídeos.
+
+## B34 · O agente consegue explicar o que o navegador verificou?
+
+**Objetivo.** Na branch test/environment-product-quality, base ca6ea6e,
+reduzir a releitura de evidência na revisão do Studio e conferir os limites
+da regra de vitória por fora. Critérios independentes para entrega pelo
+agente, execução do produto e comparação com a referência. Mesmos sete
+arquivos de B16, pedido g3-repair.json, perfis isolados do SDK Mac com
+engine 1.1.20 de desenvolvimento, Deep, executor gpt-6.2-sol, planejamento
+e avaliação gpt-4.1-mini-2025-04-14. Um bloco de 40 chamadas e 520 mil
+tokens por tentativa, sem renovação. Ações comuns do Studio autorizadas
+no teste, execução no host bloqueada. Sem intervenção manual no jogo.
+
+**Mudança no engine.** Na observação da validação, o serviço inclui em
+`reports[].passedSteps` ações e asserções na ordem observada pelo navegador.
+Exige ferramentas de leitura ativas no Game Design, coleta compatível,
+conjunto completo aprovado e correspondência entre recibo, revisão, build,
+caso e evidência. Confere o hash e o formato do arquivo. Até 64 KiB por
+arquivo lido e 12 KiB de sequências, sem cortar um caso ao meio. O agente
+pode buscar detalhes e imagens separadamente. Sem mudanças de autorização,
+orçamento, contratos públicos, outros ambientes ou regras específicas do jogo.
+O perfil de produção e o guia pedem que investigue lacunas concretas.
+Em B34b preservamos a orientação curta de revisão também ao consultar
+`game_project` com a mesma revisão completa, conferindo inclusive o hash
+recalculado. Páginas parciais ou divergentes restauram o guia completo.
+
+Na reprodução local das duas coletas de B33, 222/222 ações dos 14 casos
+coincidiram. O acréscimo nas mensagens foi de 8.817 e 8.410 bytes. Só
+as leituras subsequentes de arquivos de relatório na B33b haviam somado
+42.255 bytes. Bytes serializados medem contexto, sem conversão em custo.
+
+| Rodada | Tempo | Chamadas | Entrada (cache incluído) | Saída | Verificações | Resposta |
+|---|---:|---:|---:|---:|---:|---|
+| B34a | 167,742 s | 13 | 238.181 (102.459) | 5.802 | 9/9 | bloqueada pelo orçamento |
+| B34b | 174,425 s | 14 | 239.182 (101.363) | 6.210 | 9/9 | completed / verified |
+
+Ambas chegaram à revisão 3, com sete cenários, pixels e console. Uma
+coleta por tentativa, de 82,210 e 82,563 s, com 106 e 108 passos. Em B34a
+o agente pediu projeto e qualidade juntos. Faltaram 14.002 tokens para
+reservar 290.019, contra déficit de 65.369 na B33b. A projeção parcial da
+mudança seguinte no mesmo checkpoint reduz 206.467 para 191.089 bytes.
+A reserva estimada de 274.641 deixaria apenas 1.376 de margem. Em B34b
+o agente pediu qualidade e código-fonte, caminho que mantém o guia longo.
+O agente relatou corretamente os testes e as lacunas. **Uma conclusão
+em duas tentativas.** Essa amostra não isola o efeito da mudança de B34b
+nem demonstra que a falha de orçamento esteja eliminada.
+
+**Verificação externa.** Em Chrome 159 offline e silenciado, cada versão
+passou em 13 voos, quatro larguras com controles de pelo menos 48 px,
+duas provas com armazenamento indisponível e duas cadências de toque.
+Um voo perfeito com teclado ou toque emulado levou cerca de 23 s, com
+12 movimentos, 12 acertos e 2.325 pontos. A referência Codex usa 38
+movimentos em cerca de 30 s, com mais contraste e mais decisões. Perde
+na cadência mais lenta e não alcança 48 px nas quatro telas. A nave do
+Companion ainda pode ficar encoberta por rochas na entrada do setor 3.
+
+Testamos também uma lacuna apontada na própria resposta de B34b.
+O piloto externo escolheu a posição pelo radar e errou deliberadamente.
+A regra exige metas por setor. Em B34b, um erro em cada setor deu vitória
+com 9/12 e 1.075 pontos. Dois erros no último deram derrota com 10/12 e
+1.650 pontos. Casco 3/3 nas duas partidas. O Codex também venceu com um
+erro por setor (2.600 pontos) e perdeu com dois no último. Os quatro
+casos passaram. A descrição salva no Studio ainda usa a condição antiga.
+Continuam pendentes consistência entre jogo e documento, reprodução da
+conclusão pelo agente, teste humano de ritmo, áudio e aparelho físico.
+
+**Rastreabilidade.** Rodada, build, validação e hash do manifesto, em ordem.
+
+- B34a · 37bbc1b8-8611-4ecf-883f-f249d66fcb15,
+  14a70601-9a4d-4888-9acc-bb5f0829dbf8, 80f08c18-30b5-42de-91ec-dc3436389412,
+  `e4ce2db8a7233b7304f202674341f96e9287b34217c86a31d41ab4f50b33b5bc`.
+- B34b · eb600af8-6b19-431f-8c43-4e5c945092de,
+  ce04dd5e-73c0-4890-91fa-c19e22db47f7, 21ad2784-5ac5-44ce-b987-7b8b738efeb2,
+  `5cbe24784a490d7fd1196f72e29e751ffa142b910c180138ac8c700f2a369b0b`.
+
+Repetir o procedimento B33 com B34 e B34b em cópias do painel. Para os
+limites, executar `node scripts/qualify-arcos-flight.mjs DIRETORIO B34b oneMissEach twoMissLast`
+e repetir com Codex. Evidências Arcos-limites34.json, Arcos-relato34b.md,
+Arcos-voos34.json (169 voos acumulados), Arcos-layout34.json (48 casos),
+Arcos-ritmo34.json (12 cadências), Arcos-resiliencia-B34*.json,
+Arcos-medida34.json, Arcos-projecao34.json e relatórios em g3v34-14a70601
+e g3v34b-ce04dd5e. Painel sem estouro em 390 e 1.130 px, 128 referências
+locais conferidas, 18 imagens e 29 aberturas com repetições, sem erro
+de página registrado.
+
+Tipos, builds de desenvolvimento, roteamento LiteLLM e 1.133 testes passaram
+por versão (1.090 principais, 42 do repositório e um de navegador executado
+à parte). Baterias focadas de 87 e 75 casos. Persiste o aviso de empacotamento
+de @resvg/resvg-wasm. Sem instalação, assinatura, publicação ou nova geração
+de Code e Músicas e Vídeos.
+
+O primeiro processo de quatro voos da B34a demorou a encerrar após gravar
+todos os resultados e foi interrompido. Repetimos os quatro em um único
+processo, com os mesmos resultados e saída normal. A repetição ficou fora
+da contagem acumulada.

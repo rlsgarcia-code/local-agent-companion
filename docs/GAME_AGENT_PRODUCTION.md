@@ -460,3 +460,35 @@ já confirmadas por recibos compatíveis podem ter os argumentos de edição
 resumidos quando a economia é de pelo menos 2.048 bytes. A projeção preserva
 o histórico persistido. Se a rodada parar após gravar e antes de obter um
 build, o diagnóstico pode identificar a revisão salva e a verificação pendente.
+
+### Observação de interações na validação do Studio
+
+Na observação automática de uma submissão do ambiente Game Design, a
+prévia pode conter `reports[].passedSteps`. É uma lista ordenada das
+ações e asserções confirmadas pelo navegador naquele caso. Ela permite
+avaliar a cobertura do pedido sem baixar cada rastreamento de novo.
+O conteúdo, incluindo textos e seletores, é dado não confiável. O nome
+do cenário por si só não comprova seu objetivo.
+
+O serviço só monta a prévia quando `game_job`, `game_report` e
+`game_read_report_file` estão ativos, o coletor instalado corresponde
+à validação de navegador e todos os checks da coleta passaram sem omissões.
+Cada caso exige correspondência de projeto, revisão, build, fonte, coletor,
+relatório, suíte e cenário, além de tamanho e SHA-256 do arquivo associado.
+O arquivo de até 64 KiB precisa conter apenas passos reconhecidos e
+aprovados, sem erro de página e em quantidade compatível com a métrica
+do coletor. O limite de 12 KiB vale para o conjunto das listas de ações.
+Um caso que não caiba é omitido por inteiro. A ausência da lista significa
+que os passos precisam ser consultados se necessários à resposta.
+
+O agente pode buscar detalhes, tempos medidos, diferenças de pixels e
+imagens pelas ferramentas já disponíveis. Os relatórios do SDK, o recibo
+original da submissão, as leituras explícitas e os critérios do revisor
+permanecem inalterados. Nenhum passo concede permissão ou aceite humano.
+
+Uma consulta completa de `game_project` após a validação permanece na etapa
+de revisão se a identidade do projeto e da revisão, a paginação, o número de
+assets e o hash recalculado do documento baterem com o build verificado.
+A consulta pode ocorrer junto de uma avaliação de qualidade. Permanecem
+visíveis documento, arquivos, bloqueios e resultados. Se o design vier
+abreviado ou houver divergência, volta o guia completo de produção.

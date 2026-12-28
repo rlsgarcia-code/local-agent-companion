@@ -346,3 +346,55 @@ test("a slow browser collection stays on its submitted ID past 45s and reports e
     assert.equal(f.control.collections,1);
   } finally { t.mock.restoreAll();await f.close(); }
 });
+
+test("step previews require an exact passed trace and stay bounded without changing the job", async t => {
+  const f = await fixture([],undefined,true);
+  try {
+    const project = await f.project("trace-view"), build = await f.build("trace-build",project);
+    await f.waitJob(build.id);
+    const submitted = await f.api<GameProductionJob>("games.validation.start", {
+      requestId:"trace-once",buildId:build.id,collectorId:"fixture-license",
+    });
+    const job = await f.waitJob(submitted.id);
+    const production = f.service["gameProduction"], tools = f.service["gameAgent"];
+    const original = production.report(reg,job.reportIds![0]!);
+    const testCase = {suite:"data/playtests.json",id:"launch"};
+    const action = {action:"press",key:"Space"};
+    const step = {action,status:"passed",elapsedMs:30};
+    const trace = {suite:testCase.suite,scenarioId:testCase.id,trace:[step],errors:[] as string[],observation:"automated"};
+    let bytes = Buffer.from(JSON.stringify(trace));
+    const digest = () => createHash("sha256").update(bytes).digest("hex");
+    const report = {...original,category:"runtime" as const,testCase,metrics:{observedSteps:1},
+      environment:{...original.environment,scope:"automated" as const},
+      checks:[{id:"scenario",status:"passed" as const,detail:"Observed"}],
+      evidence:[{path:"trace.json",sha256:digest(),mime:"application/json",size:bytes.length,transferId:"trace"}]};
+    let reads=0;
+    t.mock.method(production,"report",()=>report);
+    t.mock.method(tools["blobs"],"read",()=>{reads++;return bytes;});
+    const view = (withSteps=true) => JSON.parse(JSON.stringify(tools["jobView"](reg,job,withSteps))).reports[0];
+    assert.equal(view(false).passedSteps,undefined);
+    assert.equal(reads,0);
+    assert.deepEqual(view().passedSteps,[action]);
+    assert.equal(view().counts.passed,1);
+    assert.equal(JSON.stringify(job).includes("passedSteps"),false);
+    report.revision++;
+    assert.equal(view().passedSteps,undefined);
+    report.revision--;
+    const file=report.evidence[0]!;
+    file.sha256="0".repeat(64);
+    assert.equal(view().passedSteps,undefined);
+    for (const value of [
+      {...trace,errors:["page error"]},{...trace,scenarioId:"other"},{...trace,suite:"data/playtests/other.json"},
+      {...trace,trace:[{...step,status:"failed"}]}, {...trace,trace:[step,step]},
+      {...trace,trace:[{...step,action:{action:"unknown"}}]}, null,
+    ]) {
+      bytes=Buffer.from(JSON.stringify(value));file.size=bytes.length;file.sha256=digest();
+      assert.equal(view().passedSteps,undefined);
+    }
+    const large = {action:"expect-text",selector:"#value",value:"x".repeat(1000),match:"exact"};
+    bytes=Buffer.from(JSON.stringify({...trace,trace:Array.from({length:15},()=>({...step,action:large}))}));
+    file.size=bytes.length;file.sha256=digest();report.metrics.observedSteps=15;
+    assert.equal(view().passedSteps,undefined,"never cut a scenario to fit");
+    assert.equal(view().counts.passed,1);
+  } finally { t.mock.restoreAll();await f.close(); }
+});

@@ -148,11 +148,13 @@ export class GameProduction {
   submissionWaitMs(reg: Registration, id: string) {
     const job = this.job(reg, id);
     if (job.kind === "build") return 10_000;
-    const browser = job.kind === "validate" && this.collectors.some(c =>
+    return this.usesBrowserSuite(reg, job) ? GAME_BROWSER_COLLECTION_MS + 10_000 : 45_000;
+  }
+  usesBrowserSuite(reg: Registration, job: GameProductionJob) {
+    return job.kind === "validate" && this.collectors.some(c =>
       c.id === job.adapterId && c.testSuiteFormat === "browser-v1" &&
       c.products.includes(reg.product) && c.engines.includes(job.engine) &&
       contentHash(c.toolchain) === contentHash(job.toolchain));
-    return browser ? GAME_BROWSER_COLLECTION_MS + 10_000 : 45_000;
   }
   job(reg: Registration, id: string): GameProductionJob {
     const row = this.store.db.prepare("SELECT value FROM game_production_jobs WHERE namespace=? AND id=?").get(namespace(reg), id) as Row | undefined;

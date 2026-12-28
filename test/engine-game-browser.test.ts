@@ -160,6 +160,15 @@ test("real Chromium observes keyboard-to-pixel changes and stores private verifi
     assert.ok(evidence.some((file) => file.mime === "image/png"));
     const trace = JSON.parse((await f.client.downloadGameReportFile(reports[1]!.id, "trace.json")).toString());
     assert.ok(trace.trace.at(-1).changedRatio > 0.001);
+    const tools = f.service["gameAgent"];
+    const queued = { ...validation, state:"queued" };
+    const view = await tools.observeSubmission(reg,"game_validate",queued,undefined,undefined,true);
+    const shown = JSON.parse(JSON.stringify(view)).reports;
+    assert.equal(shown[0].passedSteps,undefined);
+    assert.deepEqual(shown[1].passedSteps,trace.trace.map((step:{action:unknown})=>step.action));
+    assert.equal(shown[1].id,reports[1]!.id);
+    assert.doesNotMatch(JSON.stringify(await tools.observeSubmission(reg,"game_validate",queued)),/passedSteps/);
+    assert.doesNotMatch(JSON.stringify(await f.client.getGameReports(job.id)),/passedSteps/);
     const png = await f.client.downloadGameReportFile(reports[1]!.id, evidence.find((file) => file.mime === "image/png")!.path);
     assert.equal(png.subarray(1, 4).toString(), "PNG");
     if (process.platform !== "win32") {
@@ -206,6 +215,10 @@ test("a failed expected image change remains a failed external observation even 
     assert.equal(reports[1]!.checks[0]!.status, "failed");
     const trace = JSON.parse((await f.client.downloadGameReportFile(reports[1]!.id, "trace.json")).toString());
     assert.match(trace.trace.at(-1).detail, /did not meet/);
+    const view = await f.service["gameAgent"].observeSubmission(reg,"game_validate",
+      {...validation,state:"queued"},undefined,undefined,true);
+    assert.doesNotMatch(JSON.stringify(view),/passedSteps/);
+    assert.match(JSON.stringify(view),/Step 5/);
   } finally { await f.close(); }
 });
 
