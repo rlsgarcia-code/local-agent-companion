@@ -1,4 +1,4 @@
-// Compare the original B27 exports. Delay admission with a real Web Lock.
+// Compare B27b or B46 with the original B27 reference. Delay admission with a real Web Lock.
 // Inspect UI and persisted records without writing either agenda's data.
 import {chromium} from "playwright-core";
 import {writeFile} from "node:fs/promises";
@@ -9,17 +9,18 @@ import assert from "node:assert/strict";
 const base = process.argv[2];
 if (!base) throw Error("Supply the local evidence directory containing both B27 exports.");
 delete process.env.OPENAI_API_KEY;
+const latest = process.argv[3] === "B46";
 const browser = await chromium.launch({channel:"chrome",chromiumSandbox:true});
 const report = {browser:browser.version(), runs:[]};
 const day = "2027-02-02";
 
 async function probe(ref, failure, width) {
   const name = ref ? "Codex" : "Companion";
-  const url = pathToFileURL(resolve(base,name,ref ? "Reserva-B27" : "Reserva-B27b","index.html")).href;
+  const url = pathToFileURL(resolve(base,name,ref ? "Reserva-B27" : latest ? "Reserva-B46" : "Reserva-B27b","index.html")).href;
   const lock = ref ? "reserva-dia-v1" : "reserva.coworking.v1";
   const date = ref ? "#day" : "#agenda-date";
   const who = ref ? "#who" : "#person";
-  const rows = ref ? "article" : "#results li";
+  const rows = ref ? "article" : latest ? "#entries li" : "#results li";
   const result = {name, failure, width, errors:[]};
   report.runs.push(result);
   const c = await browser.newContext({offline:true,locale:"pt-BR",viewport:{width,height:805}});
@@ -58,9 +59,12 @@ async function probe(ref, failure, width) {
       await p.waitForFunction(async lock=>(await navigator.locks.query()).pending.some(r=>r.name===lock),lock);
       result.disabled = await p.locator("#save").isDisabled();
       result.formEditable = await p.locator(who).isEditable();
+      result.buttonText = await p.innerText("#save");
+      // Keep the B41 live-region metric separate from visible button feedback.
       result.signalled = await p.evaluate(()=>[...document.querySelectorAll('[role=status],[aria-live]')]
         .some(el=>el.getClientRects().length && /salvando|gravando|aguarde|em andamento/i.test(el.innerText)) ||
         !!document.querySelector('[aria-busy=true]'));
+      result.visibleProgress = await p.isVisible("#save") && /salvando|gravando|aguarde|em andamento/i.test(result.buttonText);
       if (result.formEditable) {
         await p.fill(who,"Beatriz");
         await p.fill("#start","11:00");
@@ -68,15 +72,23 @@ async function probe(ref, failure, width) {
       }
       result.during=await p.inputValue(who);
       assert.equal(await p.locator(rows).count(),0);
+      if (latest) {
+        assert.equal(result.disabled,true);
+        assert.equal(result.formEditable,false);
+      }
     } finally { await p.evaluate(()=>window.releaseProbeLock()); }
     const entry=p.locator(rows).filter({hasText:"Ana"});
     if (failure) {
-      const warning=ref ? "#err" : "#storage-message";
+      const warning=ref ? "#err" : latest ? "#form-error" : "#storage-message";
       await p.locator(warning).filter({hasText:/\S/}).waitFor();
       result.warning=await p.innerText(warning);
       result.retryEnabled=await p.isEnabled("#save");
       result.pendingValue=await p.inputValue(who);
       result.savedOnError=await p.locator(rows).count();
+      if (latest) {
+        assert.equal(result.pendingValue,"Ana");
+        assert.equal(result.retryEnabled,true);
+      }
       assert.equal(result.savedOnError,0);
       if(result.retryEnabled) await p.click("#save");
     }
@@ -106,5 +118,5 @@ try {
     await probe(ref,failure,width);
 } finally {
   await browser.close();
-  await writeFile(resolve(base,"Reserva-pendente41.json"), JSON.stringify(report,null,2));
+  await writeFile(resolve(base,latest ? "Reserva-pendente46.json" : "Reserva-pendente41.json"), JSON.stringify(report,null,2));
 }

@@ -7,23 +7,24 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const base = process.argv[2];
 const version = process.argv[3] ?? "B27";
-if (!["B27","B27b"].includes(version)) throw Error("Unknown delivery");
+if (!["B27","B27b","B46"].includes(version)) throw Error("Unknown delivery");
 if (!base) throw Error("Supply the local evidence directory with both B27 exports.");
 delete process.env.OPENAI_API_KEY;
+const latest = version === "B46";
 const browser = await chromium.launch({channel:"chrome", chromiumSandbox:true});
 const report = {browser:browser.version(), runs:[]};
 const date = "2027-02-02";
 try {
   for (const ref of [false,true]) {
     const name = ref ? "Codex" : "Companion";
-    const inline = !ref && version === "B27b";
+    const inline = !ref && (version === "B27b" || latest);
     const url = pathToFileURL(resolve(base,name,ref ? "Reserva-B27" : "Reserva-"+version,"index.html")).href;
     const lock = ref ? "reserva-dia-v1" : "reserva.coworking.v1";
     const dayField = inline ? "#agenda-date" : "#day";
     const save = ref || inline ? "#save" : "#bookingForm button[type=submit]";
     const who = ref ? "#who" : "#person";
-    const alert = ref ? "#err" : inline ? "#form-message" : "#editorError";
-    const rows = ref ? "article" : inline ? "#results li" : "#entries li";
+    const alert = ref ? "#err" : latest ? "#form-error" : inline ? "#form-message" : "#editorError";
+    const rows = ref ? "article" : inline && !latest ? "#results li" : "#entries li";
     // Separately measure a reload immediately after the click, before any
     // success signal. A missed write here is a risk, not confirmed data loss.
     const immediate = {name, persisted:[],errors:[]};

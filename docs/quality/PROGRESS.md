@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -2999,3 +2999,125 @@ de cadastro. Um único comprovante leva a bloqueio mesmo com parecer positivo.
 O middleware do executor e o pedido ao revisor foram conferidos nesse teste.
 O painel abriu 49 páginas e jogos, 241 referências e 40 imagens, em 390 e
 1.130 px sem transbordamento da página principal nem erro de JavaScript.
+
+## B46 · A agenda recupera o trabalho em andamento?
+
+**Code passa de 70 para 90%. Avanço global estimado em 73,3%.** A média usa
+os mesmos pesos de B41. Game Design permanece em 50% e Músicas e Vídeos em 80%.
+A confirmação em B47 de perda com duas operações sobrepostas deixa persistência
+e concorrência parcial. Pontos nos exemplos observados, sem estimar a chance
+de sucesso em pedidos novos. A aceitação de cada requisito segue independente.
+
+| Marco de Code | B41 | Atual | Evidência externa |
+|---|---|---|---|
+| Aplicação executável em perfil novo | 20 | 20 | As duas entregas abrem offline e cabem em 390 e 1.200 px. |
+| Fluxos e regras do pedido | 20 | 20 | Reserva passou nos 20 controles principais. Saldo passou nos fluxos medidos, incluindo exportação e virada do ano. |
+| Persistência e concorrência | 20 | 10 | As duas entregas preservam rascunhos antigos em conflito. Saldo perde uma inclusão quando duas abas salvam juntas. |
+| Recuperação de falhas de gravação | 10 | 20 | Após falha transitória, ambas mantêm o rascunho e permitem repetir na mesma tela, com uma única inclusão. Reserva também permite repetir a exclusão. |
+| Proteção da edição durante uma operação | 0 | 20 | Na agenda, Salvar e o campo ficam bloqueados enquanto a operação aguarda. A indicação visível muda para Salvando. Saldo grava de modo síncrono por aba. |
+
+**Objetivo, origem e limites.** Em test/environment-product-quality sobre
+af30f4c, verificar a entrega após os ajustes gerais de B41 e B44 e medir
+transferência para o segundo pedido. Uma nova execução por pedido, a partir
+dos casos originais de docs/quality, campo code em cases-v2.json na B46 e
+cases-v1.json na B47. O agente começou em perfil, conversa e pasta novos, sem
+receber arquivos do avaliador ou reparos manuais. Engine local 1.1.20 de
+desenvolvimento, Deep no ambiente Assistente, OpenAI gpt-6.2-sol para execução
+e gpt-4.1-mini-2025-04-14 para planejamento e avaliação. Um bloco de até
+40 chamadas e 520 mil tokens por projeto, sem renovação. Edição no projeto
+descartável, validação em cópia Docker offline. A prévia opcional ficou fora
+das permissões do ensaio. Sem mudanças no app instalado ou na distribuição.
+
+Reserva em 164,747 s e Saldo em 171,244 s. O serviço marcou ambos como
+verificados. As suítes geradas simularam o navegador e o armazenamento,
+confirmaram repetições após falha e verificaram edições obsoletas. Em Reserva,
+o agente testou também dois envios durante uma espera e a proteção do formulário.
+As duas respostas delimitaram o alcance das provas e os manuais recomendam
+uma aba principal. A checagem abaixo usou perfis novos de Chrome offline
+e os arquivos exportados sem reparo. As referências originais do Codex
+receberam os mesmos pedidos e foram preservadas. O Codex conhecia os critérios.
+Sem controle de modelo, custo e oportunidade de revisão, comparar produtos sem
+atribuir causalidade às instruções. Uma geração de cada mede repetição.
+
+### Reserva no Chrome
+
+| Prova | Companion B46 | Codex B27 |
+|---|---|---|
+| Critérios da B27 | 23/23, antes 22/23 na B27b | 23/23 |
+| Espera e injeção de um erro de armazenamento em 390 e 1.200 px | Campo protegido nas quatro esperas, botão mostra Salvando, nova tentativa 2/2 | Campo protegido nas quatro esperas, botão mostra Salvar, nova tentativa 2/2 |
+| Editar o mesmo item, outro, apagar o item em edição ou falhar uma gravação | 8/8 seguros. Concilia a edição independente e conserva o rascunho em conflito. | 8/8 seguros. Avisa e bloqueia até a edição independente. |
+| Duas inclusões enfileiradas com uma trava real | Ambas persistiram em horários adjacentes. Uma persistiu em conflito. | Repetir a segunda para incluir a adjacente. Uma persistiu em conflito. |
+| Recarregar no clique antes de confirmar | 0/5 inclusões persistiram | 0/5 inclusões persistiram |
+
+A B41 aceitava digitação durante a espera e perdia o novo texto. A B46 impede
+a edição até a conclusão e preserva os campos após a falha. O botão apresenta
+progresso visual em 4/4. A prova histórica de região dinâmica ou aria-busy
+continua negativa nos dois produtos. A interrupção imediata permanece como
+observação adicional, distinta de perder uma gravação confirmada. A agenda usa
+Web Locks quando disponíveis e explicita o limite em navegadores sem esse recurso.
+
+## B47 · Duas confirmações preservam os dois efeitos?
+
+### Saldo em duas abas
+
+O pedido de finanças pede persistência local. O teste adicional de várias abas
+mede robustez além da operação cotidiana descrita no manual. Chrome offline
+com dados fictícios em 390 e 1.200 px. Ambos passaram nos 30 controles por
+produto em quatro perfis. Os cenários repetem verificações comuns. Após o
+filtro, edição e exclusão mantiveram o salário oculto. O saldo foi R$ 1.239,75
+e janeiro abriu com R$ 75,22. Zero foi rejeitado, o CSV filtrado protegeu o
+texto iniciado por sinal de igual e a exclusão persistiu inclusive com recarga
+imediata nas duas larguras. Falta teste em celular físico e em planilha real.
+
+| Ensaio | Companion B47 | Codex original |
+|---|---|---|
+| Edição antiga do mesmo item, de outro ou após exclusão, mais erro de escrita e recuperação | 8/8 seguros, contra 2/8 na B16 | 2/8 seguros, perdeu a primeira edição ou restaurou o item excluído nos seis conflitos |
+| Dois formulários já abertos, segundo clique só depois que o primeiro retornou | 10/10 preservaram os dois registros | 0/10 preservaram os dois |
+| Dois cliques agendados para o mesmo instante | 0/10 preservaram os dois | 0/10 preservaram os dois |
+
+Um perfil descartável por par. Cada aba adicionou uma despesa distinta de
+R$ 10. O teste ativou os botões na página, sem substituir o armazenamento.
+Os cliques coordenados começaram com diferença observada de até 2 ms no
+Companion e 1 ms no Codex. Trata-se de proximidade do início dos cliques.
+O instante interno de cada leitura e escrita permanece sem instrumentação.
+O Companion exibiu sucesso nas duas abas e o Codex fechou os dois formulários.
+Uma terceira aba consultou o mês e repetiu a observação após recarregar.
+Nos 30 pares com perda, apenas uma despesa de R$ 10 reapareceu. Nas versões
+testadas, o Companion relê e compara revisões antes da escrita, mas outra
+aba pode ler o mesmo estado antes que a primeira confirme. A referência
+grava a partir da cópia antiga. O manual do Companion informa essa restrição.
+Usar uma aba por vez reduz o risco. O ensaio mede o defeito também no controle.
+
+### Mudança geral e próxima prova
+
+Base das duas gerações anterior a este ajuste. O executor de trabalho com
+estado agora deve testar operações sobrepostas, quando aplicável, conferir
+cada efeito confirmado após reabrir e preferir uma transição atômica ou
+serialização entre participantes. O revisor precisa distinguir a prova de
+execução em série da prova de sobreposição. Mesmas permissões e mesmo contrato
+de entrega. Sem nomes de casos, dados do avaliador, identificação do domínio
+ou respostas de referência no engine. Os testes observam os dois contextos
+entregues aos modelos. A instrução melhora a especificação da prova. A eficácia
+em uma nova geração ainda está em aberto. Próxima prova com outro pedido,
+verificando também interrupções e resultados já confirmados.
+
+**Regressão.** Em cópia isolada, check, build, 1.114 testes gerais,
+42 do repositório, roteamento local e coleta em navegador real separada
+passaram. O último caso é omitido na execução padrão. Total de 1.157.
+A prova de concorrência das entregas retorna código 1 deliberadamente diante
+da perda observada. Os seletores são exclusivos dos coletores externos.
+
+**Reprodução.** Em cópia do diretório de evidências com as duas referências,
+executar após instalar as dependências locais, com Chrome e perfis novos.
+Os relatórios JSON e as capturas vão para a pasta indicada. As entregas
+originais, modelos, respostas e hashes estão no painel em Geracoes47.json.
+
+```sh
+node scripts/qualify-reserva.mjs PAINEL B46
+node scripts/qualify-reserva-writers.mjs PAINEL B46
+node scripts/qualify-reserva-pending.mjs PAINEL B46
+node scripts/qualify-stale-writes.mjs PAINEL B46
+node scripts/qualify-stale-writes.mjs PAINEL B47
+node scripts/qualify-saldo-local.mjs PAINEL
+node scripts/qualify-saldo-writers.mjs PAINEL
+```

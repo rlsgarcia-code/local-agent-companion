@@ -1,21 +1,22 @@
-// Same 23 checks against the archived B22 pair (default) or either B27 build. Only adapt UI selectors and labels.
+// The same 23 checks across preserved deliveries. Only adapt UI selectors and labels.
 import { chromium } from "playwright-core";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const base = process.argv[2];
 const version = process.argv[3];
-const updated = ["B27","B27b"].includes(version);
+const updated = ["B27","B27b","B46"].includes(version);
 if (process.argv[3] && !updated) throw Error("Unknown delivery");
 if (!base) throw Error("Supply a local evidence directory containing both exports.");
 delete process.env.OPENAI_API_KEY;
+const latest = version === "B46";
 const browser = await chromium.launch({ channel: "chrome", chromiumSandbox: true, headless: true });
 const report = { chrome: browser.version(), results: [] };
 const date = "2027-02-02";
 try {
   for (const ref of [false, true]) {
     const name = ref ? "Codex" : "Companion";
-    const inline = !ref && version === "B27b";
+    const inline = !ref && (version === "B27b" || latest);
     const path = updated ? (ref ? "Codex/Reserva-B27" : "Companion/Reserva-"+version)
       : ref ? "Codex/Reserva" : "Companion/Reserva-B22";
     const url = pathToFileURL(resolve(base, path, "index.html")).href;
@@ -27,7 +28,11 @@ try {
     const p = await c.newPage();
     p.on("pageerror", err => r.errors.push(err.message));
     p.setDefaultTimeout(2500);
-    const sel = (id, other, next = other) => ref ? id : inline ? ({
+    const sel = (id, other, next = other) => ref ? id : latest ? ({
+      "article":"#entries li", "Editar":"Editar", "#edit":"#booking", "#save":"#save",
+      "#err":"#form-error", "#ipe":"#total-ipe", "#mar":"#total-mar", "#remove":"#remove",
+      "#deleteError":"#delete-error", "#keep":"#keep", "#cancel":"#cancel",
+    }[id] ?? next) : inline ? ({
       "article":"#results li", "Editar":"Editar", "#edit":"#booking-form", "#save":"#save",
       "#err":"#form-message", "#ipe":"#total-ipe", "#mar":"#total-mar",
     }[id] ?? next) : updated ? next : other;
@@ -40,13 +45,14 @@ try {
     const dayInput = inline ? "#agenda-date" : "#day";
     const day = async (value = date) => { await p.fill(dayInput,value); await p.locator(dayInput).blur(); };
     const reload = async () => { await p.reload(); await day(); };
-    const field = key => ref ? "#"+key : updated ? "#"+(key==="who"?"person":inline && key==="date"?"booking-date":key) : '[name="'+(key==="who"?"person":key)+'"]';
+    const field = key => ref ? "#"+key : updated ? "#"+(key==="who"?"person":inline && !latest && key==="date"?"booking-date":key) : '[name="'+(key==="who"?"person":key)+'"]';
     const exists = async text => (await match(text).count()) === 1;
     // Treat closing a dialog as the application's success signal. A click can
     // enqueue an async write. The separate reload probe measures a click alone.
     const clickAndObserve = async (button,warning) => {
       await p.click(button);
-      if (inline) return p.waitForFunction(() => !document.querySelector("#save").disabled ||
+      if (latest && button===save) return p.waitForFunction(() => !document.querySelector("#save").disabled);
+      if (inline && !latest) return p.waitForFunction(() => !document.querySelector("#save").disabled ||
         !document.querySelector("#storage-message").hidden);
       if (updated) await p.waitForFunction(({button,warning}) => {
         const element = document.querySelector(button);
@@ -62,10 +68,10 @@ try {
       for (const [key,value] of Object.entries({who,start,end,date:d})) await p.fill(field(key),value);
       await submit();
     }
-    const rejected = async () => inline ? await p.isVisible("#form-message") : await p.isVisible(form);
-    const choose = room => inline ? p.click('[data-filter="'+roomValue(room)+'"]') : p.selectOption(filter,roomValue(room));
+    const rejected = async () => inline ? await p.isVisible(sel("#err")) : await p.isVisible(form);
+    const choose = room => inline && !latest ? p.click('[data-filter="'+roomValue(room)+'"]') : p.selectOption(filter,roomValue(room));
     async function deletion(accept) {
-      if (inline) {
+      if (inline && !latest) {
         p.once("dialog", d => accept ? d.accept() : d.dismiss());
         await rowButton("Dora","Excluir");
         if (accept) await match("Dora").waitFor({state:"detached"});
@@ -123,7 +129,7 @@ try {
       await day("2027-02-03"); check("other-day-intact",await exists("Futuro"));
       // Additional stress probes beyond the single-user acceptance path.
       await day();
-      if (!inline) await rowButton("Lúcia","Excluir");
+      if (!inline || latest) await rowButton("Lúcia","Excluir");
       await p.evaluate(() => {
         const original = Storage.prototype.setItem;
         Storage.prototype.setItem = function () {
@@ -131,7 +137,7 @@ try {
           throw new DOMException("No storage","QuotaExceededError");
         };
       });
-      if (inline) {
+      if (inline && !latest) {
         const acceptDelete = async () => {
           p.once("dialog", d=>d.accept());
           await rowButton("Lúcia","Excluir");
