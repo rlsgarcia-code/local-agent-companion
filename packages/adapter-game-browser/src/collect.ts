@@ -1,6 +1,6 @@
 import { chromium, type Browser } from "playwright-core";
 import playwrightPackage from "playwright-core/package.json";
-import { checkGameBrowserRecipe, gameBrowserRecipeSizeCheck, gameBrowserRecipeFailureMessage, type GameBrowserTestSuite } from "../../contracts/src/game-browser-tests";
+import { GAME_BROWSER_COLLECTION_MS, checkGameBrowserRecipe, gameBrowserRecipeSizeCheck, gameBrowserRecipeFailureMessage, type GameBrowserTestSuite } from "../../contracts/src/game-browser-tests";
 import type { GameArtifact, GameObservation } from "../../contracts/src/game-production";
 import { GameProductionFailure, GameProductionUncertain, type CollectedGameObservation, type ProducedGameFile } from "../../game-production/src/index";
 import type { QualifiedBrowser } from "./browser";
@@ -32,7 +32,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
   let launchAttempted = false;
   let collectionFailure: unknown;
   let resources: Awaited<ReturnType<typeof serveArtifactResources>> | undefined;
-  const signal = AbortSignal.any([access.signal, AbortSignal.timeout(120000)]);
+  const signal = AbortSignal.any([access.signal, AbortSignal.timeout(GAME_BROWSER_COLLECTION_MS)]);
   const stop = () => { void browser?.close().catch(() => {}); };
   signal.addEventListener("abort", stop, { once: true });
   const reports: CollectedGameObservation[] = [], blocked: string[] = [], errors: string[] = [];

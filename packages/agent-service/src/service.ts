@@ -2154,7 +2154,16 @@ export class AgentService {
       // The external submission is already durable. A failed/aborted read must
       // never turn it into an uncertain mutation or submit a second job.
       if (!canObserve() || (name !== "game_build" && name !== "game_validate")) return receipt;
-      const observed = await this.gameAgent.observeSubmission(reg, name, receipt, this.running.get(run.id)?.signal);
+      const observed = await this.gameAgent.observeSubmission(reg, name, receipt, this.running.get(run.id)?.signal,
+        (state, seconds) => {
+          const detail = state === "running" ? "Em execução" : state === "cancelling" ? "Cancelamento solicitado" : "Aguardando execução";
+          // A completed observation is not a successful collection. Keep one
+          // timestamped status row per submission, including on interruption.
+          this.emit(reg, run.sessionId, run.id, "desktop.activity", {
+            id: "studio-observation:" + callId, kind: "verification", status: "complete",
+            title: "Última consulta à validação", detail: detail + " · " + seconds + " s de espera", createdAt: Date.now(),
+          });
+        });
       if (observed === receipt) return receipt;
       const safe = this.protect(reg, this.gameAgent.bounded(observed));
       this.emit(reg, run.sessionId, run.id, "game.activity", { tool: "game_job", effect: "read",

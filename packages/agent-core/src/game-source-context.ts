@@ -73,6 +73,18 @@ const collected = z.object({
 }).refine(job => job.reportIds.length === job.reports.length && new Set(job.reportIds).size === job.reports.length &&
   job.reports.every((r,i) => r.id === job.reportIds[i] && r.counts.passed === r.counts.checks));
 
+// Shared by the history projection and the prompt for reporting results.
+// This shape alone never grants a quality verdict.
+export function matchedCollection(name: "game_validate" | "game_job", input: unknown, value: unknown) {
+  const job = collected.safeParse(value);
+  const args = gameAgentSchemas[name].safeParse(input);
+  if (!job.success || !args.success) return;
+  const matched = "id" in args.data ? args.data.id === job.data.id :
+    args.data.buildId === job.data.buildId && args.data.collectorId === job.data.adapterId &&
+    args.data.testSuite === (value as {testSuite?: unknown}).testSuite;
+  return matched ? job.data : undefined;
+}
+
 // A completed edit or collection closes a phase. Walk backwards so a later
 // explicit re-read always stays visible. Stop at the previous user turn.
 export function projectGameReadHistory(messages: BaseMessage[], canInspectReports: boolean): BaseMessage[] {
@@ -113,12 +125,8 @@ export function projectGameReadHistory(messages: BaseMessage[], canInspectReport
         if (value.kind !== "validate") continue;
         const id = key(value.projectId, value.revision);
         if (tested.has(id)) continue;
-        const job = collected.safeParse(value);
-        const args = gameAgentSchemas[call.name].safeParse(call.args);
-        const matched = args.success && ("id" in args.data ? args.data.id === value.id :
-          args.data.buildId === value.buildId && args.data.collectorId === value.adapterId &&
-          args.data.testSuite === value.testSuite);
-        tested.set(id, calls.length === 1 && matched && job.success ? job.data.sourceHash : null);
+        const job = calls.length === 1 ? matchedCollection(call.name, call.args, value) : undefined;
+        tested.set(id, job?.sourceHash ?? null);
         continue;
       }
       if ((!edits.size && !tested.size) || result.content.length < 2048) continue;

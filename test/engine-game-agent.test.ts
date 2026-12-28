@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { projectCommittedGameSources, projectGameReadHistory } from "../packages/agent-core/src/game-source-context";
 import { mkdtemp, rm } from "node:fs/promises";
 import * as path from "node:path";
@@ -14,7 +14,7 @@ import { AgentService, type GraphExecutor } from "../packages/agent-service/src/
 import { Store } from "../packages/agent-service/src/store";
 import { Transfers } from "../packages/agent-service/src/transfers";
 import { executeGraph, type ExecutionContext } from "../packages/agent-core/src/index";
-import { studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
+import { studioTestTurn, studioReportTurn, studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
 import { createTaskCompletionMiddleware, completionGateResult, taskContractSchema } from "../packages/agent-core/src/task-completion";
 import { prepareGameProduction, gameProductionModule } from "../packages/game-design/src/index";
 import { GAME_AGENT_TOOLS } from "../packages/agent-service/src/game-agent-tools";
@@ -1053,6 +1053,24 @@ test("only complete passing collections can retire pinned reads from the current
     return [new AIMessage({content:"",tool_calls:[call]}),new ToolMessage({name:call.name,tool_call_id:call.id,
       status:"success",content:JSON.stringify({...job,...patch})})];
   };
+  const validation = {jobId:job.id,collectorId:job.adapterId, passed:2, failed:0, unverified:0,
+    runtimeScenarios:1, withInput:1, examples:["case"]};
+  const check = {buildId:job.buildId,artifactHash:"c".repeat(64),validation};
+  const current = {projectId,revision,sourceHash:job.sourceHash,ready:false,blockers:["human"],check};
+  const live = {changes:[{projectId,revision,beforeHash:null,sourceHash:job.sourceHash,filesChanged:[path]}],projects:[current]};
+  for (const direct of [true,false]) {
+    const batch = observe({},direct);
+    assert.equal(studioReportTurn(batch,()=>live),true);
+    assert.equal(studioReportTurn([...batch,...step],()=>live),false);
+    for(const patch of [{approvalWasDenied:true},{changes:[]},{projects:[{...current,revision:3}]},
+      {projects:[{...current,check:{...check,validation:{...validation,withInput:0}}}]},
+      {projects:[{...current,check:{...check,validation:{...validation,jobId:"other"}}}]},
+      {changes:[...live.changes,{...live.changes[0]!,projectId:"untested"}]}])
+      assert.equal(studioReportTurn(batch,()=>({...live,...patch})),false);
+    for(const patch of [{state:"running"},{ok:false},{omittedReports:1},{reports:[]},{reportIds:["wrong"]},
+      {reports:[{...report,counts:{...counts,failed:1}}]}])
+      assert.equal(studioReportTurn(observe(patch,direct),()=>live),false);
+  }
   for (const direct of [true,false]) {
     const batch=observe({},direct);
     const view=projectGameReadHistory([...step,...batch,...step],false);
@@ -1125,4 +1143,25 @@ test("large committed game patches retain every path, receipt and recovery revis
   assert.deepEqual(message.tool_calls![0]!.args,args);
   for (const patch of [{ok:false},{id:"wrong"},{revision:3},{denied:true},{error:"invalid"}])
     assert.equal(projectCommittedGameSources([message,result(patch)])[0],message);
+});
+
+test("only a confirmed current scoped build with a runtime collector focuses the next test turn", () => {
+  const projectId="demo", revision=3, sourceHash="a".repeat(64);
+  const project={projectId,revision,sourceHash};
+  const live={changes:[{...project,beforeHash:null,filesChanged:["a.ts"]}],
+    projects:[{...project,ready:false,blockers:[],check:{buildId:"b",artifactHash:"c".repeat(64)}}]};
+  const receipt={...project,kind:"build",id:"b",state:"completed",artifactId:"a",
+    collectors:[{collectorId:"browser",categories:["runtime"]}]};
+  const batch=(patch:object={},callId="build")=>[
+    new AIMessage({content:"",tool_calls:[{id:"build",name:"game_build",args:{projectId,revision}}]}),
+    new ToolMessage({name:"game_build",tool_call_id:callId,status:"success",content:JSON.stringify({...receipt,...patch})})];
+  assert.equal(studioTestTurn(batch(),()=>live),true);
+  assert.equal(studioReportTurn(batch(),()=>live),false);
+  assert.equal(studioTestTurn(batch({},"other"),()=>live),false);
+  assert.equal(studioTestTurn([...batch(),new HumanMessage("continue")],()=>live),false);
+  for(const patch of [{approvalWasDenied:true},{changes:[]},{projects:[]}])
+    assert.equal(studioTestTurn(batch(),()=>({...live,...patch})),false);
+  for(const patch of [{state:"running"},{denied:true},{artifactId:null},{sourceHash:"b".repeat(64)},
+    {id:"other"},{revision:2},{projectId:"other"},{collectors:[]},{collectors:[{collectorId:"x",categories:["static"]}]}])
+    assert.equal(studioTestTurn(batch(patch),()=>live),false);
 });

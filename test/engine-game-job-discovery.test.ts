@@ -236,7 +236,12 @@ test("recipe admission preserves existing job replay and does not impose browser
     const built = await f.build("old-build", p);await f.waitJob(built.id);
     const request = { requestId: "old-license", buildId: built.id, collectorId: "fixture-license" };
     const original = await f.api<GameProductionJob>("games.validation.start", request);await f.waitJob(original.id);
+    const production = f.service["gameProduction"];
+    assert.equal(production.submissionWaitMs(reg, built.id), 10_000);
+    assert.equal(production.submissionWaitMs(reg, original.id), 45_000);
+    assert.throws(() => production.submissionWaitMs({...reg, profile:"foreign"}, original.id));
     f.collector.testSuiteFormat = "browser-v1";f.control.available = false;
+    assert.equal(production.submissionWaitMs(reg, original.id), 130_000);
     const replay = await f.api<GameProductionJob>("games.validation.start", request);
     assert.equal(replay.id, original.id);assert.equal(replay.state, "completed");
     assert.equal(f.control.probes, 1);assert.equal(f.control.collections, 1);
@@ -301,4 +306,40 @@ test("post-receipt game observation is read-only, abortable and bound to the sub
     assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM game_production_jobs").get() as {n:number}).n, 1);
     assert.equal(f.control.collections, 0);
   } finally { await f.close(); }
+});
+
+test("a slow browser collection stays on its submitted ID past 45s and reports elapsed time", async t => {
+  const f = await fixture([], undefined, true);
+  try {
+    const project = await f.project("slow-test"), build = await f.build("slow-build",project);
+    await f.waitJob(build.id);
+    const submitted = await f.api<GameProductionJob>("games.validation.start", {
+      requestId:"observe-once",buildId:build.id,collectorId:"fixture-license",
+    });
+    const done = await f.waitJob(submitted.id);
+    const original = f.service["gameProduction"];
+    const read = original.job.bind(original);
+    // Advance only the observation clock. The real submission already has its
+    // terminal reports, so the test never sleeps for the simulated 82 seconds.
+    let now = 0, reads = 0;
+    t.mock.method(performance, "now", () => now);
+    t.mock.method(original,"job",(actor:Registration,id:string) => {
+      assert.equal(id,done.id);
+      const stored = read(actor,id);
+      // Identity lookup precedes the observation clock.
+      if (++reads > 1) now = Math.min(82_000, now + 20_000);
+      return now < 82_000 ? {...stored,state:"running" as const} : stored;
+    });
+    const feedback:number[] = [];
+    const waiting = f.service["gameAgent"].observeSubmission(reg,"game_validate",
+      {...submitted,state:"queued"},undefined,(state,seconds)=>{
+        assert.equal(state,"running");
+        feedback.push(seconds);
+      });
+    const result = await waiting as GameProductionJob;
+    assert.equal(result.id,done.id);
+    assert.equal(result.state,"completed");
+    assert.deepEqual(feedback,[20,40,60,80]);
+    assert.equal(f.control.collections,1);
+  } finally { t.mock.restoreAll();await f.close(); }
 });

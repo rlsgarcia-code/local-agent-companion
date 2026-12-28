@@ -1734,3 +1734,106 @@ empacotamento de @resvg/resvg-wasm. Contrato interno de evidência ampliado
 sem novo RPC, provedor, autoridade ou aumento de limites. Sem instalação,
 assinatura ou publicação. Código e Músicas e Vídeos não foram reavaliados
 com modelo real nesta bateria.
+
+## B32 · Do build jogável à resposta ao usuário
+
+**Objetivo e aceite.** Em `test/environment-product-quality`, base c88a8ba,
+verificar se o agente revisa o jogo 3D, testa a última revisão no navegador
+e relata as lacunas dentro do orçamento inicial. O produto precisa impedir
+vitória com posição fixa e abandono da pilotagem, permitir vitória por
+teclado e toque, continuar jogável em telas pequenas e sem armazenamento.
+Uma verificação externa conta para o produto. Para a autonomia, contam
+somente as ações e a resposta da rodada original.
+
+**Ensaio pareado.** Mesmo [pedido](g3-repair.json), sete arquivos da B16
+com hashes conferidos, perfis novos, SDK macOS isolado, engine dev 1.1.20,
+Deep, executor gpt-6.2-sol e planejamento e avaliação gpt-4.1-mini-2025-04-14.
+Limites por geração de 40 chamadas e 520 mil tokens. Sem renovação.
+A ordem das ações do modelo variou. Não atribuir a diferença de tempo
+entre as rodadas à mudança de código.
+
+| Rodada | Tempo | Chamadas | Entrada (em cache) | Saída | Até onde chegou sozinho |
+| --- | ---: | ---: | ---: | ---: | --- |
+| B32a · base | 181,237 s | 14 | 258.088 (203.920) | 7.078 | Validou r2, iniciou validação r3, parou sem relato |
+| B32b · espera e relato | 89,159 s | 13 | 245.460 (187.465) | 6.674 | Compilou r4, parou antes de validar |
+
+- **B32a** · `3c9d07a5-9005-4fe3-8f66-ab08a8821b75`. Salvou três
+  arquivos em conjunto e compilou. Seis verificações passaram na r2 em
+  35,928 s. Voltou a examinar a cobertura e ampliou os testes. Recuperou-se
+  de uma edição rejeitada por incluir substituições sem alteração.
+  Na r3, build `658a0609-ee01-47ca-853a-4492d25fff02`, o observador
+  devolveu a coleta em execução após 45 s. Restavam 254.834 tokens e a
+  próxima reserva não coube. Ao encerrar o serviço isolado, o ensaio
+  cancelou a coleta após 45,356 s. Não inferir esse comportamento do app
+  instalado. Confirmado o cancelamento, executei outra coleta no mesmo
+  artefato, sem modelo. Levou 82,143 s.
+- **B32b** · `d863013e-52ba-4dc3-bcbd-aca6d3cf17b4`. O agente dividiu as
+  alterações em três revisões, releu arquivos e concluiu o build
+  `4279034a-7505-4dee-9c50-085177173728`. Restavam 267.866 tokens.
+  A reserva conservadora recusou a próxima chamada. O agente não chegou
+  à nova espera. Iniciei uma coleta externa no build intacto. Levou
+  83,724 s. Nenhuma das duas rodadas concluiu a tarefa de forma autônoma.
+
+**Produto observado.** Cada coleta independente passou em 9/9 verificações,
+incluindo pixels, console e sete cenários com entrada. Chrome 159 isolado
+e offline. Outros 13/13 voos por versão cobriram nove posições fixas,
+abandono nos setores 2 e 3 e vitórias por teclado e toque emulado. Controles
+de pelo menos 48 px, visíveis e acionáveis no centro nas quatro larguras
+320, 390, 640 e 1.031 px. Duas provas por versão com armazenamento negado
+passaram, incluindo pausa, retomada e reinício.
+
+**Comparação com a referência Codex.** O Companion produziu uma rota perfeita
+de 12 movimentos em 23,1 s (B32a) e 23,0 s (B32b) no teclado. A referência
+também passa nos 13 voos e nas duas provas sem armazenamento. Exige 38
+movimentos em 29,7 s e oferece maior contraste entre nave e cenário.
+O Companion leva vantagem em alvos de toque, pois a referência ficou abaixo
+de 48 px nas quatro telas. A meta de acertos aparece, mas a quantidade de
+arcos restantes não está clara. Mais movimentos não provam maior diversão.
+Faltam avaliação humana, aparelho físico e evidência de qualidade de portal.
+
+**Correções no engine.** O serviço acompanha o mesmo job já registrado,
+identifica o coletor instalado e informa progresso a cada 15 s, com espera
+máxima de 130 s para o protocolo de navegador. O coletor conserva os 120 s,
+e `game_job` mantém o máximo de 45 s. O teste de relógio simulado inicialmente
+incluía a consulta de identidade anterior à espera. Corrigida a origem do
+relógio, o teste comprova progresso além dos 45 s e uma única submissão.
+
+Em B32b, o perfil compacto reduz o manual na decisão de relatar depois
+de conferir os relatórios e a evidência do serviço. Em B32c, a mesma
+separação por etapa orienta a escolha de teste após um build confirmado.
+Aplica-se a revisões com prova de interação. A próxima leitura normal
+restaura o manual. Critérios e limites do revisor, ferramentas, permissões,
+provedor e histórico persistido permanecem iguais. Nenhuma regra depende
+do título do jogo, da mecânica ou do texto do pedido.
+
+**Projeção B32c, sem nova inferência.** Reproduzi os checkpoints em memória
+com os jobs externos e relatórios salvos, relógio simulado e contexto de
+evidência reconstruído. O observador informou 15, 30, 45, 60 e 75 s para
+ambas as coletas. A simulação usou os IDs das coletas externas. A solicitação
+de validação da B32b é sintética. Não há recibo novo na rodada original.
+Para estimar a reserva, somei à última reserva admitida a diferença de bytes
+entre as projeções do middleware, mantendo os demais componentes constantes.
+
+- B32a, após 45 s, estimativa anterior de 261.855. Com o resultado completo,
+  estimativa para relatar de 249.119, ante saldo de 254.834.
+- B32b, após o build, estimativa de 279.664 para 264.194, ante saldo de
+  267.866. Margem de 3.672. A estimativa posterior de 248.467 para relatar
+  ainda teria de caber no saldo depois da próxima inferência. Não se pode
+  supor que caiba. Continua pendente provar toda a sequência com modelo real.
+
+**Reprodução.** Usar os três scripts `scripts/qualify-arcos-*.mjs` da B31
+com rótulos B32 e B32b em cópias separadas. Evidências em Arcos-voos32.json
+(117 voos acumulados), Arcos-layout32.json, Arcos-resiliencia-B32*.json,
+Arcos-simulacao32.json e relatórios de g3v32-658a0609 e g3v32b-4279034a.
+Painel offline conferido em 390 e 1.130 px, sem estouro horizontal ou erros
+de página. Conferidas 101 referências locais, 14 imagens e 23 aberturas de
+aplicações e jogos, incluindo links repetidos para a referência.
+
+**Regressão final.** Tipos de engine e desktop, builds locais, roteamento
+LiteLLM e 1.131 testes passaram, dos quais 1.088 principais, 42 do
+repositório e um de navegador real executado separadamente. Sem assinatura,
+instalação ou publicação. Código e Músicas e Vídeos não tiveram nova rodada
+com modelo real nesta bateria. O próximo critério de autonomia em Game Design
+é receber uma resposta final com os resultados da última revisão na mesma
+rodada, sem intervenção externa, dentro do mesmo orçamento.
+Persiste o aviso de empacotamento de @resvg/resvg-wasm no build do engine.

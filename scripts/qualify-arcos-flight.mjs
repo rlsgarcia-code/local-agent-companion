@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 delete process.env.OPENAI_API_KEY;
 const [, , root, variant, ...selected] = process.argv;
-if (!root || !["B16","B29","B29b","B30","B30b","B31","Codex"].includes(variant)) throw Error("Expected evidence directory and B16, B29, B29b, B30, B30b, B31 or Codex");
+if (!root || !/^(?:B[0-9]+[a-z]?|Codex)$/.test(variant)) throw Error("Expected evidence directory and Arcos variant");
 const ref = variant === "Codex";
 const base = path.resolve(root, ref ? "Codex/Arcos" : "Companion/Arcos-" + variant + "/jogar");
 const out = path.resolve(root, "Arcos-voos-" + variant);

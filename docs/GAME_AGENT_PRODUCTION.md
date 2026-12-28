@@ -175,8 +175,24 @@ uma fonte posterior. Não há outro scheduler ou loop de ferramentas.
 
 No ambiente Game Design com `game_job` ativo, após salvar o recibo de
 submissão o serviço acompanha o mesmo ID por até 10 s em `game_build` e
-45 s em `game_validate`. Se o resultado ainda estiver pendente, consulte
-esse ID. Não repita a submissão. Cada etapa conserva sua autorização.
+45 s em `game_validate` por padrão. Para o coletor `browser-v1` instalado,
+com identidade, produto, engine e toolchain correspondentes, a observação
+acompanha os 120 s do coletor mais 10 s para início e encerramento. Não
+altera o prazo do processo. A cada 15 s a última consulta indica o estado
+e o tempo decorrido em `desktop.activity`. A conclusão da consulta não
+certifica o jogo. Se ainda pendente, consulte esse ID sem repetir a
+submissão. Cada etapa conserva sua autorização.
+
+Em revisões com prova `playtest`, o perfil compacto pode orientar só a
+próxima decisão. Após um único `game_build` confirmado da revisão atual,
+com coletor de runtime e ferramenta de validação disponível, orienta a
+testar. Após `game_validate` ou `game_job` com relatórios completos,
+todos aprovados, e evidência de interação em todas as revisões alteradas,
+orienta a relatar cobertura e limites. O recibo precisa corresponder à
+chamada e à evidência do serviço. Recusa, nova edição, consulta ao manual
+ou evidência insuficiente preservam a orientação completa. A otimização
+não altera o histórico salvo, ferramentas, aprovações, verificador ou
+critérios de entrega completa.
 A prévia da validação concluída mostra até 16 relatórios. Verifique
 `omittedReports` e recupere os restantes antes de afirmar cobertura completa.
 

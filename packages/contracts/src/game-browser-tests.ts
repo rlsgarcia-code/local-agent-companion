@@ -2,6 +2,9 @@ import { z } from "zod";
 import { identifier } from "./schema";
 import { gameFilePath } from "./games";
 
+// Shared by the isolated collector and its read-only submission observer.
+export const GAME_BROWSER_COLLECTION_MS = 120_000;
+
 export const gameTestSuitePath = gameFilePath.refine((name) => /^data\/(?:playtests\.json|playtests\/[a-zA-Z0-9_./-]+\.json)$/.test(name), "A browser test suite must be a packaged data/playtests JSON file.");
 const selector = z.string().min(1).max(256).refine((value) => !/[\x00-\x1f]/.test(value));
 const size = { width: z.number().int().min(320).max(1920), height: z.number().int().min(240).max(1080) };

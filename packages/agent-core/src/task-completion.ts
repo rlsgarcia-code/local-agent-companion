@@ -144,7 +144,7 @@ export type TaskExecutionEvidence = {
 
 // Every changed target must have the requested evidence on its final source.
 // A successful start or static check alone cannot demonstrate interaction.
-function scopedGameProof(proof: TaskContract["studioProof"], evidence: GameCompletionEvidence) {
+export function scopedGameProof(proof: TaskContract["studioProof"], evidence: GameCompletionEvidence) {
   if (!proof || proof === "revision") return evidence.changes.length > 0;
   const last = new Map(evidence.changes.map(change => [change.projectId, change]));
   return last.size > 0 && [...last.values()].every(change => {
