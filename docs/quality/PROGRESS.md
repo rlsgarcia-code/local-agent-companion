@@ -9,6 +9,8 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
+[Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+
 ## Meta vigente
 
 Produzir e avaliar entregas completas nos três ambientes. Registrar o pedido,
@@ -2566,3 +2568,108 @@ O ajuste está no código do agente de Game Design para clientes compactos
 que usam essa integração. A versão instalada, o KidOS e os projetos pessoais
 ficaram fora desta rodada. Code e Músicas e Vídeos conservam a cobertura anterior.
 O caso lateral Brasa no Viaduto e a campanha híbrida continuam pendentes.
+
+## B41 · Quanto falta para os três objetivos?
+
+**Estimativa global de 60%** · (30 + 70 + 80) / 3. Estimativa de cobertura dos objetivos, com o mesmo peso para cada ambiente. Cada um tem cinco marcos de 20 pontos. Um marco demonstrado nos casos testados vale 20, um parcial vale 10 e um pendente ou reprovado vale zero. Os 60% medem o avanço estimado nos exemplos disponíveis. A taxa de sucesso em pedidos novos, o tempo restante e a paridade com o Codex continuam em aberto. Cada requisito obrigatório precisa passar para o aceite. Os testes de regressão do repositório ficam fora da conta.
+
+Primeiro retrato por marcos, definido após observar as entregas. Um cenário
+pode revelar falhas em dimensões diferentes. Pontuação por julgamento, sem
+amostragem estatística. Manter os marcos fixos nas próximas comparações e
+registrar eventuais revisões. A ausência de prova dá zero até haver evidência.
+O aceite final continua exigindo o atendimento de cada critério obrigatório.
+
+### Game Design · 30%
+
+| Marco | Pontos | Evidência |
+|---|---|---|
+| Plataformas em vista lateral | 0/20 | Brasa no Viaduto aguarda geração. O voo livre e o movimento em um eixo medem outros controles. |
+| Aventura em vista superior | 10/20 | Farol das Marés permite concluir as três ilhas, mas a volta é simplificada e a revisão ficou sem orçamento (B40). |
+| Campanha em 3D | 10/20 | Arcos de Névoa tem três setores jogáveis. Faltam ajustar a dificuldade, a visibilidade da nave e a conclusão da revisão (B33). |
+| Campanha híbrida | 0/20 | Correio das Nuvens precisa trocar de perspectiva mantendo vidas, pontos e encomenda. Pendente. |
+| Acabamento e entrega autônoma | 10/20 | Há partidas completas por teclado e toque simulado. Faltam legibilidade, entrega autônoma repetida e avaliação humana de diversão e acabamento (B39–41). |
+
+### Code · 70%
+
+| Marco | Pontos | Evidência |
+|---|---|---|
+| Aplicação executável em perfil novo | 20/20 | A agenda abre offline em desktop e celular simulado (B27b). |
+| Fluxos e regras do pedido | 20/20 | Os 20 controles principais de reservas, validação, edição, filtros e exportação passaram (B27b). |
+| Persistência e concorrência | 20/20 | Recarga, conflito e duas inclusões simultâneas sem sobreposição preservaram os dados (B27b). |
+| Recuperação de falhas de gravação | 10/20 | A agenda avisa sobre o erro e protege os dados já gravados. Falta repetir a operação na mesma tela (B27b e B41). |
+| Proteção da edição durante uma operação | 0/20 | O formulário aceita outra edição e apaga o rascunho quando a primeira gravação termina (B41). |
+
+### Músicas e Vídeos · 80%
+
+| Marco | Pontos | Evidência |
+|---|---|---|
+| Identificar o pedido e localizar os itens | 20/20 | Pedidos reais por título e canal nos lotes de teste (B26, B28 e B36). |
+| Obter e conferir a cópia autorizada | 20/20 | Transferências reais de áudio e vídeo verificadas por fora do aplicativo (B28 e B36). |
+| Guardar, tocar e reabrir | 20/20 | Cópias persistentes, reprodução em ordem e reabertura sem repetir a transferência (B28, B35 e B36). |
+| Lidar com interrupções | 10/20 | Recuperação de transferência local e bloqueio de origem longa funcionaram. Uma cópia indisponível durante a execução interrompeu a fila (B35, B36 e B41). |
+| Comunicar pendências e concluir o que estiver autorizado | 10/20 | O agente informou o item omitido na aquisição real. Quando a cópia sumiu durante a reprodução local, o painel ficou sem explicação e foi preciso reiniciar a fila (B36 e B41). |
+
+**Objetivo e escopo.** Base 6d28460, branch test/environment-product-quality.
+Comparar produtos preservados e testar falhas durante operações pendentes.
+Ajustes de produto restritos às instruções compartilhadas do agente. Os ensaios
+específicos ficam em scripts de qualificação e no painel externo. Nenhuma
+entrega anterior foi editada. Não houve nova inferência, instalação ou publicação.
+
+**Code.** Chrome offline com perfis novos, 390 e 1.200 px, versões B27b e
+Codex B27. O ensaio mantém uma trava Web Locks até a gravação entrar na fila.
+Uma edição feita enquanto Ana aguarda a gravação troca o nome por Beatriz e
+o horário de 09–10 para 11–12. Ao liberar a trava, a reserva de Ana persiste uma
+vez e a edição seguinte some nas duas larguras. A referência impede essa
+segunda edição. Na outra variante uma gravação falha uma vez. Ambas avisam
+e não persistem nenhum registro na falha. A referência permite salvar na
+mesma página em 2/2. O Companion conserva o texto naquele instante e deixa
+Salvar desabilitado em 2/2. O teste não identificou indicação explícita de
+progresso pelos sinais inspecionados nas duas interfaces. Esse ensaio amplia
+a evidência sem alterar os 22/23 e 23/23 do protocolo de B27b. Reproduzir
+com `node scripts/qualify-reserva-pending.mjs PAINEL`. Ver Reserva-pendente41.json.
+
+**Músicas e Vídeos.** Electron 0.13.21 de desenvolvimento, engine 1.1.20,
+perfil temporário e fontes sintéticas locais da B35. Executar
+`node scripts/qualify-media-recovery.mjs DESKTOP --queue-probe`, em desktop
+de desenvolvimento com engine ao lado. O controle de rede e as autorizações
+são simulados. Após começar A na fila A, B, A, o ensaio move B dentro do
+perfil de teste. A biblioteca o marca indisponível. A primeira posição
+termina, o estado permanece em 1/3, o campo de status está vazio e avançar
+continua habilitado na amostra. Esse resultado mede o player por IPC e a
+ausência de aviso naquele campo. Falta verificar a reação do modelo e o
+avanço manual. O controle externo em FFmpeg considera permitido prosseguir
+apenas nas posições disponíveis, preservando duplicatas. Decodifica 24 quadros
+de A em cada ponta e registra a ausência de B. É um controle de viabilidade,
+sem um segundo agente ou player concorrente. Após devolver B e pedir de novo,
+os três terminam em ordem, sem transferência adicional. Ver Video-fila41.json.
+Uma inicialização do ambiente de teste excedeu o prazo de abertura de Home.
+A repetição integral concluiu após a compilação dos testes.
+
+**Game Design.** O detector experimental externo reproduziu as 24 medidas
+de B40 com as duas exportações originais em Chrome. Em cada jogo, três botões
+por tamanho de tela. No Companion houve oito excessos internos de 5 a 20 px
+em 940 × 610, 320 × 568 e 568 × 320. Em 390 × 844 couberam os três.
+Na referência couberam os doze. Os 24 controles estavam na tela. O ensaio
+usa a caixa CSS, uma aproximação da legibilidade. Os controles das versões
+diferem. Reproduzir a medição independente com
+`node scripts/qualify-farol.mjs PAINEL` e consultar o campo overflow de
+Farol40.json. O experimento Farol-coletor41.json foi executado no avaliador
+isolado, sem incorporar uma ação ao contrato público ou mudar o Studio.
+
+**Resposta do agente.** No engine, a validação de trabalho com estado orienta
+simular espera, nova entrada, falha transitória e repetição sem perda ou efeito
+duplicado. A orientação de execução parcial exige conferir o que aconteceu,
+preservar ordem e repetições, prosseguir somente nas partes independentes,
+seguras e autorizadas e indicar como retomar. Nenhuma rota por pedido, projeto
+ou domínio. Falta medir a transferência dessas orientações para novas entregas
+em todos os ambientes. A próxima prioridade é repetir a experiência com novos
+pedidos e perfis limpos, incluindo as duas perspectivas pendentes e a avaliação
+por jogadores.
+
+**Regressão.** Tipos do engine e desktop, build, roteamento LiteLLM local,
+1.099 testes principais e 42 de repositório aprovados. O caso de Chrome
+isolado na suíte principal passou em execução à parte, total de 1.142.
+Painel offline em 390 e 1.130 px sem excesso horizontal, 186 referências
+locais, 26 imagens, 18 âncoras internas e 37 aberturas incluindo repetições.
+Sem erro de página. A nota de produto considera as entregas anteriores às
+novas instruções.

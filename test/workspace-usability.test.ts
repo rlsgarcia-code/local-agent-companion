@@ -546,6 +546,7 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
     assert.equal(launchPrompts, decline ? 1 : 0);
     assert.ok(executor.instructions.some(text => text.includes("Test immediate reopening") &&
       text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("simulated checks") &&
+      text.includes("protect new input during a pending write") && text.includes("retry commits once") &&
       text.includes("Group related criteria") && text.includes("measured result per ID")));
     if (scenario === "required-preview" || scenario === "rejected-proof") {
       assert.equal(result.message.outcome, "blocked");

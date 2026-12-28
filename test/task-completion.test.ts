@@ -702,8 +702,15 @@ test("an independent service retains two deliverables and rejects a positive ver
     beforeReview:async()=>{}, onRetry:async()=>{},
     executionEvidence:()=>[{kind:"command_success", effect:op, resultIds:["A"], detail:"created A"}],
   });
-  const agent = createAgent({model:new FakeToolCallingModel(), tools:[], middleware:[middleware]});
+  const prompts: string[] = [];
+  const inspect = createMiddleware({ name: "ObserveRecoveryContext", wrapModelCall(request, handler) {
+    prompts.push(request.systemMessage.text);
+    return handler(request);
+  }});
+  const agent = createAgent({model:new FakeToolCallingModel(), tools:[], middleware:[middleware, inspect]});
   const result = await agent.invoke({messages:[{role:"user",content:request}]});
+  assert.ok(prompts.some(text => text.includes("Preserve requested order and duplicates") &&
+    text.includes("only when authorized and safe") && text.includes("without repeating confirmed effects")));
   assert.equal(reviewed, 1);
   assert.equal(completionGateResult(result).completionBlocked,true);
   assert.match(completionGateResult(result).completionReason!,/record\.create/);

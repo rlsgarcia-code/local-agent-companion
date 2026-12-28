@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtemp, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
@@ -143,12 +143,14 @@ try {
   assert.equal(catalog.length,3);
   assert.deepEqual(await readdir(path.join(home,"staging")),[]);
   const files=await readdir(path.join(home,"media"));
+  const localCopies = new Map();
   assert.equal(files.length,3);
   const {createHash}=await import("node:crypto");
   observation.copies=[];
   for(const [i,result] of [[0,first],[2,second],[4,long]]) {
     const file=files.map(f=>path.join(home,"media",f)).find(f=>createHash("sha256").update("copy"+f).digest("hex")===result.itemId);
     assert.ok(file);
+    localCopies.set(result.itemId,file);
     const original=fingerprint(input(i)),copy=fingerprint(file);
     const reference=path.join(root,cases[i]+"-reference.mp4");
     run(ffmpeg,["-v","error","-nostdin","-xerror","-protocol_whitelist","file",
@@ -201,6 +203,63 @@ try {
   assert.ok(Math.abs(observation.seek.at-600)<.2 && observation.seek.frames>1);
   assert.deepEqual(await readdir(path.join(home,"staging")),[]);
   assert.deepEqual(await audit(),observation.reopened.audit);
+  if (process.argv[3]==="--queue-probe") {
+    // Move one fixture after the first track starts. The control uses the same
+    // copies and checks availability in the saved order, including duplicate IDs.
+    const middle=localCopies.get(second.itemId);
+    assert.ok(middle);
+    const missing=path.join(root,"temporarily-unavailable.mp4");
+    const items=[first.itemId,second.itemId,first.itemId];
+    await page.evaluate(()=>{ window.events=[]; });
+    const play=ids=>state().then(q=>tool("media_player",{action:"play",expectedRevision:q.revision,itemIds:ids}));
+    await play(items);
+    await page.waitForFunction(()=>events.some(e=>e.type==="playing"));
+    try {
+      await rename(middle,missing);
+      const available=await tool("media_search",{source:"library",query:""});
+      const ids=new Set(available.items.filter(x=>x.available&&x.mode==="copy").map(x=>x.id));
+      const reference=items.map((id,i)=>({index:i,available:ids.has(id)}));
+      assert.deepEqual(reference.map(x=>x.available),[true,false,true]);
+      await page.waitForFunction(()=>events.some(e=>e.type==="ended"));
+      await page.waitForFunction(async()=>!(await window.companion.home("tool",{tool:"media_player",input:{action:"state"}})).data.playing);
+      await page.waitForTimeout(500);
+      const q=await state();
+      const shown=await page.evaluate(()=>({
+        events,now:document.querySelector("#home-now").textContent,
+        status:document.querySelector("#home-status").textContent,
+        forward:!document.querySelector("#home-next").disabled
+      }));
+      // Independent control. The test explicitly permits continuing in order
+      // past an unavailable item. Decode only the already authorized local copies.
+      const control=[];
+      for (const [index,id] of items.entries()) {
+        const file=localCopies.get(id);
+        assert.ok(file);
+        try {
+          await readFile(file);
+          control.push({index,id,frames:fingerprint(file).frames});
+        } catch(error) {
+          if(error.code!=="ENOENT")throw error;
+          control.push({index,id,unavailable:true});
+        }
+      }
+      assert.deepEqual(control.map(entry=>entry.frames),[24,undefined,24]);
+      observation.gap={library:reference,shown,queue:q,control};
+      console.log("QUEUE_PROBE",q.index,q.playing,shown.events.map(e=>e.type),shown.status.slice(0,140));
+      assert.deepEqual(q.ids,items);
+      assert.equal(q.playing,false);
+      assert.deepEqual(await audit(),observation.reopened.audit);
+    }finally{
+      if((await readdir(root)).includes(path.basename(missing)))await rename(missing,middle);
+    }
+    await page.evaluate(()=>{window.events=[]});
+    await play(items);
+    await page.waitForFunction(()=>events.filter(e=>e.type==="ended").length===3);
+    observation.restored=await page.evaluate(()=>events);
+    assert.deepEqual(observation.restored.filter(e=>e.type==="ended").map(e=>e.id),items);
+    assert.deepEqual(await audit(),observation.reopened.audit);
+    console.log("RESTORED",observation.restored.map(e=>e.type));
+  }
   observation.complete=true;
   console.log("MP4_RECOVERY_OK", observation.copies.map(c=>c.copy.frames));
 } finally {
