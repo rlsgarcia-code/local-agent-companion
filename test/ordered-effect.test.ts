@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { confirmsOrderedChange, confirmsOrderedTransition, orderedSnapshot } from "../packages/agent-core/src/ordered-effect";
+import { confirmsOrderedChange, confirmsOrderedTransition, orderedProgress, orderedSnapshot } from "../packages/agent-core/src/ordered-effect";
 
 test("ordered changes require the next version and every intended occurrence", () => {
   const requested = ["a","b","a"];
@@ -42,4 +42,32 @@ test("relative changes preserve the entire versioned sequence and active occurre
   assert.ok(!check({kind:"append",additions:[]}));
   ids[1]="y";
   assert.equal(before.ids[1],"x");
+});
+
+test("independent progress counts occurrences and never infers a terminal outcome", () => {
+  const valid=()=>true;
+  assert.equal(orderedProgress(undefined),undefined);
+  for (let length=0; length<=6; length++) {
+    for (let index=0; index<Math.max(length,1); index++) {
+      for (const active of [true,false]) {
+        const value=orderedSnapshot({revision:17,ids:Array(length).fill("target"),playing:active,index},valid);
+        if (!length && active) {
+          assert.equal(value,undefined);
+          continue;
+        }
+        const position=length ? index+1 : 0;
+        assert.deepEqual(orderedProgress(value),{revision:17, position,total:length,active,remaining:length-position});
+      }
+    }
+  }
+});
+
+test("ordered observations compare the actual sequence without passing through object identifiers", () => {
+  const original = {ids:["Q","R","R","Q"],revision:51,playing:true,index:0};
+  for (const ids of [original.ids,["Q","R","Q","R"],["Q","R","Q"],[],["Q","X","X","Q"]]) {
+    const read = orderedSnapshot({ids,revision:52,playing:false,index:0},()=>true);
+    const evidence = orderedProgress(read,original);
+    assert.equal(evidence?.sameSequence,ids===original.ids);
+    assert.doesNotMatch(JSON.stringify(evidence),/["](Q|R|X)["]/);
+  }
 });

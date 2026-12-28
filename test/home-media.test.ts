@@ -348,7 +348,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["observed-stop", "observed-progress", "observed-end", "wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -368,8 +368,14 @@ for (const agentRuntime of ["standard", "deep"])
       const wrongSource = action === "wrong-source";
       const resume = action.startsWith("resume-");
       const badPlayback = (resume && action !== "resume-valid") || action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
+      const observations: Record<string,{revision:number;index:number;playing:boolean}> = {
+        "observed-stop": {revision:7,index:0,playing:false},
+        "observed-progress": {revision:8,index:1,playing:true},
+        "observed-end": {revision:11,index:3,playing:false},
+      };
+      const observed = observations[action];
       const repeated = action === "repeated-targets";
-      const video = videoBatch || action === "video" || wrongFormat;
+      const video = videoBatch || !!observed || action === "video" || wrongFormat;
       const selectedFormat = videoBatch ? { format:"video" } : {};
       const audio = wrongSource || repeated || resume || badPlayback || copies || video || action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
@@ -381,6 +387,16 @@ for (const agentRuntime of ["standard", "deep"])
         { name: "media_player", args: { action: "play", expectedRevision: 3, itemIds: [itemId] },
           data: { revision: 4, ids: [itemId], index: 0, playing: true } },
       ];
+      if (observed) {
+        // Late read after a change. Duplicate occurrences have independent positions.
+        const other = "a".repeat(64);
+        const sequence = [itemId, other, other, itemId];
+        steps[2]!.data = {revision:5,ids:[itemId,other],index:0,playing:false};
+        steps[3]!.args.itemIds = sequence;
+        steps[3]!.data = {revision:6, ids:sequence, index:0, playing:true};
+        steps[3]!.args.expectedRevision = 5;
+        steps.push({name:"media_player",args:{action:"state"},data:{ids:sequence,...observed}});
+      }
       if (wrongSource) steps[1]!.data.sourceId = "yt-0123456789b";
       if (badPlayback || repeated) {
         const other = "a".repeat(64);
@@ -539,11 +555,16 @@ for (const agentRuntime of ["standard", "deep"])
               calls++;
               return {generations:[{message,text:message.text}]};
             }
+            if (observed && calls===5) {
+              const context=_messages.filter(m => m.getType()==="system").map(m=>m.text).join(" ");
+              assert.match(context, /"latestObservation":/);
+              assert.match(context, /"outstanding":\[\]/);
+            }
             const step = (cancelled || wrongFormat || wrongSource) && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
               content: "",
               tool_calls: [{ name: step.name, args: step.args, id: "audio" + calls, type: "tool_call" }],
-            }) : new AIMessage("Aula salva e em reprodução.");
+            }) : new AIMessage(observed ? "A sequência segue em reprodução." : "Aula salva e em reprodução.");
             return { generations: [{ message, text: message.text }] };
           }
           const message =
@@ -659,9 +680,10 @@ for (const agentRuntime of ["standard", "deep"])
             if (audio && name === "delivery_intent_review") {
               assert.doesNotMatch(JSON.stringify(messages), /incorrect written hypothesis/);
               assert.match(JSON.stringify(messages), /media_player.play/);
-              assert.match(JSON.stringify(messages), video ? /Baixe e reproduza o vídeo autorizado/ : /Baixe e toque/);
+              assert.match(JSON.stringify(messages), observed ? /Confira se a sequência continua/ :
+                video ? /Baixe e reproduza o vídeo autorizado/ : /Baixe e toque/);
               assert.match(JSON.stringify(messages), /media_acquire/);
-              return { outcome: "execution", objective: "Baixar e ouvir a aula", requiredEvidence: "media_effect",
+              return { outcome: "execution", objective: observed ? "Iniciar e conferir a sequência das aulas" : "Baixar e ouvir a aula", requiredEvidence: "media_effect",
                 requiredEffects: playAvailable ? ["media_acquire","media_acquire","media_acquire","media_player.play"]
                   : ["media_acquire", "media_player.play"] };
             }
@@ -693,6 +715,33 @@ for (const agentRuntime of ["standard", "deep"])
               assert.equal(evidence.previousDraft, initial);
               assert.equal(evidence.draftAnswer, "Confira a lista.");
               return { verdict:"satisfied", selectedDraft:"previous", reason:"Supported references" };
+            }
+            if (name === "completion_verdict" && !observed && !audio)
+              assert.ok(!messages.some(m=>m.text.startsWith("Ordered work:")));
+            // Scripted review deliberately challenges the executor's optimistic
+            // draft. This checks the graph's evidence transport, not model skill.
+            if (name === "completion_verdict" && observed) {
+              const instructions=messages.filter(m=>m.text.startsWith("Ordered work:"));
+              assert.equal(instructions.length,1);
+              assert.doesNotMatch(instructions[0]!.text, new RegExp(itemId));
+              const proof=JSON.parse(messages.at(-1)!.text);
+              const trace=proof.executionEvidence.flatMap((e:{progress?:unknown})=>e.progress ? [e.progress] : []);
+              assert.deepEqual(trace, [
+                {revision:5,position:1,total:2,active:false,remaining:1},
+                {revision:6,position:1,total:4,active:true,remaining:3},
+                {revision:observed.revision,position:observed.index+1,total:4,active:observed.playing,sameSequence:true,
+                  remaining:3-observed.index}
+              ]);
+              const latest=trace.at(-1)!;
+              assert.deepEqual(JSON.parse(instructions[0]!.text.slice(instructions[0]!.text.indexOf("{"))),
+                {lastChange:trace[1],latestObservation:latest});
+              assert.match(proof.currentRequest,/Confira se a sequência continua/);
+              assert.match(proof.draftAnswer,/em reprodução/);
+              if (latest.remaining && !latest.active)
+                return {verdict:"blocked",reason:"Sequência inativa no item 1 de 4. Verifique o próximo item para continuar."};
+              if (latest.remaining)
+                return {verdict:"satisfied",reason:"Em andamento, sem prova de conclusão."};
+              return {verdict:"blocked",reason:"O último item foi selecionado. O estado atual não confirma a reprodução completa nem uma sequência ativa."};
             }
             if (name === "completion_verdict")
               return { verdict: "satisfied", reason: "Catálogo observado", acceptedChecks: [] };
@@ -753,7 +802,8 @@ for (const agentRuntime of ["standard", "deep"])
             ...(audio ? { authorizedAudio: true } : {}),
             ...(video ? { authorizedVideo: true } : {}),
             request:
-              (continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : videoBatch ? "Baixe e reproduza o vídeo autorizado de cada uma das três aulas, mesmo se só algumas estiverem disponíveis." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : video ? "Baixe e reproduza o vídeo autorizado da minha aula." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
+              (observed ? "Baixe o vídeo autorizado da primeira aula. Use também a segunda, já salva. Inicie na ordem primeira, segunda, segunda, primeira. Confira se a sequência continua." :
+                continuation ? "Pode." : onlyCopies ? "Baixe as três primeiras aulas autorizadas." : videoBatch ? "Baixe e reproduza o vídeo autorizado de cada uma das três aulas, mesmo se só algumas estiverem disponíveis." : playAvailable ? "Baixe e toque as três primeiras aulas autorizadas, mesmo se só algumas estiverem disponíveis." : copies ? "Baixe e toque as três primeiras aulas autorizadas." : video ? "Baixe e reproduza o vídeo autorizado da minha aula." : audio ? "Baixe e toque minha aula autorizada." : discovery ? "Pesquise vídeos sobre jazz." : searching ? "Procure aula na biblioteca." : "Crie a coleção Aulas.") +
               " Gosto de jazz moderno.",
             workspacePath: directory,
             modelRoles: { executor: "fixture" },
@@ -884,7 +934,7 @@ for (const agentRuntime of ["standard", "deep"])
             });
           }
           const state = store.run(reg, run.id);
-          if ((copies || blocked || cancelled || wrongFormat || wrongSource || badPlayback || refusedPlay || action === "decline") && state.state === "failed") break;
+          if ((copies || blocked || cancelled || wrongFormat || wrongSource || badPlayback || (observed && action !== "observed-progress") || refusedPlay || action === "decline") && state.state === "failed") break;
           if (action === "invalid-arguments") assert.notEqual(state.state, "awaiting_reconciliation");
           assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
@@ -968,6 +1018,22 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(hosts,3);
           assert.equal(message.outcome,"blocked");
           assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
+          return;
+        }
+        if (observed) {
+          assert.equal(hosts,5);
+          assert.equal(approvals,2);
+          assert.deepEqual(message.outputs?.report?.references,[
+            {operation:"media_acquire",id:itemId},{operation:"media_player.play",id:itemId}
+          ]);
+          if (action==="observed-stop") {
+            assert.equal(message.outcome,"blocked");
+            assert.match(message.text,/1 de 4/);
+            assert.doesNotMatch(message.text,/A sequência segue em reprodução/);
+          } else if (action==="observed-end") {
+            assert.equal(message.outcome,"blocked");
+            assert.match(message.text,/último item/);
+          } else assert.equal(final.state,"completed");
           return;
         }
         if (badPlayback) {

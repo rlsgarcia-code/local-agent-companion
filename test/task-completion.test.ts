@@ -1,4 +1,4 @@
-import { missingEffects, reviewExcerpt } from "../packages/agent-core/src/task-completion";
+import { missingEffects, reviewExcerpt, progressGuidance, type TaskExecutionEvidence } from "../packages/agent-core/src/task-completion";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -690,6 +690,11 @@ test("an independent service retains two deliverables and rejects a positive ver
       reviewed++;
       assert.deepEqual(input.contract.requiredEffects, [op, op]);
       assert.deepEqual(input.contract.acceptanceCriteria, ["A existe", "B existe"]);
+      assert.equal(input.omittedOperations,6);
+      assert.equal(input.executionEvidence.length,40);
+      assert.ok(!input.executionEvidence.some((e:TaskExecutionEvidence)=>e.progress));
+      assert.ok(messages.some(m=>m.text.includes('"latestObservation":{"revision":22') &&
+        m.text.includes('"active":false') && !m.text.includes("created A")));
       return {text: JSON.stringify({verdict:"satisfied", reason:"fixture"})};
     }
     return {text: JSON.stringify(typeof input.currentRequest === "string"
@@ -702,7 +707,13 @@ test("an independent service retains two deliverables and rejects a positive ver
     conversation:[{role:"user",content:request}], signal:new AbortController().signal,
     deliveryContext:{request,effects:[{name:op, evidence:"command_success", description:"create a record"}]},
     beforeReview:async()=>{}, onRetry:async()=>{},
-    executionEvidence:()=>[{kind:"command_success", effect:op, resultIds:["A"], detail:"created A"}],
+    executionEvidence:()=>[
+      {kind:"command_success",effect:op,resultIds:["A"],detail:"created A",
+        progress:{revision:21,position:1,total:2,active:true,remaining:1}},
+      {kind:"browser_observed",detail:"workflow suspended",
+        progress:{revision:22,position:1,total:2,active:false,remaining:1}},
+      ...Array.from({length:44},()=>({kind:"browser_observed" as const,detail:"independent inspection"})),
+    ],
   });
   const prompts: string[] = [];
   const inspect = createMiddleware({ name: "ObserveRecoveryContext", wrapModelCall(request, handler) {
@@ -718,6 +729,8 @@ test("an independent service retains two deliverables and rejects a positive ver
   assert.equal(reviewed, 1);
   assert.equal(completionGateResult(result).completionBlocked,true);
   assert.match(completionGateResult(result).completionReason!,/record\.create/);
+  assert.ok(prompts.some(text=>text.includes('"latestObservation":{"revision":22') &&
+    text.includes('"confirmed":[{"operation":"record.create","ids":["A"]}]')));
 });
 
 test("a reviewer cannot silently replace a registered action with an incompatible action", async () => {
@@ -833,4 +846,28 @@ test("text tools reject embedded NUL before requesting consent or changing a fil
     async () => assert.fail("unexpected approval"));
   assert.match((await backend.write("/new.txt", "bad\0data")).error!, /NUL/);
   assert.match((await backend.edit("/new.txt", "old", "bad\0data")).error!, /NUL/);
+});
+
+test("explicit evidence keeps a late read after compaction without replaying a confirmed operation", () => {
+  const change: TaskExecutionEvidence = {kind:"command_success",effect:"workflow.begin",receiptId:"r1",
+    detail:"private input",progress:{revision:4,position:1,total:4,active:true,remaining:3}};
+  const read: TaskExecutionEvidence = {kind:"browser_observed",detail:"private path",
+    progress:{revision:7,position:2,total:4,active:false,remaining:2}};
+  const extra: TaskExecutionEvidence = {kind:"command_success",detail:"independent query"};
+  assert.equal(progressGuidance([extra,read]),"");
+  assert.equal(progressGuidance([extra]),"");
+  const history=[change,read,...Array(65).fill(extra)];
+  assert.equal(progressGuidance(history),progressGuidance([change,read]));
+  const prompt=progressGuidance(history);
+  assert.equal(progressGuidance([...history, {...read,progress:{...read.progress!,revision:5}}]),prompt);
+  assert.equal(progressGuidance([read,change]),progressGuidance([change]));
+  const redirected={...read,progress:{...read.progress!,sameSequence:false}};
+  assert.match(progressGuidance([change,redirected]),/"sameSequence":false/);
+  assert.equal(progressGuidance([change,read,{...change,receiptId:"r2"}]),progressGuidance([change]));
+  assert.match(prompt,/cursor is not proof/);
+  assert.doesNotMatch(prompt,/private|workflow|command_success|browser_observed|r1/);
+  assert.deepEqual(JSON.parse(prompt.slice(prompt.indexOf("{"))),{
+    lastChange:change.progress,latestObservation:read.progress});
+  assert.deepEqual(missingEffects(["workflow.begin"],history),[]);
+  assert.deepEqual(missingEffects(["workflow.begin","workflow.finish"],history),["workflow.finish"]);
 });

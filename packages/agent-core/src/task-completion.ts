@@ -131,7 +131,19 @@ export type CompletionGateResult = {
   writtenDeliverable?: boolean;
 };
 
+// A bounded, host-derived observation. Positions count occurrences, not
+// distinct objects. Zero denotes an empty sequence. No payload or paths.
+export type ExecutionProgress = {
+  revision: number;
+  position: number;
+  total: number;
+  active: boolean;
+  remaining: number;
+  sameSequence?: boolean;
+};
+
 export type TaskExecutionEvidence = {
+  progress?: ExecutionProgress;
   effect?: string;
   receiptId?: string;
   resultIds?: readonly string[];
@@ -461,9 +473,10 @@ export function createTaskCompletionMiddleware(options: {
           "Respect refusals. If a prerequisite is missing, report that specific limit and preserve any completed work."
         )) };
       } else if (contract && delivery && !isWrittenDeliverable(contract)) {
-        const receipts = options.executionEvidence?.().filter(e => e.kind === contract.requiredEvidence && e.effect) ?? [];
+        const observations = options.executionEvidence?.() ?? [];
+        const receipts = observations.filter(e => e.kind === contract.requiredEvidence && e.effect);
         const outstanding = missingEffects(contract.requiredEffects, receipts);
-        const pendingRead = contract.prerequisiteRead && !options.executionEvidence?.().some(e => e.kind === contract.prerequisiteRead);
+        const pendingRead = contract.prerequisiteRead && !observations.some(e => e.kind === contract.prerequisiteRead);
         request = { ...request, systemMessage: request.systemMessage.concat(new SystemMessage(
           "Do not dispatch additional mutations outside the listed operations. Never claim that you observed a result before the tool returned it. A search term is not a result. Change an unsuccessful query without changing the intended target. " +
           "The current task takes precedence over earlier plans and capability guesses. Use the registered tools for the requested result. " +
@@ -479,6 +492,7 @@ export function createTaskCompletionMiddleware(options: {
           "For partial results, reconcile completed, blocked and pending steps against current observations. Preserve requested order and duplicates. Continue independent steps only when authorized and safe. Report the blocker and how to resume without repeating confirmed effects. " +
           "An acknowledgment proves only the observed stage. Separate authorization, acceptance, start and completion. For asynchronous work, check the final state only when required, using fresh read-only observations when available. " +
           "If an operation is outstanding, take its next safe step now or identify a concrete blocker. Missing evidence never authorizes replay. " +
+          progressGuidance(observations) +
           JSON.stringify({ objective:contract.objective, criteria:contract.acceptanceCriteria.slice(0,20),
             steps:contract.steps, outstanding, declined:options.declinedOperations?.(), confirmed:receipts.slice(-12).map(e => ({operation:e.effect, ids:e.resultIds ?? (e.itemId ? [e.itemId] : [])})),
             outcome: contract.outcome, evidence: contract.requiredEvidence, requiredEffects: contract.requiredEffects,
@@ -1102,8 +1116,9 @@ export function createTaskCompletionMiddleware(options: {
         const latest = state.messages.filter(isToolMessage).at(-1);
         const rejected = latest?.status === "error" && latest.additional_kwargs.companionInvalidFields
           ? [latest.name, latest.additional_kwargs.companionInvalidFields] : undefined;
+        const progress = written ? "" : progressGuidance(allEvidence);
         const fingerprint = options.beforeReview && !written ? JSON.stringify({
-          changes, gameEvidence, executionEvidence:executionEvidence.map(({receiptId, ...result}) => result),
+          changes, gameEvidence, progress, executionEvidence:executionEvidence.map(({receiptId, ...result}) => result),
           toolEvidence, validation, rejected,
         }) : "";
         if (fingerprint && attempts && lastRepair?.evidence === fingerprint) {
@@ -1135,6 +1150,7 @@ export function createTaskCompletionMiddleware(options: {
                 ? scopedReview
                 : gameEvidence, observedRead, executionEvidence, toolEvidence, draftAnswer: answer.slice(0, 6_000) };
           const reviewMessages = [
+            ...(progress ? [new SystemMessage(progress)] : []),
             ...(delivery ? [new SystemMessage(
               "Compare the latest request with actual results. Resolve continuing user goals and later directions. " +
               "Check distinct targets, quantities per target and final state. Count only confirmed results. Earlier failures may have been resolved. " +
@@ -1265,6 +1281,31 @@ function effectUnion(first: readonly string[], second: readonly string[]) {
 function sameEffects(a: readonly string[], b: readonly string[]) {
   const right = [...b].sort();
   return a.length === b.length && [...a].sort().every((name,i)=>name===right[i]);
+}
+
+// Keep the newest observation in view even after unrelated tool calls have
+// pushed it out of the receipt window. Keep only the latest change and the
+// highest revision observed after it. Never assert that later positions ran.
+export function progressGuidance(events: readonly TaskExecutionEvidence[]) {
+  let latest: ExecutionProgress | undefined;
+  let lastChange: ExecutionProgress | undefined;
+  for (const event of events) {
+    if (!event.progress) continue;
+    if (event.effect) {
+      lastChange = event.progress;
+      latest = event.progress;
+    } else if (lastChange && latest && event.progress.revision >= latest.revision) {
+      latest = event.progress;
+    }
+  }
+  if (!latest || !lastChange) return "";
+  return "Ordered work: sameSequence=false means the targets or their order changed. Do not transfer progress to different work. " +
+    "Position is one-based (zero if empty), remaining counts later occurrences including duplicates. " +
+    "A cursor is not proof of completion. Compare the observed stage with the requested outcome. " +
+    "For ongoing results with only an initial receipt, seek a current authorized observation if available. " +
+    "When inactive partway through, inspect only unresolved prerequisites with permitted reads. " +
+    "Do not guess the cause or repeat a confirmed change. Respect pauses and the authorized scope. If unresolved, report the observed position, uncertainty, and next safe check. " +
+    JSON.stringify({lastChange, latestObservation:latest}) + "\n";
 }
 
 export function missingEffects(required: readonly string[], evidence: readonly TaskExecutionEvidence[]) {

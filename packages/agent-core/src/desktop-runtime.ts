@@ -1,4 +1,4 @@
-import { confirmsOrderedTransition, orderedSnapshot, type OrderedSnapshot } from "./ordered-effect";
+import { confirmsOrderedTransition, orderedProgress, orderedSnapshot, type OrderedSnapshot } from "./ordered-effect";
 import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
 import {libraryAccess,intrinsicResults,libraryGuide,environmentGroups,environmentRoles} from "./environment-profiles";
@@ -444,6 +444,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       let invalidContinuation = false;
       let playerRevision: number | undefined;
       let observedQueue: OrderedSnapshot | undefined;
+      let lastOrderedChange: OrderedSnapshot | undefined;
       const localId = (id: string) => /^[a-f0-9]{64}$/.test(id);
       const availableBatch = () => {
         if (!selectedBatch || !originalMessage || !skippedTargets.size || remainingTargets?.size !== 0 ||
@@ -564,9 +565,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
           try {
             if (name === "media_player" && !read) observedQueue = undefined;
             const result=await home.invoke(name,input);
-            if (name === "media_player" && read) {
-              observedQueue = result.ok ? orderedSnapshot(result.data, localId) : undefined;
-            }
+            // Bind the observation to this invocation, even with parallel reads.
+            const snapshot = name === "media_player" && result.ok ? orderedSnapshot(result.data, localId) : undefined;
+            if (name === "media_player" && read) observedQueue = snapshot;
             if (name === "media_player" && read && remainingTargets) {
               const revision = (result.data as {revision?:number} | undefined)?.revision;
               playerRevision = partialQueue() && result.ok && Number.isSafeInteger(revision) ? revision : undefined;
@@ -655,18 +656,18 @@ export class OllamaDesktopRuntime extends OllamaModels {
               }
               if (name === "media_player" && !read) {
                 const command = mediaTools.media_player.parse(input);
-                const after = orderedSnapshot(data, localId);
                 const ordered = command.action === "enqueue"
                   ? { kind: "append" as const, additions: command.itemIds ?? [] }
                   : command.action === "play" && command.itemIds?.length
                     ? { kind: "replace" as const, targets: command.itemIds, active: true }
                     : { kind: command.action === "next" ? "advance" as const : "continue" as const,
                         active: command.action !== "pause" };
-                if (!confirmsOrderedTransition(prior, command.expectedRevision, after, ordered)) {
+                if (!confirmsOrderedTransition(prior, command.expectedRevision, snapshot, ordered)) {
                   failedChange = "O player não confirmou a fila solicitada. Confira o estado antes de continuar.";
                   updateActivity(id,"context",label,failedChange,"failed","execution");
                   return failure({ok:false,error:failedChange});
                 }
+                lastOrderedChange = snapshot;
                 if (partialSelection) partialPlayConfirmed = true;
               }
               if (name === "media_acquire" && sourceId && itemId) {
@@ -682,7 +683,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
                 if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
               }
               executionEvidence.push({kind:read?"media_read":"media_effect",
-                effect, coverage:coverage && {scope:coverage.scope,returned:coverage.returned,partialPage:coverage.partialPage},
+                effect, progress:orderedProgress(snapshot, read ? lastOrderedChange : undefined),
+                coverage:coverage && {scope:coverage.scope,returned:coverage.returned,partialPage:coverage.partialPage},
                 receiptId:runtime.toolCall?.id,
                 resultIds:name === "media_import" ? [...(data?.added ?? []), ...(data?.duplicates ?? [])]
                   : data?.id ? [data.id] : undefined,

@@ -33,6 +33,19 @@ export function orderedSnapshot(value: unknown, valid: (id: string) => boolean):
   return { revision, ids: ids.slice(), index, playing };
 }
 
+// The adapter observes a cursor, not a completion counter. In particular,
+// equal IDs can occupy several positions. Never infer a cause from inactivity.
+export function orderedProgress(snapshot: OrderedSnapshot | undefined, changed?: OrderedSnapshot) {
+  if (!snapshot) return;
+  const position = snapshot.ids.length ? snapshot.index + 1 : 0;
+  const total = snapshot.ids.length;
+  return {
+    revision:snapshot.revision, position, total, active:snapshot.playing, remaining:total - position,
+    ...(changed && {sameSequence: total === changed.ids.length &&
+      snapshot.ids.every((id,i) => changed.ids[i] === id)}),
+  };
+}
+
 type OrderedTransition =
   | { kind: "append"; additions: readonly string[] }
   | { kind: "replace"; targets: readonly string[]; active: boolean }

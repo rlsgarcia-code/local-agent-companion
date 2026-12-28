@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B56 · Progresso após o início](#b56--o-que-aconteceu-depois-do-início) · [B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -4091,3 +4091,171 @@ isolada passou em tipos, build, roteamento local, 1.137 testes principais,
 parte. Total de 1.180 aprovados, zero falhas. SDK com transporte interceptado,
 sem inferência paga, instalação ou publicação. No painel local, consultar
 Leitura55.json, Admissao55.json, Pausas55.json, Fila55.json e Evidencia55.md.
+
+## B56 · O que aconteceu depois do início?
+
+**73,3% de cobertura da meta global**. Game Design 50%, Code 90% e Músicas
+e Vídeos 80%. Reproduzi o caso em que a fila de quatro posições ficou inativa
+na primeira. Ao iniciar a operação, o agente guardava o recibo da mudança.
+Uma consulta posterior podia mostrar que o trabalho tinha parado. O avaliador
+recebia uma descrição genérica da consulta no resumo. Ainda podia ler o retorno
+nas oito mensagens de ferramenta recentes. Quando esse retorno saía da janela,
+a confirmação inicial podia ficar como a única evidência de andamento.
+Nos seis ensaios de regressão, a base não apresentou o estado estruturado.
+
+### O que mudou no motor
+
+O adaptador resume o andamento de uma sequência a partir de dados validados. A posição
+conta ocorrências e começa em um, inclusive para um alvo repetido. Uma sequência
+vazia tem posição zero. O motor guarda revisão, posição, tamanho, atividade,
+quantas posições vêm depois e, em consulta após uma mudança, se a sequência
+preserva os mesmos alvos na mesma ordem. A comparação acontece no dispositivo.
+O resumo adicional contém apenas números e booleanos, sem nomes ou IDs.
+
+O executor e o revisor recebem a última mudança confirmada e a observação
+posterior de maior revisão na mesma execução. Uma leitura anterior à mudança
+fica de fora desse par. A observação mais recente sobrevive à janela de 40
+evidências. O agente pode solicitar uma consulta de estado.
+O resumo indica se os alvos ou sua ordem mudaram. Uma leitura atrasada de
+revisão menor não substitui a observação mais recente. Uma posição final também pode corresponder a uma parada manual.
+A causa da interrupção exige evidência independente.
+
+Essa mudança se aplica ao trabalho ordenado descrito pelo host. O adaptador
+atual da fila é o primeiro produtor desse dado. O núcleo usa os campos do
+recibo e a ordem das observações. Nenhuma decisão depende do título, do
+pedido de teste, da categoria da mídia ou do provedor. O mecanismo conserva
+o efeito já confirmado e as autorizações anteriores. Uma consulta tardia
+não autoriza repetir, substituir nem pular itens. Sem uma consulta do agente
+o motor tem apenas a observação do início. A revisão ainda depende do modelo.
+
+### Músicas e Vídeos · interrupção e restabelecimento
+
+Repeti o controle Codex e o Companion com duas cópias de vídeos sintéticos
+locais em quatro ocorrências A, B, B, A. Desloquei temporariamente o arquivo B no perfil
+temporário após o início de A. A inspeção do acervo mostrou as posições
+disponíveis, ausentes, ausentes e disponíveis. A tela ficou sem aviso automático.
+O avanço manual falhou duas vezes e mostrou um erro técnico. O controle do
+Codex de B55 registrou o segundo item e orientou a restaurar o arquivo. O controle
+com autorização explícita para avançar também registrou a terceira ocorrência
+e alcançou a quarta. A vantagem da referência de tratamento de falhas persiste.
+
+| Observação do Electron | Revisão | Item selecionado | Ativo | Posições posteriores |
+| --- | ---: | ---: | --- | ---: |
+| Início confirmado | 6 | 1 de 4 | Sim | 3 |
+| Depois da falha | 7 | 1 de 4 | Não | 3 |
+| Após restauração e avanço manual | 11 | 4 de 4 | Não | 0 |
+
+Reproduzi os três estados no código compilado do motor e conferi os números e
+a preservação da ordem. O início continuou registrado, inclusive depois da parada. Restaurei a cópia antes de avançar manualmente. A sequência
+restante completou B, B, A e a repetição completa produziu quatro eventos
+de término. A comprovação do término vem dos eventos do navegador. O último
+índice sozinho seria insuficiente. O host registrou a parada. O agente precisa solicitar o estado para observá-la.
+
+Usei perfil novo, o cliente de desenvolvimento B45 e os adaptadores
+locais com vídeo sintético e geração de arquivos de teste. Nenhuma consulta
+externa ou aquisição real. O novo código recebeu os estados do Electron
+por reprodução local dos registros. Os ensaios com serviço e host simulado
+usam Standard e Deep, com uma leitura de estado adicional programada.
+O executor propôs sucesso nos três casos. O revisor simulado verificou o
+contexto e devolveu um veredito de teste para interrupção, atividade e último
+item inativo. Esses seis casos exercitam o transporte da evidência, sem medir
+se um modelo real pede a observação necessária ou segue a orientação.
+
+### Code · duas devoluções do mesmo saldo
+
+Duas abas abriram a devolução do mesmo empréstimo de quatro martelos.
+Em ambas confirmei três unidades quase ao mesmo tempo. Repeti com perfis
+descartáveis novos a 390 e 1.200 px, com e sem BroadcastChannel.
+O Companion e a Estante do Codex aceitaram uma devolução e recusaram a outra
+em todas as oito execuções. Fechei as abas e reabri o arquivo. Os dois mostraram
+três unidades disponíveis e uma pendente. Devolvi a última e recarreguei.
+O estoque voltou a quatro e a pendência zerou. Os dois históricos continham
+a saída e duas devoluções. O Companion preservou também o cadastro.
+
+Um teste do motor com uma operação de criação de registros inseriu 44
+observações de outra atividade depois do último estado. O executor e o
+revisor ainda receberam a interrupção na primeira posição. Um veredito
+positivo simulado para só um dos dois registros continuou bloqueado pela
+falta do segundo. A evidência de progresso não dispensou o recibo da entrega.
+
+### Game Design · direção pressionada na troca de aba
+
+Brasa B50 e Farol B51r4 e respectivas referências do Codex, Chrome offline
+940 × 610 px, perfil limpo. Cada versão passou por perda de foco com soltura
+da seta na outra aba, pausa manual com soltura e controle em primeiro plano.
+Na primeira série voltei a pedir a mesma direção. Bordas e obstáculos
+podiam limitar o movimento e deixaram a medida ambígua. Na segunda série reduzi o deslocamento inicial e
+pedi a direção oposta. Registrei 24 ensaios ao todo, incluindo os controles.
+Nas oito trocas de aba confirmei a perda de foco e a ausência do evento de
+soltura no jogo. A pausa ficou visível ao voltar até a confirmação.
+A vida e os pontos exibidos antes do novo comando se mantiveram. Nas quatro
+trocas da segunda série, a imagem mudou mais após a direção oposta do que
+durante a espera. Animações também alteram pixels. O teste verifica retomada
+e estado observável, sem certificar cada coordenada ou qualidade de portal.
+
+Farol do Companion exibiu «Partida em pausa.» com o painel fechado depois
+da retomada em dois testes de perda de foco. O aviso mudou depois da nova
+entrada na segunda série. A referência do Codex manteve a orientação do jogo.
+Há uma diferença entre o estado do controle e a mensagem ao jogador.
+Uma próxima entrega deve conferir também se os textos da interface refletem
+o estado após cada transição. O teste só enviou comandos externos às duas versões.
+
+Na segunda série, após a perda de foco, comparei a imagem de retomada, a imagem
+antes do comando e o quadro após soltar a tecla. Contagem de pixels com diferença
+de luminância acima de 32 em 255 no mesmo jogo, incluindo as animações.
+
+| Jogo | Companion em espera | Companion com comando | Codex em espera | Codex com comando |
+| --- | ---: | ---: | ---: | ---: |
+| Brasa | 421 | 3.447 | 2.257 | 5.538 |
+| Farol | 21 | 6.560 | 1.311 | 4.154 |
+
+Os desenhos e animações são diferentes. Usar as contagens para comparar a reação
+ao comando com a espera no mesmo produto. No Farol do Companion, a captura de
+retomada mostra “Partida em pausa.” enquanto o botão de pausar está disponível.
+
+### Evidência e escopo
+
+Base 9bf91cf, branch test/environment-product-quality, na árvore independente
+home-media. Motor compartilhado em agent-core. O adaptador interpreta o estado
+pelo contrato existente. O validador de sequências resume a posição.
+O executor e a revisão usam a mesma comparação, preservando autorizações
+e recibos anteriores. As orientações valem também para uma sequência de operações
+sobre registros. Uma posição inativa pode representar pausa voluntária.
+As respostas simuladas são exclusivas dos testes.
+
+Na primeira tentativa o ambiente restringiu a abertura das portas locais e
+do navegador. Repeti a bateria isolada com os serviços locais simulados.
+A comparação dos alvos expôs uma expectativa desatualizada nos seis testes.
+Ajustei a expectativa e repeti a validação. Passaram tipos, build, roteamento
+local, 1.146 testes da suíte principal, 42 verificações do repositório e 1
+teste de navegador, total de 1.189 e zero falhas. O último é opcional e foi
+ativado separadamente depois de constar como ignorado. Os revisores simulados
+servem para verificar a informação que chega ao modelo. A confirmação de
+início continua no histórico mesmo quando se observa uma interrupção.
+
+Esta rodada teve zero inferências pagas. O código ficou na branch de testes.
+O app instalado continua na versão anterior.
+A nota continua em 220/300. O próximo teste autônomo deve verificar se o modelo
+decide consultar o estado e, ao detectar uma interrupção, verifica os itens
+pendentes, orienta sobre como continuar e preserva o que já foi entregue.
+Ainda falta o aviso automático do player com orientação de recuperação.
+
+O arquivo Sequencia56.json reproduz ações e consultas do Electron. O ensaio
+de integração usou falas e respostas programadas, inclusive uma consulta extra.
+Os vídeos sintéticos e os perfis locais são descartáveis.
+A referência de mídia decodificou no Chrome offline as cópias sintéticas.
+Na Estante, o ensaio usou um contexto independente em cada rodada.
+Para os jogos, SHA-256 liga cada registro aos arquivos do painel.
+
+Para repetir os testes do motor em uma cópia isolada, usar npm run check,
+npm run build e npm test. Para o navegador, habilitar separadamente a prova
+optativa de coleta em perfil descartável. Cada caso de sequência com leitura
+posterior registrou cinco chamadas ao host e duas aprovações simuladas.
+Os únicos dados públicos do ensaio de Electron são estados normalizados,
+posições, disponibilidade e contagens, sem caminhos locais, nomes ou IDs.
+
+No painel local · Evidencia56.md, Sequencia56.json, Dupla56.json, Jogos56.json,
+Teclas56.cjs, Retorno56.cjs e Devolucoes56.cjs. Usar Chrome local e playwright-core,
+O apontando para a raiz do painel, Q para um diretório temporário e, para os jogos,
+os argumentos Brasa ou Farol e Companion ou Codex. Os casos de serviço ficam em
+test/home-media.test.ts, test/ordered-effect.test.ts e test/task-completion.test.ts.
