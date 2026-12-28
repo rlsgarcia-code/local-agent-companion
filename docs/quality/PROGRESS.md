@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B55 · Recuperar a continuação](#b55--o-agente-recupera-a-leitura-inteira) · [B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -3996,3 +3996,98 @@ Correio54.json e Fila54.json. As provas da interface e da sequência podem
 ser repetidas em cópia descartável com os roteiros anexos. A próxima geração
 deve medir quais leituras foram recuperadas, se a versão continua válida,
 qual lacuna foi conferida e se houve um encerramento fiel com evidência.
+
+## B55 · O agente recupera a leitura inteira?
+
+**Resultado.** O agente pode recuperar 8 de 8 trechos da Estante em uma
+reprodução local da memória. Antes recuperava 7 de 8. Na fila de vídeo, o
+Companion parou sem aviso quando a próxima cópia faltou. Em Brasa e Farol,
+ambas as versões preservaram a partida na troca de aba. Mantive a estimativa
+de 220/300, ou 73,3%. Os testes desta etapa usam artefatos e históricos já
+gerados. A decisão autônoma de recuperar o trecho ainda requer observação.
+
+### Código e memória do agente
+
+A leitura de index.html entre as linhas 211 e 339 tinha 10.274 unidades UTF-16.
+A memória guardou o trecho, mas a ferramenta devolvia apenas 10.000. O serviço
+mantinha uma cópia maior no histórico porque a recuperação era incompleta.
+O arquivo já havia sido lido e as últimas 274 unidades ficavam inacessíveis
+pela consulta à memória.
+
+A ferramenta recall_workspace_context aceita sourceOffset com id e view=source.
+ O agente recebe a janela e a próxima posição. O deslocamento conta
+a partir do trecho salvo. Cada consulta verifica o workspace e a versão.
+Uma janela parcial e uma fonte truncada na gravação têm indicadores distintos.
+A próxima página respeita pares UTF-16. O serviço pode reduzir o histórico
+antigo quando a fonte recuperável corresponde exatamente ao texto lido e
+a ferramenta está disponível. As seis leituras recentes continuam integrais.
+
+**Medição.** Recuperei os oito registros históricos no mesmo workspace.
+O total passou de 39.468 para 39.742 unidades. A concatenação das duas páginas
+de 10.000 e 274 teve o mesmo SHA-256 do trecho persistido. A versão atual do
+arquivo pode ter mudado. A recuperação serve para consultar a evidência da época.
+
+Reproduzi 14 posições observadas do executor e uma posição adicional simulada,
+em três tamanhos de contexto. Em cada série, quatro das 14 requisições
+observadas encolheram 10.220 bytes cada, total de 40.880 bytes. As demais
+mantiveram o tamanho. Na posição simulada intermediária, o corpo interceptado
+do SDK passou de 101.549 para 91.329 bytes. A reserva local de contexto passou
+de 177.658 para 167.673 unidades. Uma recuperação explícita pode exigir chamadas
+adicionais. O efeito no consumo real permanece em aberto.
+
+| Prefixo adicional em bytes | Margem após B54 | Margem após B55 | Admissão projetada |
+| --- | ---: | ---: | --- |
+| 0 | −11.850 | −1.785 | Bloqueada |
+| 6.600 | +1.530 | +11.595 | Permitida |
+| 20.400 | +29.130 | +39.195 | Permitida |
+
+A Estante terminou a rodada B48 com 257.827 unidades disponíveis do limite
+de 520.000. A última reserva aceita foi 271.301. Projetei a seguinte com a
+variação de contexto e o custo das instruções de B53 e B54. Os três cenários
+mantiveram a mesma decisão de admissão. A reserva exata recusada continua
+desconhecida. A aplicação de referência do Codex e a Estante do Companion
+passaram na disputa de estoque entre abas em B54. Falta uma entrega autônoma
+da aplicação completa com a correção.
+
+### Jogos e retomada
+
+Executei 12 ensaios em Chrome isolado a 940 × 610 px. Para cada versão de Brasa
+(lateral) e Farol (vista superior), comparei perda de foco, pausa manual e
+controle com foco. Soltei a direção antes da troca de aba e aguardei mais de
+quatro segundos. Os dois produtos mantiveram a pausa até a ação de continuar
+e preservaram vidas e pontos exibidos nas quatro retomadas de cada produto.
+A coleta de Brasa do Companion ficou sem texto de fase. A comparação vale
+para a partida inicial e os valores observáveis. Pontos após ações distintas
+não entram no critério de empate. Para 3D e híbrido valem os ensaios B53 e
+B54. O resultado de retomada cobre um aspecto de jogabilidade. Permanecem
+pendentes a avaliação de qualidade pelo usuário e a entrega de ponta a ponta.
+
+### Músicas e Vídeos e recuperação
+
+Usei dois vídeos técnicos sintéticos sem som em perfil descartável do Electron.
+Na fila A, B, B, A, retirei a cópia temporária de B depois de iniciar A.
+O avanço automático parou no primeiro item, sem explicar a causa. Duas tentativas
+manuais mantiveram a posição zero e a revisão 7, com zero novas reproduções.
+O aviso manual expôs um erro de arquivo. Restaurada a cópia, avancei manualmente
+por B, B, A até a posição 3 e revisão 11. Uma nova execução concluiu as quatro
+posições em ordem. O contador de quadros do player pode acumular execuções.
+A auditoria local indicou zero transferências ou aprovações adicionais.
+
+A referência independente do Codex identificou o erro no item 2 de 4 e indicou
+como retomar. Com autorização explícita para pular, registrou as duas ausências
+e chegou ao último item. O Companion preservou a sequência. Falta comunicar
+qual item está bloqueado e oferecer uma retomada informada. O ensaio exercitou
+o cliente diretamente. A capacidade de o agente perceber uma falha posterior
+depende de receber esse evento. Não houve download externo ou execução de música.
+
+### Entrega e reprodução
+
+Base c1fb09a em test/environment-product-quality. Alterações genéricas em
+agent-core e agent-service, contrato da ferramenta, orientação ao modelo,
+testes e documentação. O caso avaliado fica restrito às evidências. O cliente
+de teste e os produtos de referência foram usados como já estavam. A validação
+isolada passou em tipos, build, roteamento local, 1.137 testes principais,
+42 verificações do repositório e um teste opcional de navegador executado à
+parte. Total de 1.180 aprovados, zero falhas. SDK com transporte interceptado,
+sem inferência paga, instalação ou publicação. No painel local, consultar
+Leitura55.json, Admissao55.json, Pausas55.json, Fila55.json e Evidencia55.md.

@@ -312,7 +312,7 @@ for (const webEnabled of [false, true]) {
   });
 }
 
-test("Mac supplies relevant memory before tool selection and verifies a current recall without reopening the file", async (t) => {
+for (const paged of [false, true]) test("Mac retrieves current saved evidence before delivery without reopening the file, continuation=" + paged, async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "desktop-recall-before-read-"));
   const saver = SqliteSaver.fromConnString(path.join(directory, "graph.sqlite"));
   const runtime = new OllamaDesktopRuntime(saver);
@@ -325,8 +325,8 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
   const id = "a".repeat(64);
   const record = {
     id, runId: "earlier", kind: "file" as const, path: "docs/README.md", source: "read_file", createdAt: 1,
-    question: "Where is the startup path documented?", query: null, excerpt: "Startup is src/main.ts.",
-    truncated: false, sourceAnswer: "The verified startup path is src/main.ts.", answer: null,
+    question: "Where is the startup path documented?", query: null, excerpt: (paged ? "a".repeat(10_000) : "") + "Startup is src/main.ts.",
+    truncated: false, sourceAnswer: paged ? "The second page names the starting file." : "The verified startup path is src/main.ts.", answer: null,
   };
   const matchingRequest = (request: string) => String(request).includes("Relevant workspace memory") && String(request).includes(record.sourceAnswer);
   pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("memory_contract", [
@@ -336,7 +336,7 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
     })),
   ]), json);
   const call = { type: "function_call", id: "fc_recall", call_id: "call_recall", name: "recall_workspace_context",
-    arguments: JSON.stringify({ id, view: "source_answer" }), status: "completed" };
+    arguments: JSON.stringify({ id, view: paged ? "source" : "source_answer" }), status: "completed" };
   pool.intercept({ method: "POST", path: "/v1/responses", body: matchingRequest }).reply(200, eventStream(
     { type: "response.created", response: responseBody("memory_recall", []) },
     { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } },
@@ -344,9 +344,28 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
     { type: "response.output_item.done", output_index: 0, item: call },
     { type: "response.completed", response: responseBody("memory_recall", [call]) },
   ), sse);
+  if (paged) {
+    const next = { ...call, id: "fc_next", call_id: "call_next",
+      arguments: JSON.stringify({ id, view: "source", sourceOffset: 10_000 }) };
+    pool.intercept({ method: "POST", path: "/v1/responses", body: body => {
+      if (!String(body).includes(call.call_id)) return false;
+      const data = JSON.parse(String(body));
+      const first = data.input.find((entry: {type:string}) => entry.type === "function_call_output");
+      const tool = data.tools.find((entry: {name:string}) => entry.name === call.name);
+      return !!tool?.parameters?.properties?.sourceOffset && first?.call_id === call.call_id &&
+        JSON.parse(first.output).nextSourceOffset === 10_000 && !String(body).includes("src/main.ts");
+    }}).reply(200, eventStream(
+      { type: "response.created", response: responseBody("memory_more", []) },
+      { type: "response.output_item.added", output_index: 0, item: { ...next, arguments: "", status: "in_progress" } },
+      { type: "response.function_call_arguments.delta", output_index: 0, item_id: next.id, delta: next.arguments },
+      { type: "response.output_item.done", output_index: 0, item: next },
+      { type: "response.completed", response: responseBody("memory_more", [next]) },
+    ), sse);
+  }
   const text = "O ponto de entrada é `src/main.ts`.";
   const message = outputMessage("memory_answer", text);
-  pool.intercept({ method: "POST", path: "/v1/responses", body: body => String(body).includes("call_recall") }).reply(200, eventStream(
+  pool.intercept({ method: "POST", path: "/v1/responses", body: body => String(body).includes("call_recall") &&
+      (!paged || String(body).includes("call_next") && String(body).includes("Startup is src/main.ts.")) }).reply(200, eventStream(
     { type: "response.created", response: responseBody("memory_answer", []) },
     { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: message.id, delta: text },
     { type: "response.output_item.done", output_index: 0, item: message },
@@ -356,6 +375,7 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
     responseBody("memory_verdict", [outputMessage("memory_verdict", JSON.stringify({ verdict: "satisfied", reason: "Current evidence confirms the entrypoint." }))]), json);
   try {
     const progress: string[] = [];
+    let checked = 0;
     const result = await runtime.run({
       thread: { id: "memory-thread", title: "Startup", messages: [], createdAt: 1, updatedAt: 1 },
       request: "Onde começa a aplicação?", workspacePath: directory, modelRoles: provider.roles, provider, credential: "fixture-key",
@@ -368,7 +388,7 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
           assert.equal(request, "Onde começa a aplicação?");
           return [record];
         },
-        isCurrent: async candidate => candidate.id === id, recordHostedSearch: () => {},
+        isCurrent: async candidate => { checked++; return candidate.id === id; }, recordHostedSearch: () => {},
       },
       callbacks: { approval: async () => assert.fail("No approval expected"), delta: () => progress.push("delta"),
         reset: () => {}, step: () => {}, activity: value => progress.push(value.title) },
@@ -378,6 +398,7 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
     assert.ok(progress.indexOf("Consultando memória do workspace") < progress.indexOf("delta"));
     assert.ok(progress.indexOf("Verificando resultado") > progress.indexOf("delta"));
     assert.ok(!progress.includes("Lendo arquivo"));
+    assert.equal(checked, paged ? 3 : 2); // Lookup and each source call
     agent.assertNoPendingInterceptors();
   } finally {
     await runtime.shutdown();

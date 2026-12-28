@@ -282,3 +282,102 @@ test("only complete SDK windows describe line coverage and never authorize incom
     }
   } finally { store.close(); }
 });
+
+test("bounded source pages reconstruct the same reading across a Unicode boundary and recheck each page", async () => {
+  const store = new Store(":memory:");
+  try {
+    const reg: Registration = { id: "pages", product: "companion-mac", profile: "default",
+      workspace: "/fixture/page", providers: ["ollama"], hostTools: [] };
+    const run = store.start(reg, store.createSession(reg, "Pages").id, "pages", {}).run;
+    const memory = new WorkspaceMemory(store);
+    const text = "a".repeat(9_999) + "🪁" + "b".repeat(9_998) + "🚪fim";
+    const range = { start: 40, end: 60, total: 85, unit: "lines" as const };
+    const id = memory.record(reg, run.id, "unicode", { kind: "file", path: "data.md",
+      question: "Check", source: "read_file", excerpt: text, range })!;
+    let valid = true, observed = 0, validations = 0;
+    const recall = createWorkspaceMemoryTool({
+      list: input => memory.list(reg, input), get: key => memory.get(reg, key), recordHostedSearch: () => assert.fail(),
+      isCurrent: async () => { validations++; return valid; },
+    }, () => observed++);
+    const page = (sourceOffset?: number) => recall.invoke({ id, view: "source", sourceOffset });
+    const a = await page();
+    assert.ok("excerpt" in a);
+    assert.equal(a.current, true);
+    assert.deepEqual(a.sourceWindow, { start: 0, end: 9_999, total: text.length, unit: "utf16" });
+    assert.equal(a.nextSourceOffset, 9_999);
+    assert.equal(a.truncated, true);
+    assert.equal(a.storageTruncated, false);
+    assert.equal(a.coverage, "partial");
+    valid = false;
+    const b = await page(a.nextSourceOffset);
+    assert.ok("excerpt" in b);
+    assert.equal(b.historical, true);
+    assert.ok(b.excerpt?.startsWith("🪁"));
+    assert.equal(b.excerpt?.length, 10_000);
+    assert.equal(b.nextSourceOffset, 19_999);
+    const c = await page(b.nextSourceOffset);
+    assert.ok("excerpt" in c);
+    assert.equal(c.excerpt, "🚪fim");
+    assert.equal(c.coverage, "partial");
+    assert.equal(c.truncated, true);
+    assert.equal(c.nextSourceOffset, undefined);
+    assert.equal(c.storageTruncated, false);
+    assert.equal([a,b,c].map(x => x.excerpt).join(""), text);
+    assert.equal(memory.get(reg, id)?.excerpt, text);
+    assert.deepEqual(c.range, range);
+    const other = createWorkspaceMemoryTool({
+      list: () => assert.fail(), get: key => memory.get({ ...reg, workspace: "/fixture/other" }, key),
+      recordHostedSearch: () => assert.fail(), isCurrent: async () => assert.fail(),
+    });
+    assert.deepEqual(await other.invoke({ id, view: "source", sourceOffset: 9_999 }), { found: false });
+    valid = true;
+    assert.equal(observed, 1);
+    assert.equal(validations, 3);
+    for (const offset of [10_000, text.length, 23_400]) assert.ok("error" in await page(offset));
+    assert.ok("error" in await recall.invoke({ view: "source", sourceOffset: 2 }));
+    assert.ok("error" in await recall.invoke({ id, view: "round_context", sourceOffset: 2 }));
+    assert.ok("error" in await recall.invoke({ id, sourceOffset: 0 }));
+    for (const offset of [-2, 1.5, 24_001]) await assert.rejects(page(offset));
+    assert.equal(validations, 3);
+    assert.equal(observed, 1);
+    store.updateRun(reg, run.id, "completed");
+    assert.equal(memory.remove(reg, id).deleted, 1);
+    assert.deepEqual(await page(9_999), { found: false });
+    assert.equal(observed, 1);
+  } finally { store.close(); }
+});
+
+test("a truncated save cannot page into the original, and web evidence remains historical", async () => {
+  const store = new Store(":memory:");
+  try {
+    const reg: Registration = { id: "samples", product: "companion-mac", profile: "default",
+      workspace: "/fixture/samples", providers: ["ollama"], hostTools: [] };
+    const run = store.start(reg, store.createSession(reg, "Samples").id, "samples", {}).run;
+    const memory = new WorkspaceMemory(store);
+    const recall = createWorkspaceMemoryTool({
+      get: id => memory.get(reg, id), list: input => memory.list(reg, input),
+      recordHostedSearch: () => assert.fail(), isCurrent: async () => assert.fail("Web evidence has no file version"),
+    }, () => assert.fail("Historical data cannot prove currentness"));
+    const id = memory.record(reg, run.id, "web", { kind: "web", question: "Compare", source: "offline",
+      excerpt: "a".repeat(10_000) + "b".repeat(10_000) + "c".repeat(4000) + "outside" })!;
+    const first = await recall.invoke({ id });
+    assert.ok("excerpt" in first);
+    assert.equal(first.nextSourceOffset, 10_000);
+    const b = await recall.invoke({ id, view: "source", sourceOffset: first.nextSourceOffset });
+    assert.ok("excerpt" in b);
+    const c = await recall.invoke({ id, view: "source", sourceOffset: b.nextSourceOffset });
+    assert.ok("excerpt" in c);
+    assert.equal(c.truncated, true);
+    assert.equal(c.historical, true);
+    assert.equal(c.storageTruncated, true);
+    assert.equal(c.excerpt, "c".repeat(4000));
+    assert.equal(c.nextSourceOffset, undefined);
+    assert.deepEqual(c.sourceWindow, { start: 20_000, end: 24_000, total: 24_000, unit: "utf16" });
+    assert.equal(b.excerpt, "b".repeat(10_000));
+    assert.equal(b.nextSourceOffset, 20_000);
+    const answer = await recall.invoke({id, view: "round_answer"});
+    assert.ok(!("excerpt" in answer) && !("sourceWindow" in answer));
+    const invalid = await recall.invoke({id, view:"source", sourceOffset:24_000});
+    assert.ok("error" in invalid && !JSON.stringify(invalid).includes("outside"));
+  } finally { store.close(); }
+});

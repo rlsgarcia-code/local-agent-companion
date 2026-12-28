@@ -1822,7 +1822,9 @@ export class AgentService {
                   ...(typeof offset === "number" ? { query: `Offset ${offset} · ${unit}` } : {}) });
                 if (memoryId) {
                   this.workMemory.link(reg, run.id, memoryId);
-                  if (reply?.tool_call_id && text.length <= 10000) sourceReferences.set(reply.tool_call_id, memoryId);
+                  // Only exact, untruncated entries are projected by sourceForCall.
+                  // Raw recall can now retrieve the rest of a saved reading.
+                  if (reply?.tool_call_id) sourceReferences.set(reply.tool_call_id, memoryId);
                   memoryReadActivities.set(memoryId, { path: relative, callId: reply?.tool_call_id });
                   memoryActivity(memoryId, "Arquivo lido", "read", relative, reply?.tool_call_id);
                   try {

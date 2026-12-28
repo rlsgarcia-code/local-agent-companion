@@ -310,6 +310,19 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
   O motor continuou no mesmo processo, com SHA-256 de manifesto
   `44c17502be9a7c8c08fe72ae35b0808c747bc02f3964aacaa8be9e574bbeac52`.
 
+### Continuação de uma fonte arquivada pelo agente
+
+Em `recall_workspace_context`, a vista `source` retorna até 10.000 unidades
+UTF-16 por chamada. `nextSourceOffset` avança dentro do trecho armazenado
+com o mesmo ID e `sourceOffset`. A página tem limites próprios em `sourceWindow`.
+A faixa do arquivo original usa as unidades da leitura. Os números não são
+intercambiáveis. O armazenamento guarda até 24.000 unidades. `storageTruncated`
+indica que só uma parte da leitura ficou disponível. A última página isolada
+continua parcial. Ao trocar ou remover a fonte, a próxima página permanece
+histórica ou deixa de existir. Essa consulta usa o arquivo já armazenado,
+sujeito ao isolamento do workspace e à verificação de versão a cada chamada.
+O contrato público, os dados persistidos e os clientes permanecem compatíveis.
+
 ### Cobertura de leituras no contexto do executor
 
 Em leituras locais do Deep, o serviço confere a janela de linhas que o

@@ -281,7 +281,8 @@ test("workspace memory returns only the selected portion of a historical reading
     recordHostedSearch: () => {},
   });
   const reference = { ...metadata, historical: true };
-  const source = { ...reference, excerpt: record.excerpt, truncated: false };
+  const source = { ...reference, excerpt: record.excerpt, truncated: false, storageTruncated: false,
+    sourceWindow: { start: 0, end: record.excerpt.length, total: record.excerpt.length, unit: "utf16" } };
   assert.deepEqual(await recall.invoke({ id: record.id }), { ...reference, answer: record.sourceAnswer });
   assert.deepEqual(await recall.invoke({ id: record.id, view: "source_answer" }), { ...reference, answer: record.sourceAnswer });
   assert.deepEqual(await recall.invoke({ id: record.id, view: "source" }), source);
@@ -295,7 +296,8 @@ test("workspace memory returns only the selected portion of a historical reading
   record.truncated = true;
   record.excerpt = "x".repeat(11_000);
   assert.deepEqual(await recall.invoke({ id: record.id, view: "source" }), {
-    ...reference, excerpt: "x".repeat(10_000), truncated: true,
+    ...reference, excerpt: "x".repeat(10_000), truncated: true, storageTruncated: true, nextSourceOffset: 10_000,
+    sourceWindow: { start: 0, end: 10_000, total: 11_000, unit: "utf16" },
   });
   assert.deepEqual(await recall.invoke({ id: record.id, view: "round_answer" }), {
     ...reference, answer: record.answer, truncated: false,
