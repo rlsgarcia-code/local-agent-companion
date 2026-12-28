@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -36,7 +36,7 @@ identificam os ensaios históricos do protocolo v1.
 
 | Categoria | Prova exigida | Cobertura atual |
 |---|---|---|
-| 2D de vista lateral | Correr, saltar e aterrissar em desníveis e plataformas com controle do tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos mede voo livre e Pulso de Luz mede deslocamento em um eixo. Falta testar a campanha de plataformas em vista lateral, o enquadramento e o aceite humano. |
+| 2D de vista lateral | Correr, saltar e aterrissar em desníveis e plataformas com controle do tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos mede voo livre e Pulso de Luz mede deslocamento em um eixo. B42 concluiu três pontes por teclado após recompilação externa. Faltam entrega autônoma, caminho alto final, placar em paisagem e aceite humano. |
 | 2D de vista superior | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | B40 permite terminar três ilhas com teclado e toque. Falta exigir a volta pelo mapa, melhorar a leitura dos controles e concluir a entrega autônoma. |
 | 3D | Profundidade real, câmera em perspectiva, colisões e controle legível nos três setores. | Arcos de Névoa tem evidências de campanha e lacunas de revisão e dificuldade. |
 | Híbrido | Demonstrar em uma partida uma troca jogável entre as três perspectivas. Reter progresso, controles, vida e itens e recuperar a partida após derrota. | Experimento adicional pendente. Medir coerência da mudança de câmera e da ação seguinte. |
@@ -2673,3 +2673,95 @@ Painel offline em 390 e 1.130 px sem excesso horizontal, 186 referências
 locais, 26 imagens, 18 âncoras internas e 37 aberturas incluindo repetições.
 Sem erro de página. A nota de produto considera as entregas anteriores às
 novas instruções.
+
+## B42 · Avanço estimado em 63%
+
+**Game Design 40% · Code 70% · Músicas e Vídeos 80%.** Média de 63,3%
+com os pesos de B41. Plataformas de vista lateral passa de 0 para 10 de 20
+com evidência parcial de jogabilidade na revisão salva. Os outros 14 marcos
+conservam a pontuação. A entrega autônoma lateral falhou. A nota mede a
+cobertura demonstrada nos exemplos, sem estimar a probabilidade de êxito em um
+pedido novo. A campanha híbrida ainda aguarda execução.
+
+### Brasa no Viaduto · 2D lateral
+
+Objetivo definido em games-v3.json, pedido side. Perfil isolado, Deep, engine
+1.1.20 sobre a base e050a3a. Uma rodada de 197,866 s, até 40 chamadas e
+520.000 unidades de orçamento. Executor gpt-6.2-sol, planejamento e avaliação
+gpt-4.1-mini-2025-04-14. Referência Codex original escrita nesta sessão depois de observar
+a saída do Companion, com ajustes e mais tentativas de controle. Mesmo pedido,
+SDK e navegador, sem controle de equivalência de modelo, tempo ou custo.
+Comparação de entregas. O painel local conserva builds, roteiros e resultados.
+
+- **Geração.** Revisão 3 abriu o canvas, registrou seis erros de execução
+  (uso de quadraticCurveTo ausente no objeto de desenho) e falhou nos cinco
+  cenários. O agente leu a falha, alterou src/main.ts e salvou a revisão 4.
+  Antes de recompilar, a reserva da chamada seguinte excedeu o saldo em 11.664.
+  O resultado oficial da rodada é falha. A revisão 3 está preservada.
+- **Recuperação externa.** Recompilei a revisão 4 salva pelo agente, com os
+  seis arquivos conferidos por SHA-256, sem editar a obra nem a receita.
+  Abertura, console, toque e repetição após queda passaram. O teste de entrada
+  trivial esperava calor 2/3 e encontrou 0/3. Dois roteiros esperavam a
+  ponte acesa e chegaram à derrota. Referência com abertura, console e dois
+  cenários aprovados. Suítes autorais distintas, sem equivalência de cobertura.
+- **Prova independente.** Com teclado e feedback do jogo, as duas versões
+  terminaram três pontes. O Companion obteve os medalhões nas duas primeiras
+  e concluiu a terceira freando no ar pela rota baixa, 3/3 de calor. A
+  referência visitou três rotas altas e terminou com duas vidas e dois
+  conjuntos completos de bônus. Os pontos têm escalas diferentes. Ajustamos
+  tempos após tentativas, sem escrever no estado dos jogos. Uma passagem
+  bem-sucedida prova a existência da rota, sem estabelecer repetibilidade.
+- **Dificuldade e arte.** A plataforma alta da última ponte do Companion está
+  217 px acima da mola. A 60 passos/s constantes, impulso de 760 px/s e
+  gravidade de 1.320 px/s², a integração discreta sobe 212,5 px no máximo
+  (34 passos). Isso explica a dificuldade de pouso nesse ritmo. A coleta
+  aérea e outros ritmos precisam de teste. A referência diferencia as áreas
+  com cabos, silhuetas e luz do amanhecer. Na tela de vitória, uma dica de
+  dano da referência persistiu após o resultado.
+- **Toque.** Entrada, pausa, retomada, corrida com salto simultâneo e reinício
+  exercitados em Chrome offline com dois contatos, em 390×844, 568×320 e
+  320×568. Em 568×320, o botão de som do Companion interceptou parte do texto
+  dos pontos. A referência deixou o placar livre nas quatro medidas, incluindo
+  1031×580. Falta concluir por toque e obter avaliação humana de diversão,
+  dificuldade e acabamento no dispositivo físico.
+
+### Transferência e verificação
+
+A troca de fase após edição restaurava o manual completo mesmo quando havia
+prova da gravação e o objetivo exigia rodar o produto. Agora o perfil compacto
+orienta o agente a usar o que já salvou, investigar apenas lacunas e validar o
+artefato atualizado. A fase vale para qualquer projeto no Studio com esses
+contratos. O histórico mantém os erros e a identidade das revisões. Solicitação
+de detalhes recupera o manual completo. Nenhum pedido, título, mapa, constante
+de jogo ou roteiro entra no motor. O cálculo de reserva, os limites, os
+critérios de aceite e as operações autorizadas seguem os contratos vigentes.
+
+Reprojeção local do checkpoint de 31 mensagens, com evidência reconstituída da
+revisão salva e mesmas ferramentas em ambas as projeções. A diferença de
+20.558 bytes na entrada projetada reduziria a reserva de 269.179 para 248.621
+com 257.515 disponíveis. Margem estimada de 8.894 para a próxima chamada.
+Hipótese de admissão, sem medição de custo real ou conclusão pelo modelo.
+O teste verifica também retorno à orientação completa com evidência desatualizada,
+recusa, fonte de outro projeto, erro, nova instrução ou pedido de manual.
+Regressão em cópia isolada com verificação de tipos, build, 1.100 testes de
+unidade, 42 de repositório e um de navegador real à parte. Roteamento local
+aprovado. Painel local conferido em 390 e 1.130 px, 203 referências locais,
+30 imagens e 39 aberturas com repetições, sem erro de página.
+Falta validar a retomada com nova geração em perfil limpo e comparar
+novamente com uma referência independente.
+
+A próxima campanha deve combinar
+perspectivas sem perder progresso. Permanecem abertos os casos da agenda,
+da retomada do player, da leitura de controles e da entrega autônoma.
+
+
+**Reprodução local.** No diretório do painel, definir O como o caminho
+absoluto da pasta e Q como uma pasta de saída separada. Com Chrome e
+playwright-core disponíveis, executar com Node os arquivos Brasa42-teclado-Companion.cjs,
+Brasa42-teclado-Codex.cjs, Brasa42-toque.cjs, Brasa42-salto.cjs e Brasa42-placar.cjs.
+Usar uma cópia do painel, pois os testes táteis gravam imagens e JSON no próprio
+diretório. Os roteiros externos dependem de tempo de quadro, podem falhar e não
+são ferramentas oferecidas ao agente. Brasa-hashes42.json identifica arquivos
+locais, Brasa-geracao42.json o pedido e o modelo, Brasa-projecao42.json a
+estimativa e os diretórios `Brasa42-*` os relatórios de execução. O código do
+agente não inclui scripts de navegação desses jogos.

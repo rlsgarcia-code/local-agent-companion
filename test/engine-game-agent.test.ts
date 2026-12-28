@@ -14,7 +14,7 @@ import { AgentService, type GraphExecutor } from "../packages/agent-service/src/
 import { Store } from "../packages/agent-service/src/store";
 import { Transfers } from "../packages/agent-service/src/transfers";
 import { executeGraph, type ExecutionContext } from "../packages/agent-core/src/index";
-import { studioDiagnosisTurn, studioTestTurn, studioReportTurn, studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
+import { studioRebuildTurn, studioDiagnosisTurn, studioTestTurn, studioReportTurn, studioHistoryAfterBuild, gameProductionProfile, type GameCompletionEvidence } from "../packages/agent-core/src/game-production-profile";
 import { createTaskCompletionMiddleware, completionGateResult, taskContractSchema } from "../packages/agent-core/src/task-completion";
 import { gameContentHash, prepareGameProduction, gameProductionModule } from "../packages/game-design/src/index";
 import { GAME_AGENT_TOOLS } from "../packages/agent-service/src/game-agent-tools";
@@ -1289,6 +1289,37 @@ test("Studio references only identical retained indexes within the same user tur
   assert.equal(studioHistoryAfterBuild([a,new HumanMessage("next"),b,build])[0],a);
   for(const patch of [{project:{id:"other"}},{capabilities:{}},{ok:false},{error:true},{denied:true}])
     assert.equal(studioHistoryAfterBuild([a,studio("latest",patch),build])[0],a);
+});
+
+test("rebuild guidance follows a saved revision across pinned reads without granting quality", () => {
+  const project={projectId:"demo",revision:4,sourceHash:"a".repeat(64)};
+  const proof=()=>({changes:[{...project,beforeHash:"b".repeat(64),filesChanged:["src/a.ts"]}],
+    projects:[{...project,ready:false,blockers:["pending"]}]});
+  const batch=(...items:[string,string,Record<string,unknown>,object][])=>[
+    new AIMessage({content:"",tool_calls:items.map(([id,name,args])=>({id,name,args}))}),
+    ...items.map(([id,name,,result])=>new ToolMessage({name,tool_call_id:id,status:"success",content:JSON.stringify(result)})).reverse()
+  ];
+  const file={path:"src/a.ts",sha256:"b".repeat(64),size:60};
+  const change=(patch:object={})=>batch(["edit","game_edit_file",{projectId:"demo",expectedRevision:3,
+    path:file.path,baseSha256:"c".repeat(64),edits:[{before:"one",after:"two"}]},
+    {id:"demo",revision:4,contentHash:project.sourceHash,committedFiles:[file],...patch}]);
+  const read=(patch:object={})=>batch(["read","game_read_file",{projectId:"demo",path:file.path,textPage:{revision:4,sha256:file.sha256}},
+    {kind:"text-source-page",...project,file,...patch}]);
+  const recipe=(patch:object={},revision:number|undefined=4)=>batch(["check","game_check_tests",{projectId:"demo",revision},
+    {...project,path:"data/playtests.json",fileHash:"d".repeat(64),valid:true,issues:[],omittedIssues:0,scenarioCount:1,stepCount:2,...patch}]);
+  const turn=[...change(),...read(),...recipe()];
+  assert.equal(studioRebuildTurn(change(),proof),true);
+  assert.equal(studioRebuildTurn(turn,proof),true);
+  assert.equal(studioRebuildTurn(turn,()=>({...proof(),approvalWasDenied:true})),false);
+  assert.equal(studioRebuildTurn(turn,()=>({...proof(),changes:[]})),false);
+  assert.equal(studioRebuildTurn(turn,()=>({...proof(),projects:[{...proof().projects[0]!,revision:5}]})),false);
+  for (const bad of [{id:"other"},{revision:5},{committedFiles:[]},{contentHash:"c".repeat(64)},
+    {recipeChecks:[{valid:false}]},{denied:true}]) assert.equal(studioRebuildTurn(change(bad),proof),false);
+  for (const other of [read({revision:3}),read({sourceHash:"x"}),recipe({valid:false}),recipe({sourceHash:"x"}),
+    recipe({omittedIssues:1}),recipe({},3),[new HumanMessage("new request")],batch(["guide","game_studio",{},{guide:"manual"}]),
+    [new ToolMessage({tool_call_id:"orphan",name:"game_read_file",content:"{}"})]]) {
+    assert.equal(studioRebuildTurn([...turn,...other],proof),false);
+  }
 });
 
 test("diagnosis keeps failed checks and follows only matching report and source reads", async () => {

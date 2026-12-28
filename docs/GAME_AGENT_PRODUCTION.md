@@ -375,6 +375,21 @@ build. Interfaces e modelos não fornecem o campo `ready`. Um projeto pode ter u
 alteração concluída e continuar sem aceite de jogo completo. Preview executável,
 exportação de fonte, pacotes e playtests conservam seus próprios requisitos.
 
+### Contexto após uma edição
+
+Para entrega ou revisão que exige playtest, o executor compacto pode voltar à
+verificação após uma edição confirmada. O histórico deve vincular a chamada e
+os arquivos gravados à revisão e ao hash atuais do serviço. Leituras e verificações
+de formato subsequentes precisam apontar para a mesma revisão. Uma nova instrução,
+negação, falha, recibo incompleto, build, mudança de projeto ou pedido de manual
+encerra essa orientação. O escopo exige acesso a build, validação e catálogo.
+
+A projeção troca instruções detalhadas de autoria e manuais de coletores pelo
+índice e pelo próximo trabalho de verificação. O agente pode pedir os detalhes
+via `game_studio`. As mensagens de trabalho, falhas e resultados seguem disponíveis.
+Persistência, ferramentas, orçamento e aceite mantêm seus critérios próprios.
+Edição e formato válido são evidências insuficientes para declarar a entrega.
+
 ## O que falta
 
 `game_review_image` oferece parecer textual sobre uma PNG exata do projeto ou
