@@ -1182,6 +1182,25 @@ test("only a confirmed current scoped build with a runtime collector focuses the
   for(const patch of [{state:"running"},{denied:true},{artifactId:null},{sourceHash:"b".repeat(64)},
     {id:"other"},{revision:2},{projectId:"other"},{collectors:[]},{collectors:[{collectorId:"x",categories:["static"]}]}])
     assert.equal(studioTestTurn(batch(patch),()=>live),false);
+  const profile=gameProductionProfile({catalog:[],invoke:async()=>({}),evidence:()=>live},
+    {mode:"execute",compact:true,signal:new AbortController().signal,modelForRole:()=>new FakeToolCallingModel({}),readTools:[]})!;
+  const wrap=profile.middleware[1]!.wrapModelCall!;
+  const prompt=(history:ReturnType<typeof batch>,validate=true)=>{
+    let guide="";
+    const request={messages:history,state:{taskContract:{outcome:"game_delivery"}},
+      tools:validate?[{name:"game_studio"},{name:"game_validate"}]:[{name:"game_studio"}],
+      systemMessage:new SystemMessage("host")} as unknown as Parameters<typeof wrap>[0];
+    wrap(request,view=>{
+      guide=view.systemMessage!.text;
+      assert.deepEqual(view.messages,history);
+      return Promise.resolve(new AIMessage(""));
+    });
+    return guide;
+  };
+  assert.match(prompt(batch()),/game_validate.*Keep every delivery gate.*game_quality.*game_workflow/);
+  assert.ok(prompt(batch(),false).includes(gameProductionModule.guide));
+  assert.ok(prompt(batch({id:"stale"})).includes(gameProductionModule.guide));
+  assert.equal(live.projects[0]!.ready,false);
 });
 
 test("matching report reads keep review focus and all quality blockers until the evidence or intent changes", () => {
@@ -1287,6 +1306,17 @@ test("review indexes manuals while retaining explicit refreshes and a complete c
     assert.equal(studioHistoryAfterBuild([create,snapshot(patch)],true,true)[0],create);
   assert.equal(studioHistoryAfterBuild([create,new HumanMessage("new"),recent],true,true)[0],create);
   assert.equal(studioHistoryAfterBuild([create,recent],true)[0],create);
+  const initial=msg("game_create",{...receipt,engine:"unity",authoringGuide});
+  const later=(patch:object={})=>snapshot({project:{...receipt,engine:"unity",revision:4,contentHash:"b".repeat(64),...patch}});
+  const last=later();
+  const focused=studioHistoryAfterBuild([studio,initial,last],true,false,true);
+  assert.equal(focused[2],last);
+  assert.match(JSON.parse(String(focused[1]!.content)).authoringGuide,/revision 4/);
+  assert.match(JSON.parse(String(focused[0]!.content)).capabilities.collectors[0].projectGuide,/rules/);
+  for (const other of [later({engine:"godot"}),later({id:"other"}),later({revision:1}),later({revision:2}),
+    later({engine:undefined}),snapshot({authoringGuide:"changed"})])
+    assert.equal(studioHistoryAfterBuild([initial,other],true,false,true)[0],initial);
+  assert.equal(studioHistoryAfterBuild([initial,new HumanMessage("next"),last],true,false,true)[0],initial);
 });
 
 test("Studio references only identical retained indexes within the same user turn", () => {
@@ -1365,6 +1395,21 @@ test("rebuild guidance follows a saved revision across pinned reads without gran
     [new ToolMessage({tool_call_id:"orphan",name:"game_read_file",content:"{}"})]]) {
     assert.equal(studioRebuildTurn([...turn,...other],proof),false);
   }
+  const document=fixtureGameDocument();
+  const hash=gameContentHash(document);
+  const binding={revision:4,contentHash:hash};
+  const snapshot={project:{id:"demo",...binding},revision:{projectId:"demo",...binding,document},
+    files:{cursor:document.files.length,total:document.files.length,hasMore:false},assetCount:document.assets.length};
+  const inspect=(patch:object={},args:object={})=>batch(["inspect","game_project",{projectId:"demo",...args},
+    {...snapshot,...patch}],["check","game_check_tests",{projectId:"demo",revision:4},
+    {...JSON.parse(String(recipe()[1]!.content)),sourceHash:hash}]);
+  const applied=[...change({contentHash:hash})];
+  const pinned=()=>({changes:[{...proof().changes[0]!,sourceHash:hash}],projects:[{...project,sourceHash:hash,ready:false,blockers:["pending"]}]});
+  assert.equal(studioRebuildTurn([...applied,...inspect()],pinned),true);
+  for(const invalid of [inspect({},{fileCursor:2}),inspect({},{projectId:"other"}),inspect({assetCount:100}),
+    inspect({project:{...snapshot.project,revision:3}}),inspect({files:{...snapshot.files,hasMore:true}}),
+    inspect({revision:{...snapshot.revision,document:{...document,title:"stale"}}}),inspect().slice(0,2)])
+    assert.equal(studioRebuildTurn([...applied,...invalid],pinned),false);
 });
 
 test("diagnosis keeps failed checks and follows only matching report and source reads", async () => {

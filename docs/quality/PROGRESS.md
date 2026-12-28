@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -36,8 +36,8 @@ identificam os ensaios históricos do protocolo v1.
 
 | Categoria | Prova exigida | Cobertura atual |
 |---|---|---|
-| 2D de vista lateral | Correr, saltar e aterrissar em desníveis e plataformas com controle do tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos mede voo livre e Pulso de Luz mede deslocamento em um eixo. B42 concluiu três pontes por teclado após recompilação externa. Faltam entrega autônoma, caminho alto final, placar em paisagem e aceite humano. |
-| 2D de vista superior | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | B40 permite terminar três ilhas com teclado e toque. Falta exigir a volta pelo mapa, melhorar a leitura dos controles e concluir a entrega autônoma. |
+| 2D de vista lateral | Correr, saltar e aterrissar em desníveis e plataformas com controle do tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos mede voo livre e Pulso de Luz mede deslocamento em um eixo. B50 concluiu as três pontes com medalhas por toque após build do agente. Faltam legibilidade, conclusão autônoma e aceite humano. |
+| 2D de vista superior | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | B51 permite terminar três ilhas por teclado e toque. Faltam exigir o retorno, evitar cortes após giro e concluir a validação autônoma. |
 | 3D | Profundidade real, câmera em perspectiva, colisões e controle legível nos três setores. | Arcos de Névoa tem evidências de campanha e lacunas de revisão e dificuldade. |
 | Híbrido | Demonstrar em uma partida uma troca jogável entre as três perspectivas. Reter progresso, controles, vida e itens e recuperar a partida após derrota. | B43 completou a entrega por teclado e toque simulado após build externo. Falta entrega autônoma, rever a profundidade da fase lateral e validar em aparelho físico. |
 
@@ -3399,3 +3399,148 @@ Respeitar os erros das tentativas registradas, incluindo os ajustes de entrada.
 Próxima etapa, medir transferência do diagnóstico para outro projeto e confirmar
 que a entrega chega ao usuário dentro da reserva inicial. Faltam as provas
 de vista superior, 3D e híbrida com entrega autônoma e revisão humana.
+
+## B51 · Quanto avançamos e por que a rodada parou?
+
+**73,3% de cobertura estimada.** Avançamos 13,3 pontos percentuais desde a B41.
+Os horários são de registro no Git em 28/12/2026, horário da Bahia. A primeira
+medição com esta régua é da 1h08. Sem uma nota comparável no início da noite,
+a diferença cobre apenas esse intervalo.
+
+| Registro | Game Design | Músicas e Vídeos | Code | Global | Evidência nova |
+|---|---:|---:|---:|---:|---|
+| 01h08 · B41 | 30% | 80% | 70% | 60% | Linha de base com as perspectivas corrigidas |
+| 02h15 · B42 | 40% | 80% | 70% | 63,3% | Campanha lateral após compilação externa |
+| 03h26 · B43 | 50% | 80% | 70% | 66,7% | Campanha híbrida parcial |
+| 05h06 · B45 | 50% | 80% | 70% | 66,7% | Player sob falha de arquivo |
+| 06h02 · B46 e B47 | 50% | 80% | 90% | 73,3% | Formulário protegido e nova tentativa de gravação |
+| 07h05 · B48 e B49 | 50% | 80% | 90% | 73,3% | Estante preservou operações nas duas abas. Saldo ainda perde dados |
+| 08h34 · B50 | 50% | 80% | 90% | 73,3% | Três medalhas em Brasa, rodada interrompida no diagnóstico |
+| B51 | 50% | 80% | 90% | 73,3% | O agente recompilou após investigar uma falha. A verificação externa ainda reprovou um cenário |
+
+A média dá o mesmo peso aos três ambientes. Cada um tem cinco marcos, com
+0, 10 ou 20 pontos por marco, conforme B41. Total 220/300. Faltam 50 pontos
+em jogos, 20 em mídia e 10 em Code. Cada metade de marco conquistada
+adiciona 3,33 pontos percentuais à média. A nota mede cobertura nos pedidos
+ensaiados. Sucesso em novos pedidos, prazo, aprovação humana e qualidade
+de publicação exigem evidências próprias.
+
+### O saldo de uso pertence à execução
+
+O ensaio recebeu um bloco autorizado de 520.000 unidades e até 40 chamadas.
+O medidor local inclui a entrada a cada chamada, inclusive contexto reenviado,
+e a saída de planejamento, execução e revisão. A entrada em cache, quando
+informada como parte da entrada, entra uma vez na respectiva chamada.
+O total informado pelo provedor substitui a reserva provisória. Não houve chamadas
+pendentes ou sem medição. A reserva recusada não foi debitada.
+
+| B51 | Resultado |
+|---|---:|
+| Chamadas feitas | 15/40 (37,5%) |
+| Entrada + saída | 253.020 + 14.513 = 267.533 (51,45%) |
+| Saldo do bloco | 252.467 (48,55%) e 25 chamadas |
+| Reserva para a próxima chamada | 267.845 |
+| Quanto excedia o saldo | 15.378 |
+
+Para admitir o pedido, o motor usa o tamanho em bytes UTF-8 da requisição
+serializada, após retirar espelhos comprovadamente duplicados, e soma a maior
+margem entre 65.536 e os limites explícitos de saída. O contador usa essa
+estimativa conservadora em unidades do orçamento. Bytes e tokens do provedor
+têm escalas diferentes. Na chamada 15, por exemplo, a reserva foi de 265.633,
+o consumo informado foi de 26.465 na entrada e 46 na saída. A chamada
+seguinte foi recusada localmente. O saldo indica o que ainda cabia naquela
+execução. A conta do provedor, os créditos financeiros, o contexto máximo
+do modelo e o limite de uso do Codex são medições distintas.
+
+Fontes em packages/agent-core/src/inference-request-size.ts,
+packages/contracts/src/inference-budget.ts e
+packages/agent-service/src/inference-budgets.ts. Valores conferidos na base de
+orçamento e no registro da recusa. Sem renovação ou novo envio ao provedor.
+
+### Farol das Marés em vista superior
+
+Na branch test/environment-product-quality, repetir o pedido top de
+[games-v3.json](games-v3.json) em perfil isolado, conferir a passagem de
+investigação a reparo, teste e conclusão. Base 21b178c, motor local 1.1.20,
+Deep, gpt-6.2-sol na execução e gpt-4.1-mini-2025-04-14 no planejamento e na
+avaliação. Uma geração real, 190,574 s. Mesmo texto da B40. O Codex reutilizou
+a entrega preservada B40 do mesmo pedido. A referência conhecia critérios de
+avaliação. Orçamentos e modelos não foram equiparados. Nenhum jogo foi alterado
+pelo avaliador. Comparar o resultado entregue, sem atribuir a diferença a um
+único componente.
+
+O Companion construiu a revisão 3, executou o coletor, leu os relatórios,
+o histórico de toque e os arquivos, corrigiu o estilo e acrescentou um
+cenário à receita. Conferiu o formato, consultou o projeto e compilou a
+revisão 4. A reserva interrompeu a execução antes da nova validação e da
+resposta. O observador executou a receita salva na compilação 4, fora da
+rodada, sem inferência e sem crédito de autonomia. Os manifestos conferem
+os hashes SHA-256 dos sete arquivos exportados em cada compilação.
+
+| Prova | Companion | Codex |
+|---|---|---|
+| Coleta do Studio | 5/6 na revisão 3 pelo agente. 6/7 na revisão 4 pelo observador. Falha na mesma etapa 17. | Referência externa fora do Studio |
+| Campanha, pausa e recomeço | Vitória por teclado e toque simulado, três vidas no fim, 1.400 pontos. Nova partida em zero | Vitória pelos dois controles com três vidas, 1.642 pontos. Nova partida em zero |
+| Escolha ruim e recuperação | Dano, derrota, recuperação de uma vida e reinício. Travei uma comporta na última ilha, desfiz e liberei a corrente. | Dano, derrota, nova tentativa, coleta da estrela e volta à torre em cada ilha |
+| Rota | Esperar evita o inimigo. A saída pelo cais permite terminar sem refazer o caminho até o farol. | Buscar a estrela e regressar dá um propósito à rota. A dica ainda pede o retorno na vitória. |
+| Tela pequena | Em 320 × 568 o som termina em 589,03. Em 568 × 320 após rotação a última linha passa do limite. | Controles visíveis nas seis aberturas. |
+| Desempenho do ensaio | p95 de intervalos de quadro até 16,8 ms | Até 16,8 ms |
+
+A pontuação das duas campanhas tem escalas diferentes. As rotas da prova
+incluem derrota, correções e reinício. Os totais de 77 e 179 comandos descrevem
+esses roteiros, sem medir duração ou dificuldade típica. Em cada entrega foram
+seis aberturas offline, perfis limpos, armazenamento bloqueado e som silenciado.
+Em 940 × 610 e 390 × 844 completei as campanhas. Em 320 × 568, 568 × 320,
+640 × 360 e 1.031 × 580 verifiquei início, pausa e retomada. As caixas de
+quatro direções, pausa e desfazer passaram nas 72 observações de geometria e
+centro clicável. A inspeção dos controles adicionais expôs o som cortado.
+O desempenho usa 48 intervalos por abertura. Ainda faltam avaliação humana,
+aparelhos físicos e evidência de diversão e qualidade de portal.
+
+O teste da rotação mostra por que o início em paisagem foi insuficiente.
+Após abrir a passagem, pausar em retrato, girar, retomar, desfazer e repetir a
+ação, o aviso ocupa outra linha. Os controles passaram do limite em 26,91 px
+na revisão 3 e 1,77 px na revisão 4. A medição independente repetiu a segunda
+altura imediatamente após a sequência e em duas leituras posteriores. Esperar
+mais manteve o corte. A primeira tentativa de medir a rotação comparou
+coordenadas com a largura de paisagem mesmo antes de girar. A versão final
+consulta o tamanho corrente. As tentativas anteriores também ajustaram os
+passos para atingir o cais e usar a opção de resgate na derrota pelo toque.
+
+### O que mudou no agente
+
+A orientação geral do executor pede reproduzir uma falha com as ações e
+transições originais e conferir a mesma condição com e sem histórico de uso.
+Na fase de produção, uma leitura integral do projeto e a checagem dos testes
+podem vir juntas depois de uma edição. O perfil confirma o conteúdo, os
+identificadores e a revisão salva antes de manter o foco na recompilação.
+Após a confirmação do artefato e de um coletor compatível, a entrega completa
+recebe instruções de teste com os critérios de qualidade e fluxo preservados.
+O histórico mantém uma cópia integral das instruções idênticas do adaptador,
+com referência à revisão posterior, no mesmo projeto, engine e turno.
+Permissões, receita, artefatos e critérios de conclusão permanecem verificáveis.
+Arquivos e regras dos exemplos ficam fora da lógica do agente.
+
+Reproduzi o histórico salvo em seis cortes com as duas versões do middleware,
+mesmas mensagens e evidência reconstruída a partir dos recibos e manifesto.
+O procedimento substitui o sistema hospedeiro por um texto constante e mede
+a diferença da requisição projetada. Após a conferência da edição a projeção
+passou de 116.075 a 95.644 unidades. Após a compilação passou de 118.345
+a 102.038. Os quatro primeiros cortes ficaram iguais. A diferença de 16.307
+na última etapa, aplicada à reserva observada de 267.845, indica 251.538,
+com margem de 929 se todo o resto fosse igual. É uma estimativa para uma
+chamada. Não demonstra que uma nova execução terminaria, que a correção
+visual passou ou que a nova instrução funcionou com um modelo real.
+
+A checagem de tipos, o build do motor e do cliente, 1.115 testes principais,
+42 testes do repositório, o roteamento local e o caso com coletor real isolado
+passaram. Cópia de desenvolvimento sem instalação, distribuição, mudança de
+provedor, assinatura, permissão, limite ou instalação no KidOS.
+
+**Reprodução.** No painel, consultar Farol51-origem.json, Farol51-contexto.json,
+Farol51e.json e Farol51-indice.json. Para repetir, usar uma cópia do painel
+e scripts/qualify-farol51.mjs com o diretório da cópia como primeiro argumento,
+Chrome e playwright-core resolvível. O roteiro grava imagens e diagnóstico.
+Conferir os resultados de cada campanha e os cortes em bounds e rotation.
+A próxima evidência para subir a nota deve comprovar uma volta de fato exigida,
+controles íntegros e fechamento pelo próprio agente.
