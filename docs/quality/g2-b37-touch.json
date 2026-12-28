@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "viewport": {"width":960,"height":540},
+  "scenarios": [
+    {"id":"direction","steps":[
+      {"action":"expect-visible","selector":"#go"},
+      {"action":"tap-element","selector":"#go"},
+      {"action":"expect-text","selector":"#score","value":"0"},
+      {"action":"hold-touch","selectors":["[data-dir=r]"],"ms":660},
+      {"action":"expect-text","selector":"#score","value":"0"},
+      {"action":"expect-text","selector":"#energy-text","value":"100%"}
+    ]},
+    {"id":"boost-direction","steps":[
+      {"action":"expect-visible","selector":"#go"},
+      {"action":"tap-element","selector":"#go"},
+      {"action":"expect-text","selector":"#score","value":"0"},
+      {"action":"hold-touch","selectors":["[data-dir=r]","#boost"],"ms":660},
+      {"action":"expect-text","selector":"#score","value":"100"},
+      {"action":"expect-text","selector":"#ribbons","value":"1 / 2"}
+    ]}
+  ]
+}

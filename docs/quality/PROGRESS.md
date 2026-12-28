@@ -2196,3 +2196,87 @@ assinatura, publicação ou alteração no Alien.
 **Regressão.** Tipos do desktop e engine, build e roteamento LiteLLM passaram.
 1.137 testes aprovados, sendo 1.094 principais, 42 do repositório e o teste
 de navegador reservado para execução separada.
+
+## B37 · Pulso de Luz e gestos sustentados no Studio
+
+**Objetivo e fonte.** Em `test/environment-product-quality`, base 8781c15,
+refazer do zero o pedido G1 de [cases-v1.json](cases-v1.json), comparar com
+a referência Codex existente e atacar falhas de diagnóstico no contrato,
+coletor e serviço do Studio. Aceite do produto exige campanha concluída
+por teclado e toque, derrota por inação, desafio, controles dentro da tela,
+relatório coerente e término do agente. Movimento em uma linha, renderização
+Phaser 2D. Sem alteração manual do produto. O ambiente Code e o de mídia
+mantêm os resultados anteriores.
+
+**Execução antes da mudança.** SDK Mac isolado, engine dev 1.1.20,
+Deep, gpt-6.2-sol, planejamento e avaliação gpt-4.1-mini-2025-04-14.
+Rodada `00f9ac8f-577f-436b-ac5d-668efa96c30b`, revisão 3, build
+`af18f0da-4695-4c1a-9eca-8eb0a0d1ef18`, validação
+`815ba0b0-3e21-4ae9-83a1-251483305893`. Falha após 261,48 s.
+14 chamadas, 252.622 tokens de entrada (209.192 em cache) e 11.869 de
+saída. Bloco único de 40 chamadas e 520.000 tokens. A reserva da chamada
+seguinte exigia 265.872 e havia 255.509. Não houve renovação.
+
+O jogo venceu. A receita do agente esperava 1.575 no passo 22 de
+`complete-route`, porém a sequência sem interrupção soma 100 + 125 + 150 +
+175 + 200 + 225 + 3 × 250 = 1.725 conforme a regra implementada. O pedido
+não fixava esse número. Passaram inicialização, console, inação, um movimento,
+toque com pausa e bônus tardio. O rastreamento só indicava divergência.
+O agente leu relatório, receita, fonte e rastreamento. A última leitura
+ainda não mostrava o número observado.
+
+**Prova externa em Chrome 159 offline.** Execute
+`node scripts/qualify-pulso.mjs DIRETORIO B37` e repita com `Codex`
+no diretório do painel. O verificador registra os resultados em
+`Pulso37-EDICAO.json` e capturas. A saída do processo informa erros
+de execução. Confira também a cobertura e as caixas com `fits: false`.
+Comparar decisões e controles, pois os sistemas de pontuação são diferentes.
+
+| Prova | Companion B37 | Referência Codex |
+|---|---|---|
+| Inação | derrota em 8,87 s | derrota em 9,39 s |
+| Sequência simples sem olhar o alvo | esquerda, direita, esquerda por etapa perde na segunda | alternar a direção a cada coleta vence |
+| Vitória por teclado | 11 movimentos em 24,09 s | 15 em 18,01 s |
+| Vitória por toque | 11 movimentos em 24,18 s | 15 em 18,40 s |
+| Reinício com R | zero | zero |
+| Menu, partida, pausa em cinco tamanhos | 14/15 | 15/15 |
+
+No Companion, o teste ativo escolheu o lado lendo o brilho dos cristais no
+canvas em nove ondas. Na referência foi suficiente observar o progresso das
+coletas. A pista do Companion destaca ameaças e recompensas com bom contraste.
+A referência dá mais profundidade à paisagem, mas permite o atalho observado.
+As estratégias são adaptadas aos controles de cada jogo e não esgotam os
+atalhos. O Companion melhorou em 1.031 × 580 frente à B20. Em 568 × 320,
+a base dos dois botões ultrapassa a tela em 17,14 px e a dica em 1,64 px.
+Também testados 320 × 568, 390 × 844 e 640 × 360. Sem erros de página.
+Ainda falta avaliar conforto em aparelho físico, curva de dificuldade,
+diversão e qualidade de portal com jogadores.
+
+**Melhoria e contraprova.** A prévia automática do agente inclui
+`textMismatch` quando há evidência curta, íntegra e vinculada de divergência
+no texto. Mantém os limites de leitura e não concede aprovação. A repetição
+sem inferência conferiu os seis arquivos de entrada por SHA-256, incluindo a
+receita original. Mesmo hash de fonte, outro hash de artefato recompilado.
+Validação `5b6a8ea5-083a-4a1f-9471-63b627ed3611`, novamente seis passes e
+uma falha. A projeção local do serviço sobre recibos reais mostrou passo 22,
+`#score`, esperado 1575 e observado 1725. Sem acesso à prévia não expôs
+esses campos. Falta testar correção autônoma e medir custo em nova geração.
+O guia agora inclui a tela baixa. Isso não corrigiu o CSS da entrega.
+
+**2D.** A nova ação declarativa `hold-touch` combina um ou dois contatos
+durante até dois segundos no Chromium isolado. Na cópia de Jardim dos Ventos
+da B25, o Codex trocou apenas a receita por [este controle](g2-b37-touch.json).
+No primeiro ensaio, a simulação preliminar de toque disparava erro de console.
+Passamos a verificar a possibilidade de clicar sem disparar o clique.
+Build `98ddab76-0607-45e8-9aef-a122e91d64a2`, quatro verificações passaram.
+Direção por 660 ms manteve zero e 100% de energia. Direção e impulso juntos
+deram 100 pontos e uma de duas fitas. A ação requer coletor atualizado.
+Receitas antigas continuam aceitas. A nova ação ainda precisa ser escolhida
+pelo agente em uma geração real. Sem nova avaliação 3D nesta rodada.
+
+**Regressão e entrega.** Tipos do engine e desktop, build e roteamento
+LiteLLM passaram. 1.139 testes aprovados, 1.096 principais, 42 do repositório
+e o caso de Chromium isolado executado à parte. O painel offline verificou
+148 referências locais, 20 imagens e 31 aberturas de produto com repetições,
+sem erros de página nem estouro horizontal em 390 e 1.130 px. Alteração local
+de fonte. Sem assinatura, instalação no Mac ou Alien, nem publicação.

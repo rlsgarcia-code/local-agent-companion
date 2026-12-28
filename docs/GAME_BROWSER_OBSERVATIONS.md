@@ -200,6 +200,22 @@ Imagens são capturadas pelo navegador e comparadas por pixels decodificados pel
 coletor, sem consultar um campo `ready`, FPS ou resultado fornecido pelo jogo.
 Capturas de referência precisam preceder a comparação no mesmo caso.
 
+Para manter um ou dois controles pressionados ao mesmo tempo, use
+`{"action":"hold-touch","selectors":["#right","#boost"],"ms":660}`.
+A duração inteira vai de 1 a 2.000 ms. O coletor exige alvos visíveis,
+inteiros na tela, com centros distintos. Faz uma verificação de clique
+sem clicar e confere se os centros continuam nas mesmas posições. O Chromium
+recebe início e fim de toque na página isolada. A receita não pode escolher
+métodos de protocolo ou executar código. Uma falha encerra o cenário.
+Verifique o efeito com uma asserção separada e compare com um único contato.
+O envio do gesto não comprova que o jogo respondeu ou que é confortável
+usar um dispositivo físico.
+
+Se `expect-text` falhar após observar um texto visível de até 160 caracteres,
+o último valor curto pode aparecer em `trace.json` como `observedText`.
+Valores mais longos são omitidos por inteiro. Isso registra uma amostra,
+sem substituir a expectativa nem alterar o resultado.
+
 `expect-visible` aceita `timeoutMs` inteiro de 1 a 45000 (padrão 2000).
 Use um seletor observável para aguardar o desfecho do jogo e depois teste
 qual estado surgiu. A espera termina assim que o alvo aparece e consome o

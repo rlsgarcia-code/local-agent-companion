@@ -337,6 +337,67 @@ test("a late visible outcome is observed and a subsequent missing outcome identi
   } finally { await f.close(); }
 });
 
+test("hold-touch bounds contact count and duration and rejects protocol parameters", () => {
+  const step = {action:"hold-touch",selectors:["#steer","#boost"],ms:400};
+  const parse = (overrides:object) => gameBrowserTestSuite.parse({schemaVersion:1,
+    scenarios:[{id:"control",steps:[{...step,...overrides}]}]});
+  assert.deepEqual(parse({}).scenarios[0]!.steps[0],step);
+  parse({ms:2000,selectors:["canvas"]});
+  for (const bad of [{ms:0},{ms:2001},{ms:0.1},{selectors:[]},{selectors:["a","b","c"]},
+    {selectors:[""]},{force:true},{method:"anything"},{touchPoints:[]},{x:1}])
+    assert.throws(() => parse(bad));
+});
+
+test("hold-touch sustains one or two independent contacts and rejects obscured, clipped and repeated targets", async t => {
+  const f = await fixture();
+  try {
+    if (!(await f.collector.probe!(reg)).available) { t.skip("Qualified Chromium browser unavailable"); return; }
+    const source = webFixture("phaser");
+    source.set("src/main.ts", source.get("src/main.ts")! + `
+      const display = document.createElement("output");
+      display.id = "contacts";
+      document.body.prepend(display);
+      const touches = new Set<number>();
+      let starts = 0, peak = 0, sustained = 0;
+      for (const [i,id] of ["steer","boost","clipped","covered","cover"].entries()) {
+        const b = document.createElement("button");
+        b.id=id;
+        b.style.cssText = "touch-action:none;position:fixed;z-index:10;width:80px;height:50px;top:50px;left:"+
+          (i===2?-20:i===0?80:i===1?200:320)+"px";
+        b.onpointerdown = e => {
+          if (e.pointerType !== "touch" || !e.isTrusted) return;
+          starts++;
+          touches.add(e.pointerId);
+          peak=Math.max(peak,touches.size);
+          setTimeout(()=>{sustained=Math.max(sustained,touches.size)},80);
+        };
+        b.onpointerup = e => {
+          touches.delete(e.pointerId);
+          display.textContent = [starts,peak,sustained,touches.size].join("/");
+        };
+        document.body.append(b);
+      }`);
+    const gesture = (...selectors:string[]) => ({action:"hold-touch",selectors,ms:300});
+    const check = (value:string) => ({action:"expect-text",selector:"#contacts",value});
+    source.set("data/playtests.json", JSON.stringify({schemaVersion:1,scenarios:[
+      {id:"pair",steps:[gesture("#steer","#boost"),check("2/2/2/0")]},
+      {id:"single",steps:[gesture("#steer"),check("1/1/1/0")]},
+      {id:"clipped",steps:[gesture("#clipped")]},
+      {id:"same",steps:[gesture("#steer","button#steer")]},
+      {id:"blocked",steps:[gesture("#steer","#covered")]},
+    ]}));
+    const {job}=await build(f,source);
+    const validation=await f.client.startGameValidation("hold",job.id,f.collector.id);
+    assert.equal((await settled(f.client,validation.id)).state,"completed");
+    const reports=(await f.client.getGameReports(job.id)).slice(1);
+    assert.equal(reports.length,5);
+    for (const [i,r] of reports.entries()) {
+      assert.equal(r.checks[0]!.status,i<2?"passed":"failed",r.checks[0]!.detail);
+      assert.deepEqual(r.environment.input,i<2?["touch"]:[]);
+    }
+  } finally {await f.close();}
+});
+
 test("collector targets actual controls after resize and refuses ambiguous selectors", async (t) => {
   const f = await fixture();
   try {
@@ -403,6 +464,15 @@ test("collector targets actual controls after resize and refuses ambiguous selec
     const trace = JSON.parse((await f.client.downloadGameReportFile(overlap.id, "trace.json")).toString());
     assert.match(trace.trace.at(-1).detail, /overlap by 1 x 20 CSS pixels/);
     const hidden = (await f.client.getGameReports(job.id))[4]!;
+    const observation=await f.service["gameAgent"].observeSubmission(reg,"game_validate",
+      {...validation,state:"queued"},undefined,undefined,true);
+    const result=JSON.parse(JSON.stringify(observation));
+    assert.deepEqual(result.reports[4].textMismatch,{step:2,selector:"#status",match:"contains",
+      expected:"Victory",lastVisible:"Playing"});
+    assert.equal(result.reports[5].textMismatch,undefined);
+    assert.doesNotMatch(JSON.stringify(result),/passedSteps/);
+    assert.doesNotMatch(JSON.stringify(await f.service["gameAgent"].observeSubmission(reg,"game_validate",
+      {...validation,state:"queued"})),/textMismatch/);
     assert.equal(hidden.checks[0]!.status, "failed");
     assert.deepEqual(hidden.environment.input, []);
     assert.deepEqual(overlap.environment.input, []);

@@ -391,6 +391,26 @@ test("step previews require an exact passed trace and stay bounded without chang
       bytes=Buffer.from(JSON.stringify(value));file.size=bytes.length;file.sha256=digest();
       assert.equal(view().passedSteps,undefined);
     }
+    const mismatch = {...step,status:"failed",action:{action:"expect-text",selector:"#counter",match:"exact",value:"5"},
+      detail:"mismatch",observedText:"6"};
+    const useTrace = (data:unknown) => {
+      bytes=Buffer.from(JSON.stringify(data));file.size=bytes.length;file.sha256=digest();
+    };
+    useTrace({...trace,trace:[mismatch]});
+    assert.equal(view().textMismatch,undefined,"passed report contradicts the trace");
+    Object.assign(report.checks[0]!,{status:"failed"});
+    assert.equal(view(false).textMismatch,undefined);
+    assert.deepEqual(view().textMismatch,{step:1,selector:"#counter",match:"exact",expected:"5",lastVisible:"6"});
+    assert.equal(view().passedSteps,undefined);
+    file.sha256="0".repeat(64);
+    assert.equal(view().textMismatch,undefined);
+    for(const observedText of [undefined,"5","x".repeat(161)]) {
+      useTrace({...trace,trace:[{...mismatch,observedText}]});
+      assert.equal(view().textMismatch,undefined);
+    }
+    useTrace({...trace,trace:[{...mismatch,observedText:"token=private"}]});
+    assert.doesNotMatch(JSON.stringify(view()),/private/);
+    Object.assign(report.checks[0]!,{status:"passed"});
     const large = {action:"expect-text",selector:"#value",value:"x".repeat(1000),match:"exact"};
     bytes=Buffer.from(JSON.stringify({...trace,trace:Array.from({length:15},()=>({...step,action:large}))}));
     file.size=bytes.length;file.sha256=digest();report.metrics.observedSteps=15;

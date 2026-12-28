@@ -1,4 +1,4 @@
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 import playwrightPackage from "playwright-core/package.json";
 import { GAME_BROWSER_COLLECTION_MS, checkGameBrowserRecipe, gameBrowserRecipeSizeCheck, gameBrowserRecipeFailureMessage, type GameBrowserTestSuite } from "../../contracts/src/game-browser-tests";
 import type { GameArtifact, GameObservation } from "../../contracts/src/game-production";
@@ -9,7 +9,7 @@ import { serveArtifactResources } from "./resources";
 import { openGameArtifactPage as openCase } from "./isolation";
 export type CollectionAccess = { job: { id: string; testSuite?: string }; artifact: GameArtifact;
   designScenarios: { id: string; category: string }[]; signal: AbortSignal; readFile(path: string): Promise<Uint8Array> };
-type Trace = { action: unknown; status: "passed" | "failed"; elapsedMs: number; detail?: string; changedRatio?: number };
+type Trace = { observedText?: string; action: unknown; status: "passed" | "failed"; elapsedMs: number; detail?: string; changedRatio?: number };
 const detail = (error: unknown) => {
   const message = error instanceof Error ? error.message : "Browser observation failed";
   // Playwright prints a long fixed command before browser stderr. Keep the
@@ -81,6 +81,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
       try {
         for (const [stepIndex, step] of scenario.steps.entries()) {
           signal.throwIfAborted(); const started = Date.now();
+          let observedText: string | undefined;
           try {
             let changedRatio: number | undefined;
             if (step.action === "press") await opened.page.keyboard.press(step.key);
@@ -94,6 +95,7 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
               if (step.action === "tap-element") await control.tap({ timeout: 2000 });
               else await control.click({ timeout: 2000 });
             }
+            else if (step.action === "hold-touch") await holdTouch(opened.page, step.selectors, step.ms, signal);
             else if (step.action === "wait") await delay(step.ms, signal);
             else if (step.action === "resize") await opened.page.setViewportSize({ width: step.width, height: step.height });
             else if (step.action === "reload") await opened.page.reload({ waitUntil: "load", timeout: 5000 });
@@ -128,9 +130,13 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
               for (let i = 0; i < 20; i++) {
                 if (await locator.isVisible()) {
                   const text = await locator.innerText({ timeout: 2000 });
-                  if ((step.match === "exact" ? text === step.value : text.includes(step.value)) && await locator.isVisible()) {
-                    found = true;
-                    break;
+                  if (await locator.isVisible()) {
+                    // Keep only complete, short visible values. A preview is never a new assertion.
+                    observedText = text.length <= 160 ? text : undefined;
+                    if (step.match === "exact" ? text === step.value : text.includes(step.value)) {
+                      found = true;
+                      break;
+                    }
                   }
                 }
                 await delay(100, signal);
@@ -149,9 +155,10 @@ export async function collect(access: CollectionAccess, qualified: QualifiedBrow
             // Only completed dispatches are evidence of an input modality.
             if (step.action === "press" || step.action === "key-down" || step.action === "key-up") inputs.add("keyboard");
             if (step.action === "click" || step.action === "click-element") inputs.add("pointer");
-            if (step.action === "tap" || step.action === "tap-element") inputs.add("touch");
+            if (step.action === "tap" || step.action === "tap-element" || step.action === "hold-touch") inputs.add("touch");
             trace.push({ action: step, status: "passed", elapsedMs: Date.now() - started, ...(changedRatio === undefined ? {} : { changedRatio }) });
-          } catch (error) { passed = false; failedStep = stepIndex; trace.push({ action: step, status: "failed", elapsedMs: Date.now() - started, detail: detail(error) }); break; }
+          } catch (error) { passed = false; failedStep = stepIndex; trace.push({ action: step, status: "failed", elapsedMs: Date.now() - started, detail: detail(error),
+            ...(observedText !== undefined ? {observedText} : {}) }); break; }
         }
       } finally {try{for(const key of held)await opened.page.keyboard.up(key).catch(()=>{});}finally{await opened.context.close();} }
       passed &&= errors.length === beforeErrors;
@@ -194,4 +201,40 @@ async function delay(ms: number, signal: AbortSignal) {
     const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, ms);
     signal.addEventListener("abort", aborted, { once: true });
   });
+}
+
+// Chromium's tap releases immediately. Use a fixed, page-local gesture for sustained
+// controls. No protocol methods, coordinates or code come from the game recipe.
+async function holdTouch(page: Page, selectors: string[], ms: number, signal: AbortSignal) {
+  const viewport = page.viewportSize()!;
+  const controls = selectors.map(selector => page.locator(`css=${selector}`));
+  const points: {x:number; y:number; id:number}[] = [];
+  for (const [index, control] of controls.entries()) {
+    await control.waitFor({state:"visible", timeout:2000});
+    const rect = await control.boundingBox({timeout:2000});
+    if (!rect || rect.x < 0 || rect.y < 0 || rect.x + rect.width > viewport.width || rect.y + rect.height > viewport.height)
+      throw new Error("Touch target outside viewport.");
+    const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+    if (points.some(p => Math.hypot(p.x-x,p.y-y) < 1)) throw new Error("Touch targets must have distinct centers.");
+    // Trial checks actionability without tapping. Recheck both centers before dispatch:
+    // even a trial on another element can move the layout.
+    await control.click({trial:true,timeout:2000});
+    points.push({x,y,id:index+1});
+  }
+  for (const [index,control] of controls.entries()) {
+    const rect = await control.boundingBox({timeout:2000});
+    const point = points[index]!;
+    if (!rect || rect.x + rect.width/2 !== point.x || rect.y + rect.height/2 !== point.y)
+      throw new Error("Touch target moved before dispatch.");
+  }
+  const session = await page.context().newCDPSession(page);
+  try {
+    signal.throwIfAborted();
+    await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points});
+    await delay(ms,signal);
+    await session.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  } finally {
+    // A failed step ends the scenario and closes its isolated context.
+    await session.detach().catch(() => {});
+  }
 }
