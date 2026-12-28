@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -3240,3 +3240,162 @@ pertencem ao ensaio. Nenhum caso de teste, nome de produto, operação do caso
 ou tecnologia de armazenamento foi usado para direcionar o comportamento do
 agente. A próxima qualificação deve medir encerramento com outro objetivo,
 sem reabrir nem renovar a geração aqui encerrada.
+
+## B50 · Três pontes, um aviso que desaparece e uma entrega interrompida
+
+**Avanço estimado em 73,3%.** Game Design 50%, Code 90% e Músicas e Vídeos
+80%. Mantenho os quinze marcos de B41. O jogo lateral alcançou as três medalhas
+e ganhou uma compilação autônoma. A entrega lateral ainda vale 10/20.
+O agente parou com uma reprovação antes de corrigir, repetir a verificação e
+entregar o relato solicitado. A estimativa mede a cobertura observada nos casos. A aprovação automática do cenário e a
+confirmação humana do jogo completo continuam pendentes.
+
+### O que o agente entregou sozinho
+
+Brasa no Viaduto, mesmo pedido side de [games-v3.json](games-v3.json), engine
+de desenvolvimento 1.1.20, base 5983b92, modelo gpt-6.2-sol em Deep, planejamento
+e avaliação configurados com gpt-4.1-mini-2025-04-14. Perfil novo e pasta vazia.
+Rodada d361383a-edb4-4e1e-8e07-a7efc4ae0d94. Duração 214,277 s. O agente criou
+a revisão 3, compilou, validou e consultou o arquivo, o relatório, o andamento e
+o registro da falha. O resultado da execução foi **falha**. Preservei o artefato
+exato que o Studio já havia construído. Exportei os sete arquivos e conferi os
+hashes via SDK. A execução externa usou esse mesmo jogo, inclusive a receita
+original. O build externo que foi necessário na B42 ficou fora desta medição.
+
+| Evidência do Studio | B50 |
+|---|---|
+| Abertura e console | Ambos aprovados |
+| Menu e pausa, inatividade, derrota com nova tentativa, travessia das três fases | Quatro cenários aprovados |
+| Controles e layout por toque | Falha na etapa 9 de 24. O coletor parou antes das 15 ações restantes. |
+| Entrega autônoma | Interrompida antes da resposta ao usuário. Publicação, aceite de diversão e teste físico seguem em aberto. |
+
+### O mesmo pedido jogado de duas formas
+
+Referência original do Codex preservada da B42. As duas versões foram abertas
+offline no Chrome 159.0.8154.113, com áudio silenciado, entradas de teclado e
+toque pelo navegador. A mesma meta orientou os dois percursos. O touch simula contatos em telas
+CSS, com emulação de viewport móvel em retrato. Não houve escrita no estado do jogo. Controles,
+tempos e escalas de pontos variam. O Codex já conhecia o pedido e a solução da
+B42 quando escreveu sua referência. A B50 veio depois da referência. Os modelos,
+tentativas e custos dos dois lados não foram equiparados. Roteiros externos
+usam o DOM, placar, eventos e capturas com entradas reais. Tempos foram ajustados.
+Incluí tentativas malsucedidas no painel. O resultado demonstra uma rota possível.
+
+| Verificação externa | Companion · B50 | Codex · B42 reaberto |
+|---|---|---|
+| Teclado em 1.031 × 580 | Três pontes, 1.800 pontos e 3/3 vidas | Três pontes, 1.850 pontos e 2/3 vidas |
+| Toque em 844 × 390 e 360 × 740 | Vitória nos dois formatos, 1.800 pontos e três vidas em cada | Vitória nos dois formatos, 1.850 pontos e duas vidas em cada |
+| Risco e recompensa | Campanha separada pelas três rotas altas com 950, 1.850 e 2.750 pontos acumulados. Tela final com 3/3 medalhas e três vidas | Atingiu as rotas altas e perdeu uma vida na última ponte. Dois conjuntos completos de bônus no percurso observado |
+| Pausa, retomada, correr e saltar, reinício | 4/4 larguras, de 320 a 1.031 px | 4/4 nas mesmas larguras |
+| Derrota e nova tentativa por toque | Chama esgotada. Nova tentativa com as três cargas | Corações esgotados. Nova tentativa com três corações |
+| Controles e placar | As oito caixas medidas couberam em quatro tamanhos | Mesma verificação em quatro tamanhos |
+
+Na primeira rota alta o Companion passou de 600 a 900 ou 950 pontos, conforme
+a coleta das fagulhas. Repetir os comandos sem esperar o obstáculo custou as
+três vidas na ponte 2. A terceira ponte exigiu acertar a parada antes de retomar
+a corrida. Uma tentativa terminou com 2.200 pontos e zero vidas antes do acerto.
+Ao enviar o fim de toque ao Chrome com o dedo que deveria permanecer, o navegador
+soltou o controle de direção nos dois jogos. Repeti soltando os dois dedos
+e retomando a corrida. O ensaio da campanha por toque usa essa segunda sequência.
+
+**Comparação visual e de controle.** Em B42 a última plataforma alta era
+difícil de alcançar e o som cobria o placar em 568 × 320. Na B50 a recompensa
+foi alcançada nas três fases e o placar ficou livre. As telas de 568 × 320 mostram
+o aviso sobre a parte inferior da cena do Companion, com pouco espaço para
+avistar o chão à frente. O Codex reservou a faixa dos botões para a dica, mas
+manteve o alerta de dano depois da vitória. O Companion mostra a recompensa
+específica da rota alta no fim da campanha e oferece uma passagem direta
+pelas molas. A referência exige frear, saltar e evitar espinhos mesmo no percurso
+escolhido para terminar. O movimento cria desafios diferentes. Falta observar
+pessoas jogando sem roteiro, inclusive em telefone físico, e avaliar diversão,
+acabamento, comunicação das rotas e dificuldade.
+
+### Quando uma observação passageira vira uma reprovação
+
+O teste salvo segura a direção por 540 ms, depois direção e salto por 1.060 ms.
+Espera o aviso de marco após soltar os controles. O relatório mostra o aviso de
+50 pontos. Repeti externamente as ações três vezes em 360 × 740 e registrei as
+mudanças públicas de texto com MutationObserver. Nas três, a mensagem sobre
+o marco apareceu durante a ação e foi substituída pela de recompensa após
+67, 100 e 101 ms. O texto esperado já tinha desaparecido no início e no fim da espera.
+Consultar o estado antes de uma próxima ação ou verificar o efeito persistente
+permite demonstrar a etapa sem exigir que um aviso provisório persista.
+Dez medições de caixas e as demais expectativas de texto passaram em cada
+reprodução, prosseguindo externamente depois da divergência. A coleta oficial
+continua reprovada. A duração real da mensagem também dificulta a leitura.
+
+Para verificar o efeito, em três partidas repeti o movimento, voltei ao vão,
+perdi uma vida e segui à direita sem saltar de novo. Todas acenderam a primeira
+ponte com 600 pontos e duas vidas. Isso demonstra recuperação no marco. Faltam
+uma comunicação legível e uma verificação que observe a hora certa e a retomada.
+A regra de teste deve distinguir o evento que aconteceu durante uma ação do
+estado que o usuário ainda precisa ver depois dela.
+
+### Por que o agente parou e o que foi corrigido
+
+A última solicitação foi recusada antes de chamar o provedor. Das 40 chamadas
+autorizadas, 13 consumiram 243.585 unidades (229.533 de entrada e 14.052 de
+saída). A próxima exigia reserva de 279.863, acima das 276.415 restantes.
+Faltaram 3.448 unidades para a admissão. Bloco original de 520.000, com zero
+chamadas pendentes ou sem medição. A autorização terminou com a rodada.
+
+Na base testada, o diagnóstico compacto estava ativo após a validação falha.
+A leitura do andamento na mesma leva que fonte e relatório desativou essa
+orientação. O manual longo voltou mesmo com a mesma revisão. O índice de
+capacidades também apareceu duplicado porque uma consulta ocorreu antes de
+vincular o projeto e a outra depois. A leitura da evidência textual não reativou
+o diagnóstico. O último resultado do modelo solicitou essa evidência.
+
+Em packages/agent-core/src/game-production-profile.ts a fase de diagnóstico
+acompanha uma consulta somente de leitura quando argumentos, projeto, versão,
+hash e vínculo do fluxo correspondem à coleta reprovada. Mantém os arquivos,
+os bloqueios, as falhas e as exigências de revisão, respeitando recusas. Uma
+leitura avulsa não autoriza entrega. Catálogos idênticos são referenciados uma
+vez por turno depois do build. Cada consulta conserva seu projeto de origem,
+inclusive nulo, e o último índice completo da visualização. Ferramentas,
+aprovações, cobrança, dados persistidos e resultados de validação mantêm seus
+contratos. Nenhum código de produto muda o jogo ou a regra de teste.
+
+Em packages/agent-core/src/desktop-runtime.ts todos os executores recebem a
+mesma orientação sobre observações transitórias, estado exigido, ordem de eventos
+e menor lacuna de prova. Uma verificação que falhou precisa de evidência
+independente. A lógica independe de nome, texto do aviso, duração, placar ou
+trajetória. A integração do Studio permanece no perfil próprio do agente.
+Testes em test/engine-game-agent.test.ts e test/workspace-usability.test.ts.
+
+**Reprodução local sem inferência.** Reconstruí o estado de falha pelos recibos
+da revisão, relatório, build e coleta, com 29 mensagens. As duas projeções
+usaram o mesmo conjunto de ferramentas, a orientação do perfil e um cabeçalho
+mínimo. A diferença de tamanho na projeção final foi de 22.843 bytes,
+de 131.558 para 108.715. Em duas respostas de catálogo mudou a forma de
+apresentar a referência. O comparador conferiu os demais conteúdos, IDs das chamadas e
+instantâneos dos projetos. Aplicada à reserva original e mantendo fixas as demais parcelas,
+a projeção passa a 257.020, com margem estimada de 19.395. O pedido
+completo ainda depende dos demais componentes, do catálogo ativo e da nova
+instrução geral. A medição simula a admissão da próxima chamada, sem provar que o modelo terminaria
+o reparo. O mesmo comparativo nos últimos registros de B42 e B43 preservou
+121.022 e 99.503 bytes. A nova orientação precisa de avaliação independente
+em novos pedidos. Nenhum orçamento foi renovado.
+
+**Aceite técnico.** Worktree e branch do cabeçalho. Tipos, build, roteamento
+local LiteLLM, 1.115 testes principais, 42 de repositório e um coletor com
+navegador descartável aprovado separadamente (o único omitido no modo normal).
+Zero falhas. A versão testada está em desenvolvimento. Distribuição assinada,
+instalação e aceite da suíte permanecem pendentes.
+
+**Reprodução.** No painel local, abrir Brasa50-geracao.json para o pedido e
+os hashes, Brasa50-contexto.json para as projeções, Brasa50-ensaios.json para
+a comparação e a pasta de relatórios indicada por reportDir. O painel guarda
+cópias de jogo, a receita original e roteiros. Para repetir em uma cópia,
+com Chrome e playwright-core, definir O para a raiz das evidências, Q para o
+diretório temporário e NODE_PATH para node_modules. Copiar Companion/Brasa-B50
+para Q/lab50/Companion/ e iniciar os .cjs de Brasa50-roteiros via Node.
+b50key.cjs recebe ref para o Codex. extra50d.cjs tem como alvo as duas
+rotas diretas e depois fez uma tentativa alta adicional que falhou. extra50e.cjs
+e bonus50d.cjs delimitam outras trajetórias. portrait50.cjs exercita o retrato.
+observe50.cjs e return50.cjs observam a sequência e o retorno, respectivamente.
+Os roteiros publicados foram renomeados somente na pasta de evidências. Os resultados externos ficam em Q/lab50.
+Respeitar os erros das tentativas registradas, incluindo os ajustes de entrada.
+Próxima etapa, medir transferência do diagnóstico para outro projeto e confirmar
+que a entrega chega ao usuário dentro da reserva inicial. Faltam as provas
+de vista superior, 3D e híbrida com entrega autônoma e revisão humana.

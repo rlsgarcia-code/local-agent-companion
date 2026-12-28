@@ -547,6 +547,8 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
         delta: () => {}, step: () => {}, reset: () => {} },
     });
     assert.equal(launchPrompts, decline ? 1 : 0);
+    assert.ok(executor.instructions.some(text => text.includes("transient event") &&
+      text.includes("required state at the time of the check") && text.includes("Keep the failed result")));
     assert.equal(executor.instructions.filter(text => text.includes("Coverage and freshness still require independent review")).length, verified ? 1 : 0);
     assert.equal(executor.instructions.some(text => text.includes("Reading more source cannot substitute")), decline);
     assert.ok(executor.instructions.some(text => text.includes("Test immediate reopening") &&

@@ -1305,7 +1305,22 @@ test("Studio references only identical retained indexes within the same user tur
   assert.equal(JSON.stringify(a),original);
   assert.equal(studioHistoryAfterBuild([a,b])[0],a);
   assert.equal(studioHistoryAfterBuild([a,new HumanMessage("next"),b,build])[0],a);
-  for(const patch of [{project:{id:"other"}},{capabilities:{}},{ok:false},{error:true},{denied:true}])
+  const project={id:"first",title:"One",engine:"phaser",dimension:"2d",revision:3,
+    contentHash:"a".repeat(64),createdAt:1,updatedAt:5};
+  const linked=studio("linked",{project});
+  const other=studio("different",{project:{...project,id:"second",revision:4,contentHash:"b".repeat(64)}});
+  const condensed=studioHistoryAfterBuild([a,linked,other,build]);
+  for(const [i,expected] of [null,project].entries()){
+    const result=JSON.parse(String(condensed[i]?.content));
+    assert.equal(result.sameStudioIndexAs,"different");
+    assert.deepEqual(result.project,expected);
+    assert.equal(result.capabilities,undefined);
+  }
+  assert.equal(condensed[2],other);
+  assert.deepEqual(JSON.parse(String(linked.content)).capabilities,value.capabilities);
+  assert.equal(studioHistoryAfterBuild([a,linked,build,other])[3],other);
+  for(const patch of [{project:{id:"other"}},{project:{...project,unexpected:true}},
+    {module:{...value.module,version:2}},{note:"new warning"},{capabilities:{}},{ok:false},{error:true},{denied:true}])
     assert.equal(studioHistoryAfterBuild([a,studio("latest",patch),build])[0],a);
 });
 
@@ -1380,6 +1395,20 @@ test("diagnosis keeps failed checks and follows only matching report and source 
   const messages=[...observed(),...reads(),...full(3,"á"),...trace()];
   const snapshot=JSON.stringify(messages);
   assert.equal(studioDiagnosisTurn(messages,evidence),true);
+  const workflow={...project,workflow:{id:"process",version:4,projectId:project.projectId},blockers:["pending"]};
+  const status=(patch:object={},input:object={})=>batch(["stage","game_workflow",{projectId:"demo",...input},{...workflow,...patch}]);
+  const together=batch(["stage","game_workflow",{projectId:"demo"},workflow],
+    ["log","game_read_report_file",{reportId:"report",path:"log.json"},
+      {kind:"text-evidence",file:{path:"log.json"},report}]);
+  assert.equal(studioDiagnosisTurn([...messages,...status()],evidence),true);
+  assert.equal(studioDiagnosisTurn([...observed(),...together,...reads()],evidence),true);
+  assert.equal(studioReportTurn([...observed(),...together],evidence),false);
+  assert.equal(studioDiagnosisTurn(status(),evidence),false);
+  assert.equal(studioDiagnosisTurn([...messages,...status()],()=>({...evidence(),approvalWasDenied:true})),false);
+  for(const stale of [status({revision:2}),status({projectId:"other"}),status({sourceHash:"b".repeat(64)}),
+    status({workflow:null}),status({workflow:{...workflow.workflow,projectId:"other"}}),
+    status({denied:true}),status({}, {projectId:"other"}),status({}, {limit:0}),together.slice(0,2)])
+    assert.equal(studioDiagnosisTurn([...messages,...stale,...trace()],evidence),false);
   assert.equal(studioDiagnosisTurn(batch(["poll","game_job",{id:"job"},job]),evidence),true);
   assert.equal(studioReportTurn(observed(),evidence),false);
   assert.equal(studioDiagnosisTurn(messages,()=>({...evidence(),approvalWasDenied:true})),false);
