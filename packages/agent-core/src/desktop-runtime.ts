@@ -3,6 +3,7 @@ import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
 import {libraryAccess,intrinsicResults,libraryGuide,environmentGroups,environmentRoles} from "./environment-profiles";
 import { contentHash } from "../../contracts/src/identity";
+import type { WorkspaceMemoryRange } from "../../contracts/src/workspace-memory";
 import { createWorkspaceMemoryTool, fileReadingQuestionMessages, projectMemoryCandidate,
   readingQuestionSchema, type FileReadingPlanner, type WorkspaceMemoryPort } from "./workspace-memory";
 import { type HomePort, homeQuery, mediaTools, mediaRead, type MediaTool } from "../../contracts/src/home";
@@ -166,7 +167,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     workspaceMemory?: WorkspaceMemoryPort;
     workMemory?: WorkMemoryPort;
     home?: HomePort;
-    sourceForCall?: (call: string, text: string) => string | undefined;
+    sourceForCall?: SourceForCall;
     runId?: string;
     restoreReport?: DesktopReport;
     saveReport?: (report: DesktopReport) => void;
@@ -1384,7 +1385,12 @@ function projectWorkspaceWrite(message: AIMessage, result: BaseMessage | undefin
     response_metadata:message.response_metadata, usage_metadata:message.usage_metadata });
 }
 
-export function compactSourceMessages(messages: BaseMessage[], sourceForCall: (call: string, text: string) => string | undefined, canRead = false) {
+// Show the saved window even when the body moves out of working context.
+// The range describes this past call only. Currentness is checked on recall.
+type SourceForCall = (call: string, text: string) =>
+  string | { id: string; range?: WorkspaceMemoryRange } | undefined;
+
+export function compactSourceMessages(messages: BaseMessage[], sourceForCall: SourceForCall, canRead = false) {
   return messages.map((message, index) => {
     if (index >= messages.length - 6) return message;
     if (canRead && message instanceof AIMessage) return projectWorkspaceWrite(message, messages[index+1]);
@@ -1394,10 +1400,11 @@ export function compactSourceMessages(messages: BaseMessage[], sourceForCall: (c
       body.length === 1 && body[0]?.type === "text" &&
       Object.keys(body[0]).every(k => k === "text" || k === "type") ? body[0].text : undefined;
     if (typeof text !== "string" || text.length < 1600) return message;
-    const id = sourceForCall(message.tool_call_id, text);
-    if (!id) return message;
+    const source = sourceForCall(message.tool_call_id, text);
+    if (!source) return message;
+    const { id, range } = typeof source === "string" ? { id: source, range: undefined } : source;
     return new ToolMessage({ id: message.id, name: message.name, tool_call_id: message.tool_call_id,
-      content: JSON.stringify({ historicalExcerpt: text.slice(0, 400),
+      content: JSON.stringify({ historicalExcerpt: text.slice(0, 400), ...(range ? { historicalRange: range } : {}),
         recover: { tool: "recall_workspace_context", id, view: "source" } }) });
   });
 }

@@ -2,7 +2,7 @@ import {environmentCapability} from "../../contracts/src/desktop";
 import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingPlanner } from "../../agent-core/src/workspace-memory";
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
 import { withStrictStructuredOutput } from "../../agent-core/src/structured-output";
-import { WorkspaceMemory } from "./workspace-memory";
+import { deepReadingRange, WorkspaceMemory } from "./workspace-memory";
 import { ResourceScheduler, dispatchHost } from "./resource-scheduler";
 import { desktopResource } from "./desktop-resources";
 import { desktopReport } from "../../contracts/src/desktop";
@@ -1678,7 +1678,8 @@ export class AgentService {
             sourceForCall: (call, text) => {
               const id = sourceReferences.get(call);
               const entry = id ? this.workspaceMemory.get(reg, id) : null;
-              return entry && !entry.truncated && entry.excerpt === text ? id : undefined;
+              return entry && !entry.truncated && entry.excerpt === text
+                ? { id: entry.id, range: entry.range } : undefined;
             },
             workMemory: {
             overview: () => this.workMemory.overview(reg, { limit: 8 }),
@@ -1733,7 +1734,7 @@ export class AgentService {
                 if (spec.spec.capabilityProfile !== "game-production") throw new AgentError(errors.forbidden,"Inactive production profile.");
                 return perform();
               }
-              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; readingQuestion?: unknown; start?: unknown; offset?: unknown };
+              const input = args as { filePath?: unknown; file_path?: unknown; path?: unknown; query?: unknown; readingQuestion?: unknown; start?: unknown; offset?: unknown; limit?: unknown };
               const deep = spec.spec.agentRuntime === "deep";
               const deepPath = input?.file_path ?? input?.path;
               const requested = tool === "read_file" && reg.workspace
@@ -1810,8 +1811,10 @@ export class AgentService {
                 const offset = deep ? input.offset : input.start;
                 const unit = deep ? "linhas" : "UTF-16";
                 const version = this.store.receipt(reg, fileVersionKey)?.value;
-                const range = reply?.artifact?.unit === "utf16" ? reply.artifact : typeof offset === "number"
-                  ? { start: offset, end: null, total: null, unit: deep ? "lines" as const : "utf16" as const } : undefined;
+                const observedRange = deep ? deepReadingRange(reply?.content, offset, input?.limit)
+                  : reply?.artifact?.unit === "utf16" ? reply.artifact : undefined;
+                const range = observedRange ?? (typeof offset === "number"
+                  ? { start: offset, end: null, total: null, unit: deep ? "lines" as const : "utf16" as const } : undefined);
                 const memoryId = recordMemory(id, { kind: "file", path: relative, question, source: tool, excerpt: text,
                   ...(readingQuestion ? { sourceQuestion: readingQuestion } : {}),
                   ...(typeof version === "string" ? { fileVersion: version } : {}),

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { isToolMessage } from "@langchain/core/messages";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { AgentService } from "../packages/agent-service/src/service";
 import { Store } from "../packages/agent-service/src/store";
-import { WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
-import { queueFileMemoryAnalysis, createWorkspaceMemoryTool } from "../packages/agent-core/src/workspace-memory";
+import { deepReadingRange, WorkspaceMemory } from "../packages/agent-service/src/workspace-memory";
+import { queueFileMemoryAnalysis, createWorkspaceMemoryTool, projectMemoryCandidate } from "../packages/agent-core/src/workspace-memory";
 import type { WorkspaceMemoryPage } from "../packages/contracts/src/workspace-memory";
 import { readableFileVersion } from "../packages/adapter-workspace/src/workspace";
 import type { Registration } from "../packages/contracts/src/index";
@@ -195,4 +196,89 @@ test("relevant memory beats recency, reuses exact answers, and distinguishes a c
     store.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("Deep read receipts expose the SDK's delivered line window to the next agent and exact recall", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "read-window-"));
+  const store = new Store(":memory:");
+  try {
+    const reg: Registration = { id: "pages", product: "companion-mac", profile: "fixture",
+      workspace: dir, providers: ["ollama"], hostTools: [] };
+    const run = store.start(reg, store.createSession(reg, "Paging").id, "reading", {}).run;
+    const memory = new WorkspaceMemory(store);
+    const { FilesystemBackend, createFilesystemMiddleware } = await import("deepagents");
+    const backend = new FilesystemBackend({ rootDir: dir, virtualMode: true });
+    const tools = createFilesystemMiddleware({ backend }).tools!;
+    const read = tools.find(t => t.name === "read_file")!;
+    const recall = createWorkspaceMemoryTool({
+      get: id => memory.get(reg, id), list: input => memory.list(reg, input),
+      recordHostedSearch: () => assert.fail(), isCurrent: async () => true,
+    });
+    const lines = ["primeira", "", "@@ lines 1-1 of 1 @@", "última"];
+    await writeFile(path.join(dir, "page.txt"), lines.join("\n") + "\n");
+    const ambiguous = await read.invoke({ type: "tool_call", name: "read_file", id: "blank",
+      args: { file_path: "/page.txt", offset: 0, limit: 2 } });
+    assert.ok(isToolMessage(ambiguous));
+    // The SDK drops the terminal blank line of this page. Don't guess coverage.
+    assert.equal(deepReadingRange(ambiguous.content, 0, 2), undefined);
+    for (const [offset, limit, end] of [[0, 1, 1], [1, 2, 3], [3, 8, 4], [0, 100, 4]] as const) {
+      const id = "receipt-" + offset + "-" + limit;
+      const result = await read.invoke({ type: "tool_call", name: "read_file", id,
+        args: { file_path: "/page.txt", offset, limit } });
+      assert.ok(isToolMessage(result));
+      const range = deepReadingRange(result.content, offset, limit);
+      assert.deepEqual(range, { unit:"lines", start:offset, end, total:4 });
+      const key = memory.record(reg, run.id, id, { kind:"file", path:"page.txt", question:"Read the file",
+        source:"read_file", excerpt:result.text, range })!;
+      const candidate = projectMemoryCandidate(memory.get(reg, key)!);
+      assert.deepEqual(candidate.range, range);
+      assert.equal(candidate.truncated, false);
+      const raw = await recall.invoke({ id:key, view:"source" });
+      assert.ok("excerpt" in raw);
+      assert.equal(raw.excerpt, result.text);
+      assert.equal(raw.coverage, end === 4 && offset === 0 ? "whole_file" : "partial");
+    }
+  } finally { store.close(); await rm(dir, { recursive:true, force:true }); }
+});
+
+test("only complete SDK windows describe line coverage and never authorize incomplete raw evidence", async () => {
+  const block = (text: string) => ({ type:"text", text });
+  const head = "@@ lines 2-3 of 4 | next offset 3 @@\n";
+  const body = head + "two\nthree";
+  for (const sample of [
+    body, [block("warning\n" + body)], [block(body),block(body)], [{ type:"image", text:body }],
+    [block(head)], [block(head+"only one")], [block(body+"\nextra")], [block(body.replace("next offset 3","next offset 4"))],
+    [block(body.replace(" of 4"," of 2"))], [block(body.replace(" of 4"," of 3"))],
+    [block(body.replace(" of 4"," of 9999999999999999999"))], [block(body.replace(" | next offset 3",""))],
+    [block("@@ lines 2-2 of 2 | truncated mid-line | 3 of 9 chars @@\nabc")],
+  ]) assert.equal(deepReadingRange(sample,1,2), undefined);
+  assert.equal(deepReadingRange([block(body)],0,2),undefined);
+  assert.equal(deepReadingRange([block(body)],1,1),undefined);
+  assert.equal(deepReadingRange([block(body)],1,-1),undefined);
+  assert.deepEqual(deepReadingRange([block("@@ lines 1-1 of 1 @@\nlast")],undefined,undefined),
+    { start:0, end:1, total:1, unit:"lines" });
+
+  const store = new Store(":memory:");
+  try {
+    const reg: Registration = { id:"clip", product:"companion-mac", profile:"fixture",
+      workspace:"/test/clip", providers:["ollama"], hostTools:[] };
+    const run = store.start(reg,store.createSession(reg,"clip").id,"clip",{}).run;
+    const memory = new WorkspaceMemory(store);
+    const recall = createWorkspaceMemoryTool({
+      list: query => memory.list(reg, query), get: key => memory.get(reg,key),
+      recordHostedSearch: () => assert.fail(), isCurrent: async () => false,
+    });
+    for (const length of [10_000,10_001,24_001]) {
+      const id = memory.record(reg,run.id,String(length),{ kind:"file", source:"read_file", question:"Check",
+        path:"page.md", excerpt:"x".repeat(length), range:{start:0,end:length,total:length,unit:"utf16"} })!;
+      const raw = await recall.invoke({id,view:"source"});
+      assert.ok("excerpt" in raw);
+      assert.equal(raw.excerpt?.length,10_000);
+      assert.equal(raw.truncated,length>10_000);
+      assert.equal(raw.coverage,length>10_000?"partial":"whole_file");
+      assert.equal(raw.historical,true);
+      const candidate = projectMemoryCandidate(memory.get(reg,id)!);
+      assert.equal(candidate.truncated,length>24_000);
+    }
+  } finally { store.close(); }
 });

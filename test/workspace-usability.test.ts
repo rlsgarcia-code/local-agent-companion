@@ -463,6 +463,12 @@ test("older reads compact only with an exact retrievable source and keep checkpo
   const messages = [read, ...Array.from({length: 6}, () => new AIMessage("step"))];
   const projected = compactSourceMessages(messages, id => id === "first" ? "a".repeat(64) : undefined);
   assert.equal(JSON.parse(projected[0]!.text).recover.id, "a".repeat(64));
+  const range = { start: 30, end: 80, total: 500, unit: "lines" as const };
+  const projectedWithRange = compactSourceMessages(messages, id =>
+    id === "first" ? { id: "a".repeat(64), range } : undefined);
+  assert.deepEqual(JSON.parse(projectedWithRange[0]!.text).historicalRange, range);
+  assert.deepEqual(JSON.parse(projectedWithRange[0]!.text).recover, JSON.parse(projected[0]!.text).recover);
+  assert.equal(JSON.parse(projected[0]!.text).historicalRange, undefined);
   assert.ok(projected[0]!.text.length < 700);
   assert.equal(read.text.length, 4000);
   assert.equal(compactSourceMessages(messages, () => undefined)[0], read);

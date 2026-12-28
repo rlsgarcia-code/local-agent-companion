@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B54 · Memória e retomada](#b54--quais-linhas-o-agente-já-tinha-lido) · [B53 · Reserva e foco](#b53--o-que-impediu-a-próxima-chamada) · [B52 · Encerramento e fila](#b52--o-agente-percebe-quando-pode-faltar-uma-chamada) · [B51 · Progresso e saldo](#b51--quanto-avançamos-e-por-que-a-rodada-parou) · [B50 · Três pontes](#b50--três-pontes-um-aviso-que-desaparece-e-uma-entrega-interrompida) · [B48 · Teste em duas abas](#b48--o-efeito-confirmado-sobrevive-em-outra-aba) · [B49 · Encerramento](#b49--encerrar-com-o-que-foi-demonstrado) · [B46 · Avanço de 73%](#b46--a-agenda-recupera-o-trabalho-em-andamento) · [B47 · Gravações](#b47--duas-confirmações-preservam-os-dois-efeitos) · [B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -3853,3 +3853,146 @@ Arcos53.json traz eventos e resultados. Executar os roteiros conferir-pausa53.cj
 e conferir-foco53.cjs com o argumento Companion ou Codex, O apontando para o
 painel e Q para uma pasta de saída separada, com Chrome e playwright-core.
 Painel, capturas e evidências ficam fora do código de produção.
+
+## B54 · Quais linhas o agente já tinha lido?
+
+**73,3% da meta global, 220/300.** Game Design 50%, Músicas e Vídeos 80%,
+Code 90%. A medição de B41 continua a mesma. As novas provas ampliam a
+comparação de produto. Nenhum pedido extra recebeu uma entrega autônoma
+verificada. Saldo, fechamento, qualidade visual e retomada automática continuam
+abertos. Os pontos comparam entregas, sem controle de paridade de modelo.
+
+### Por que o agente pediu o mesmo trecho duas vezes?
+
+A Estante executou oito leituras. Depois da validação e da recusa de uma
+prévia opcional, a rodada pediu cinco páginas. Comparei trechos, versão gravada,
+caminho e janela. A página de linhas 61–210 do HTML continha integralmente as
+linhas 138–210 e 128–141 solicitadas depois. As duas não eram cópias entre si.
+As demais três páginas traziam material ainda não visto por inteiro.
+O trecho original já havia saído do contexto recente. Com a fonte recuperável,
+o histórico projetado conservava os 400 primeiros caracteres e um ID.
+O agente não tinha esses dois textos completos à vista. Houve sobreposição
+com memória recuperável. A utilidade da releitura e a decisão que o modelo
+tomará com o novo contexto permanecem questões empíricas.
+
+**Mudança compartilhada.** O serviço já guardava a versão, a fonte e a
+pergunta, mas em Deep gravava apenas o início da leitura. Ele passa a conferir
+a faixa entregue pelo middleware de arquivos, com início zero e fim exclusivo.
+Confere a paginação estruturada, o deslocamento pedido, o tamanho e as linhas
+entregues. Cabeçalho incerto, corpo inconsistente, aviso ou corte voltam ao
+tratamento conservador. Não há busca no corpo pelo título nem decisão por
+assunto. A projeção do agente mantém a faixa histórica junto ao trecho
+compactado e ao ID exato. A pergunta, os dados salvos e os checkpoints
+permanecem intactos. O agente pode recuperar, ler de novo ou conferir outra
+parte. A recuperação bruta que corta o conteúdo em 10.000 caracteres deixa de
+indicar arquivo inteiro. As informações de corte e de versão continuam distintas.
+
+| Prova offline | Antes | Fonte candidata |
+|---|---:|---:|
+| Páginas Deep com início, fim e total, no mesmo histórico | 0/8 | 7/8 |
+| Trechos com fonte recuperável no último contexto simulado | 3 | 3 |
+| Desses, quantos receberam a faixa histórica no resumo | 0 | 3 |
+| Nova rodada real que encerrou a Estante | 0 | Pendente |
+
+A leitura de 42 linhas do arquivo de teste ficou com fim desconhecido.
+A linha 42 estava vazia e o formatador do SDK removeu a quebra final da página.
+Preservei essa incerteza. A leitura acima de 10.000 caracteres conservou o
+corpo no histórico projetado. O teste de serviço executou o agente Deep e
+a ferramenta real sobre a página intermediária de um arquivo temporário.
+O transporte local devolveu respostas programadas. Também testei reinício
+interrompido no Standard com e sem memória anterior. O Deep mantém o tratamento
+de operação incerta, pois uma leitura pode passar pela aprovação de segredo.
+Históricos antigos não foram reescritos.
+
+### Saldo para encerrar a Estante
+
+O extrato real da B48 informa 22 chamadas, consumo de 262.173 de 520.000
+unidades e saldo de 257.827. A última reserva admitida foi 271.301, antes do
+débito do uso daquela chamada. A tentativa seguinte foi barrada e seu tamanho
+exato não ficou salvo. A B53 isolava a contagem de instruções, sem vincular
+fontes ao ensaio da Estante. Agora associei os oito recibos às respectivas fontes
+somente após conferir o texto exato, o limite e a ausência de truncamento.
+Três referências entram na projeção final. Na posição anterior entrava uma.
+
+Refiz 14 posições anteriores do executor e a posição seguinte, com três tamanhos
+de instrução sintética. São 45 pares no SDK de Responses com Deep, usando
+transporte interceptado. A resposta local é fixa. A estimativa usa como âncora a
+reserva da chamada 22, retira as cópias conferidas em B53 e acrescenta a mudança
+observada entre os dois últimos contextos, incluindo as faixas. As ferramentas
+da simulação têm esquema de teste. A projeção mantém o relatório, os parâmetros
+e o uso já registrado. O corpo SDK é igual antes e depois da mudança no medidor
+em cada par. A nova faixa aumenta o corpo da última simulação em 238 bytes.
+
+| Instrução sintética acrescentada | Projeção com memória | Margem no saldo | Controle sem recuperar pela memória |
+|---|---:|---:|---:|
+| 0 bytes | 269.677 | −11.850 | 291.845 |
+| 6.600 bytes | 256.297 | +1.530 | 271.814 |
+| 20.400 bytes | 228.697 | +29.130 | 230.414 |
+
+A projeção curta ainda é recusada. A intermediária só é admitida com memória
+e com margem pequena. Mais instruções produzem um desconto estimado maior
+porque a âncora antiga ainda inclui cópias. Aumentar instruções não barateia
+o uso real. O serviço em memória repetiu a decisão em cada saldo e rejeitou
+uma unidade abaixo do necessário. São estimativas locais de admissão.
+Redução de custo e fechamento pelo executor ainda exigem nova geração.
+
+### Comparação das entregas sem editar os produtos
+
+**Code.** Na Estante, deixei aberto o empréstimo da última unidade em outra
+aba e confirmei a saída na primeira. Testei 390 e 1.200 px com e sem
+BroadcastChannel em Chrome offline. Nos oito cenários a segunda confirmação
+foi recusada, o formulário ficou intacto e uma terceira aba mostrou uma única
+saída. Com o canal normal, os dois atualizaram o saldo. Sem o canal, o Companion
+já mostrava zero nas duas larguras ao medir cerca de três segundos depois, ainda
+sem foco. O Codex ainda indicava uma unidade nas duas e acertou ao recuperar o
+foco. Vantagem do Companion na sincronização alternativa. Não se estende ao
+cenário concorrente de Saldo em B52.
+
+**Game Design híbrido.** Correio das Nuvens B43 e referência Codex, primeira
+fase, 1.031 × 580 em Chrome offline, com foco emulado desativado. Foram cinco
+partidas em perfis novos para cada versão. Controle sem intervenção, perda
+de foco, pausa manual e repetição de ambas com retomada. Nas quatro trocas,
+outra janela obteve o foco, a página registrou perda e recuperação e ficou
+visível. As duas versões pausaram, protegeram vidas, fase e pontos e
+esperaram o comando explícito mesmo depois da volta. As quatro retomadas por
+botão voltaram ao jogo. O Companion conseguiu o primeiro selo após a retomada.
+O Codex já tinha o selo antes da pausa. Empate na proteção do estado observado.
+A referência já recompensava o deslocamento inicial e o Companion exigia a
+ação. As fases futuras, a transição entre vistas e diversão após interrupção
+ainda precisam de prova própria. Joguei a exportação já montada externamente
+na B43. O controle de foco com emulação padrão foi descartado porque não gerou
+perda de foco. A coleta das ações foi repetida com o botão visível.
+
+**Músicas e Vídeos.** O oráculo independente do Codex gerou 19.648 comparações
+de estados ordenados de 1 a 5 posições com dois marcadores abstratos. As quatro
+operações preservam identidade, posição, ordem, estado e revisão conforme a
+mudança. O engine concordou nos 2.464 estados válidos, incluindo controles
+equivalentes, e rejeitou 17.184 estados conflitantes ou inválidos. A prova
+da biblioteca de efeitos não mede continuidade do cliente após a perda de uma
+cópia local. A falha observada na B52 ainda exige repetir a fila com interrupção
+e recuperação. Nenhum conteúdo de mídia foi obtido ou tocado nesta bateria.
+
+### Escopo, evidência e saldo
+
+Base 74397c4 em test/environment-product-quality. Blocos agent-service e
+agent-core do Companion. O engine passa informações de leitura em service.ts,
+workspace-memory.ts nos dois pacotes e desktop-runtime.ts. A documentação de
+uso descreve o que o agente recebe. Os testes cobrem o SDK fixado, persistência,
+recuperação, texto truncado, compactação e execução do serviço com leitor real
+e respostas locais. Sem alteração em permissões, limite, provedor, SDK do cliente,
+artefatos de avaliação ou instalação. Efeito direto no Companion Mac com memória
+do workspace, nos projetos de qualquer domínio. Nenhum exemplo do comparativo
+integra o código do agente.
+
+Na validação isolada passaram tipos, build, roteamento local, 1.134 testes
+principais, 42 verificações do repositório e a coleta real no navegador ativada
+à parte, 1.177 ao todo. Nenhuma falha. O teste de navegador opcional constou
+como ignorado na primeira lista e foi executado separadamente. Aferições locais
+e modelo simulado, sem nova geração paga. Os saldos de B48, B50 e B51 pertencem
+a execuções encerradas. Nenhum mede crédito financeiro ou saldo de assinatura.
+
+No painel local, consultar Memoria54.json, Reserva54.json, Abas54.json,
+Correio54.json e Fila54.json. As provas da interface e da sequência podem
+ser repetidas em cópia descartável com os roteiros anexos. A próxima geração
+deve medir quais leituras foram recuperadas, se a versão continua válida,
+qual lacuna foi conferida e se houve um encerramento fiel com evidência.

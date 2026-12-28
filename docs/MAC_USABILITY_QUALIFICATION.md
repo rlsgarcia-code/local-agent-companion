@@ -310,6 +310,18 @@ Referência: [persistência e checkpoints do LangGraph](https://docs.langchain.c
   O motor continuou no mesmo processo, com SHA-256 de manifesto
   `44c17502be9a7c8c08fe72ae35b0808c747bc02f3964aacaa8be9e574bbeac52`.
 
+### Cobertura de leituras no contexto do executor
+
+Em leituras locais do Deep, o serviço confere a janela de linhas que o
+middleware do SDK entregou. O início é zero e o fim é exclusivo. Uma página
+de linhas 61 a 210 é registrada com início 60 e fim 210. Avisos, cortes,
+inconsistências e formatos desconhecidos conservam a cobertura indeterminada.
+A leitura padrão usa o intervalo UTF-16 do artefato. A recuperação da fonte
+distingue a cobertura registrada da parte disponível após o corte do texto.
+O recorte histórico no prompt conserva a faixa e a referência de recuperação.
+A validade atual segue sujeita à conferência de versão na pasta autorizada.
+Sem alteração de dados antigos, permissão, retomada ou contrato público.
+
 ### Consulta seletiva da memória do workspace
 
 - **Objetivo e fonte.** Blocos `companion-macos` e `engine`, branch

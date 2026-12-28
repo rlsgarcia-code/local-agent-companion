@@ -387,7 +387,8 @@ test("Mac supplies relevant memory before tool selection and verifies a current 
   }
 });
 
-for (const hasSavedContext of [false, true]) test(`Mac plans a contextual reading before reopening the interrupted read (saved context: ${hasSavedContext})`, async (t) => {
+for (const [hasSavedContext, agentRuntime] of [[false, "standard"], [true, "standard"], [false, "deep"]] as const)
+  test(`Mac plans a contextual reading before a live Deep read or resumed Standard read (saved context: ${hasSavedContext}, ${agentRuntime})`, async (t) => {
   const { AgentService } = await import("../packages/agent-service/src/service");
   const { Store } = await import("../packages/agent-service/src/store");
   const directory = await mkdtemp(path.join(tmpdir(), "desktop-read-restart-"));
@@ -405,6 +406,7 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
   const before = new AgentService(store, directory);
   let after: InstanceType<typeof AgentService> | undefined;
   let interrupted = false;
+  const deep = agentRuntime === "deep";
   let finish = Promise.resolve();
   const fileContent = "Read recovered after reopening the exact checkpoint.";
   const expectedQuestion = "What does README.md confirm about recovery?";
@@ -413,7 +415,7 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
   const savedReceipt = store.saveReceipt.bind(store);
   store.saveReceipt = (...args) => {
     savedReceipt(...args);
-    if (args[3] === "started" && (args[4] as { tool?: string })?.tool === "read_file" && !interrupted) {
+    if (!deep && args[3] === "started" && (args[4] as { tool?: string })?.tool === "read_file" && !interrupted) {
       interrupted = true;
       queueMicrotask(() => { finish = before.close(); });
     }
@@ -422,7 +424,8 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
   try {
     const { mkdir } = await import("node:fs/promises");
     await mkdir(path.join(directory, "docs"));
-    await writeFile(path.join(directory, relative), fileContent);
+    await writeFile(path.join(directory, relative), agentRuntime === "deep"
+      ? ["prefix", fileContent, "suffix"].join("\n") : fileContent);
     if (hasSavedContext) {
       const { WorkspaceMemory } = await import("../packages/agent-service/src/workspace-memory");
       const historic = store.start(reg, store.createSession(reg, "Historical read").id, "historical", {}).run;
@@ -438,7 +441,8 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
       outcome: "answer", objective: "Read the README", reason: "Read file", requiredEvidence: "workspace_read", acceptanceCriteria: [],
     }))]), json);
     const call = { type: "function_call", id: "fc_restart", call_id: "call_restart", name: "read_file",
-      arguments: JSON.stringify({ filePath: relative, start: 0 }), status: "completed" };
+      arguments: JSON.stringify(agentRuntime === "deep"
+        ? { file_path: "/workspace/" + relative, offset: 1, limit: 1 } : { filePath: relative, start: 0 }), status: "completed" };
     pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, eventStream(
       { type: "response.created", response: responseBody("restart_read", []) },
       { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } },
@@ -452,22 +456,28 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     const run = await before.dispatch(reg, "desktop.start", { sessionId, key: "exact-run", spec: {
       thread: { id: "fixture", title: "Read", messages: [], createdAt: 1, updatedAt: 1 },
       request: "Read the README with private source attachments.", userQuestion: "Read the README.", workspacePath: directory, modelRoles: provider.roles, provider: providerWithLease,
-      dockerSandboxEnabled: false, mode: "review", agentRuntime: "standard",
+      dockerSandboxEnabled: false, mode: "review", agentRuntime,
       assistantMessageId: "answer", contextPages: [],
     } }, "fixture") as import("../packages/contracts/src/index").Run;
-    for (let i = 0; !interrupted && i < 400; i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(interrupted, true);
-    await finish;
+    // Deep reads can require approval. Exercise the live read only, never
+    // replay an uncertain operation. Standard also covers checkpoint recovery.
+    const reopened = deep ? store : await (async () => {
+      for (let i = 0; !interrupted && i < 400; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(interrupted, true);
+      await finish;
 
-    const reopened = new Store(database);
-    after = new AgentService(reopened, directory);
-    const parked = reopened.run(reg, run.id);
-    assert.equal(parked.state, "awaiting_host");
-    assert.equal(parked.waitingFor, "desktop-reconnect");
-    assert.deepEqual(reopened.db.prepare("SELECT status FROM receipts WHERE run=? AND status='interrupted_read'").all(run.id), [
-      { status: "interrupted_read" },
-    ]);
-    assert.equal((await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture") as typeof run).state, "awaiting_credentials");
+      const reopened = new Store(database);
+      after = new AgentService(reopened, directory);
+      const parked = reopened.run(reg, run.id);
+      assert.equal(parked.state, "awaiting_host");
+      assert.equal(parked.waitingFor, "desktop-reconnect");
+      assert.deepEqual(reopened.db.prepare("SELECT status FROM receipts WHERE run=? AND status='interrupted_read'").all(run.id), [
+        { status: "interrupted_read" },
+      ]);
+      assert.equal((await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture") as typeof run).state, "awaiting_credentials");
+      return reopened;
+    })();
+    after ??= before;
 
     let plannedContext: unknown;
     pool.intercept({ method: "POST", path: "/v1/responses",
@@ -512,8 +522,8 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     pool.intercept({ method: "POST", path: "/v1/responses" }).reply(200, responseBody("restart_verdict", [outputMessage("restart_verdict", JSON.stringify({
       verdict: "satisfied", reason: "The read completed.",
     }))]), json);
-    await after.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
-    await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture");
+    if (!deep) await after.dispatch(reg, "credentials.lease", { reference: "openai-platform", value: "fixture-key" }, "fixture");
+    if (!deep) await after.dispatch(reg, "runs.resume", { id: run.id }, "fixture");
     let final = reopened.run(reg, run.id);
     for (let i = 0; final.state === "running" && i < 500; i++) {
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -534,10 +544,14 @@ for (const hasSavedContext of [false, true]) test(`Mac plans a contextual readin
     });
     const getReading = async () => await after!.dispatch(reg, "workspace.memory.get", { id: records.items[0]!.id }, "fixture") as import("../packages/contracts/src/workspace-memory").WorkspaceMemoryEntry;
     let entry = await getReading();
-    assert.deepEqual(entry.range, { start: 0, end: fileContent.length, total: fileContent.length, unit: "utf16" });
+    assert.deepEqual(entry.range, agentRuntime === "deep" ? { start: 1, end: 2, total: 3, unit: "lines" }
+      : { start: 0, end: fileContent.length, total: fileContent.length, unit: "utf16" });
     assert.equal(entry.versionRecorded, true);
     assert.equal(entry.question, "Read the README.");
-    assert.equal(entry.excerpt, fileContent);
+    if (agentRuntime === "deep") {
+      assert.ok(entry.excerpt.endsWith("\n" + fileContent));
+      assert.doesNotMatch(entry.excerpt, /prefix|suffix/);
+    } else assert.equal(entry.excerpt, fileContent);
     assert.equal(entry.answer, answer);
     assert.equal(entry.sourceAnswer, null, "A slow analysis cannot delay the terminal response");
     assert.ok(entry.analysisStatus === "pending" || entry.analysisStatus === "analyzing");

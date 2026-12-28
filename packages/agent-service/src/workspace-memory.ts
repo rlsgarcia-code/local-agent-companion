@@ -16,6 +16,30 @@ const fields = `id, run AS runId, kind, path, question, query, source, created A
   (SELECT coalesce(a.analysis_status, CASE WHEN a.answer IS NULL THEN 'unavailable' ELSE 'ready' END)
     FROM workspace_memory_source_answers a WHERE a.id=workspace_memory.id) AS analysisStatus`;
 
+// Deep's text reader emits a one-based, inclusive page header ahead of
+// the body. Match only the installed SDK's single-block, complete-line form.
+// File text is untrusted: never scan it for headers or infer currentness here.
+export function deepReadingRange(content: unknown, offset: unknown, limit: unknown): WorkspaceMemoryRange | undefined {
+  if (!Array.isArray(content) || content.length !== 1 || content[0]?.type !== "text") return;
+  const text: unknown = content[0].text;
+  if (typeof text !== "string") return;
+  const header = /^@@ lines ([1-9]\d*)-([1-9]\d*) of ([1-9]\d*)(?: \| next offset ([1-9]\d*))? @@\n/.exec(text);
+  if (!header) return;
+  const start = Number(header[1]) - 1;
+  const end = Number(header[2]);
+  const total = Number(header[3]);
+  const size = limit === undefined ? 100 : limit;
+  if (![start, end, total].every(Number.isSafeInteger) || start !== (offset === undefined ? 0 : offset) ||
+      typeof size !== "number" || !Number.isSafeInteger(size) || size < 1 ||
+      start >= end || end > total || end - start > size ||
+      (end < total ? header[4] !== String(end) : header[4] !== undefined)) return;
+  const body = text.slice(header[0].length);
+  // The formatter removes a final newline. Retain uncertainty on any
+  // discrepancy (clipping, additional notices or a different SDK format).
+  if (!body || (body.match(/\n/g)?.length ?? 0) + 1 !== end - start) return;
+  return { start, end, total, unit: "lines" };
+}
+
 function searchWords(value: string): string[] {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? [];
 }
