@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -2834,3 +2834,80 @@ recovery43.cjs, defeat43c.cjs e third43.cjs. O diagnóstico boot43.cjs depende
 também de dist-tests na raiz do checkout. Os tempos dos comandos foram ajustados
 por jogo e dependem dos quadros. Os roteiros observam a interface e ficam fora
 do produto. Correio43-hashes.json identifica fontes, entregas e roteiros locais.
+
+## B44 · O que o teste aprovado realmente verificou?
+
+**Avanço mantido em 66,7%** (67% arredondados). Game Design 50%,
+Code 70% e Músicas e Vídeos 80%. Os marcos da agenda continuam sendo os de
+B41. Saldo, a segunda aplicação examinada nesta rodada, perdeu alterações entre abas.
+A avaliação do produto seguinte deve verificar também os casos descobertos
+aqui. Os 32 percursos são provas adicionais sobre versões preservadas.
+
+**Objetivo e escopo.** Engine compartilhado, base 57a257c,
+test/environment-product-quality. Verificar se o agente identifica a diferença
+entre conservar dados e recuperar uma operação, e se o que observamos sobre
+concorrência se repete. Fontes em agent-core, testes e documentação. Os
+seletores e a simulação de falha pertencem ao ensaio externo. Sem nova
+geração, mudança de contrato público, credenciais, instalação ou publicação.
+
+### Duas abas com dados divergentes e uma falha de escrita
+
+Chrome offline em perfis descartáveis de 390 e 1.200 px. Comparei Reserva
+B27b e Saldo B16 do Companion com as respectivas referências independentes do
+Codex sob os mesmos pedidos de criação. Em cada cenário abri duas abas, alterei
+a primeira com um rascunho pendente na segunda e conferi os dados na interface
+e no armazenamento de uma terceira aba. No quarto cenário falhou só a primeira
+gravação do terceiro cadastro, por injeção local de QuotaExceededError. Repeti pelo botão quando
+habilitado. Dados fictícios. Resultados idênticos nas duas larguras.
+
+| Operação | Reserva Companion | Reserva Codex | Saldo Companion e Codex |
+|---|---|---|---|
+| Duas edições do mesmo registro | Avisa, guarda rascunho e protege a primeira alteração | Mesmo resultado | Sobrescrevem a primeira alteração |
+| Duas edições de registros distintos | Combina ambas | Protege os dados, avisa e retém o rascunho, exige recarga | A segunda restaura o valor antigo do primeiro registro |
+| Uma aba exclui o item que a outra edita | Avisa e preserva a exclusão | Avisa e preserva a exclusão | Restauram o registro excluído com o novo texto |
+| Falha única ao adicionar o terceiro registro | Mantém os dois anteriores, preserva texto e desabilita Salvar | Permite repetir na tela, três itens ao reabrir | Ambos permitem repetir e gravam uma única vez |
+
+Na agenda o Companion conciliou melhor as alterações independentes. A
+referência lidou melhor com a nova tentativa. Bloqueio conta como proteção
+quando o primeiro estado fica intacto, o aviso é visível e o rascunho continua
+disponível. O roteiro não demonstrou a resolução do conflito após o aviso.
+Os três conflitos em Saldo perderam atualizações nos dois produtos. Essa
+extensão acompanha o risco visto nos testes e não era um pedido explícito de
+edição em várias abas. Os nomes das medições e as imagens são dados do ensaio.
+
+### Revisão de evidências no engine
+
+O teste do próprio Companion na B27b verificava a simulação de falha, a
+preservação do que já estava gravado, o aviso e o botão Salvar desabilitado.
+A linha 73 do script exige esse último estado. A saída c6 reporta proteção
+dos dados e reabertura simulada. Ela não demonstra a possibilidade de tentar
+salvar o rascunho novamente. O modelo também havia avisado das limitações da
+simulação. B41 já acrescentou ao executor instruções sobre a tentativa seguinte.
+
+Reexecutei o plano de c1 a c6 em Docker offline com a imagem local original,
+index.html idêntico, mesmo snapshot e mesma saída da B27b. Em cópias temporárias,
+alterei só o teste. Inverter a asserção do botão falhou. Retirá-la passou com
+saída idêntica. Exigir que a gravação funcione exatamente uma vez ao retirar a
+falha falhou, zero registros novos em vez de um. A entrega e o alvo original
+mantiveram o mesmo hash, os três novos testes mudaram o hash das entradas.
+As cópias foram descartadas. Evidência local em Revisao44.json.
+
+O revisor recebia apenas os 1.800 bytes iniciais de cada entrada. O texto
+simulado de 8.552 bytes deixava fora da amostra tanto a injeção quanto a
+asserção. O novo recorte contém as duas observações e a mensagem final dentro
+do teto agregado anterior de 3.200 caracteres. Isso demonstra visibilidade do
+trecho em uma reprodução local. A nova instrução pede ao modelo revisor que
+compare as asserções de cada critério com o objetivo e devolva a menor prova
+faltante. O executor deve examinar mudanças intercaladas e reabrir o estado
+de forma independente. O engine não atribui resultado semântico a nenhuma
+expressão, arquivo ou tecnologia. As amostras podem omitir partes centrais ou
+estar ausentes. Falta medir a decisão e o reparo em nova geração real.
+
+**Regressão.** Tipos, build, 1.103 testes principais, 42 de repositório,
+roteamento local e uma coleta em navegador real separada passaram em cópia
+isolada. Há provas de limite, mascaramento antes do corte, entrada sem texto,
+retomada sem trecho e recusa de prova incompleta com modelo simulado.
+Reproduzir com Chrome, Node e playwright-core executando
+`node scripts/qualify-stale-writes.mjs PAINEL` em cópia da pasta do painel.
+Ver Escritas44.json, os campos committed, persisted, final, retry e blocked,
+além de Reserva-pendente41.json para o teste de espera com Web Locks.

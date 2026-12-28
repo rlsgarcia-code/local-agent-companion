@@ -31,6 +31,56 @@ async function fixture(t: test.TestContext, runId = "run") {
   return { review, report, plan, options, dir, write };
 }
 
+test("review sees opening and closing observations within the source budget, separate from stored receipts", async t => {
+  const { dir, review, report, plan, options, write } = await fixture(t);
+  await write("2");
+  const inputs = ["check.js", "other.js", "last.js", "extra.js"];
+  for (const name of inputs) {
+    const content = "setup " + name + "\n" + "x".repeat(2400) + "\npassword=hidden-value\n" + "observe " + name;
+    await writeFile(path.join(dir, name), content);
+  }
+  await review.run({ ...plan, inputs }, options);
+  const source = (await review.review(["data/count"]))?.receipts?.[0]?.testSource;
+  assert.ok(source && source.length <= 3200);
+  for (const name of inputs.slice(0,3)) {
+    assert.ok(source.includes("setup " + name) && source.includes("observe " + name));
+  }
+  assert.match(source, /omitted/);
+  assert.match(source, /REDACTED/);
+  assert.doesNotMatch(source, /hidden-value|extra.js/);
+  assert.ok(!JSON.stringify(report).includes("observe check.js"));
+  const restored = new ArtifactReview(dir, report, "run");
+  assert.equal((await restored.review([]))?.receipts?.[0]?.testSource, undefined);
+});
+
+test("review keeps late assertions and masks values spanning the sample boundary", async t => {
+  const { dir, review, plan, options, write } = await fixture(t);
+  await write("2");
+  const source = "open()\n" + "a".repeat(960) + "\npassword=" + "v".repeat(290) + "\n" +
+    "x".repeat(3600) + "\nassert(readBack() === 2)\n" + "y".repeat(1800);
+  await writeFile(path.join(dir, "check.js"), source);
+  await review.run(plan, options);
+  const sample = (await review.review(["data/count"]))?.receipts?.[0]?.testSource;
+  assert.ok(sample && sample.length <= 3200);
+  assert.match(sample, /open\(\)/);
+  assert.match(sample, /REDACTED/);
+  assert.ok(sample.includes("assert(readBack() === 2)"));
+  assert.doesNotMatch(sample, /vvvv/);
+});
+
+test("validation samples short text intact and skips binary and oversized dependencies", async t => {
+  const { dir, review, plan, options, write } = await fixture(t);
+  await write("2");
+  await writeFile(path.join(dir, "blob"), Buffer.from([0,1,2]));
+  await writeFile(path.join(dir, "dependency"), "x".repeat(65537));
+  await review.run({ ...plan, inputs: ["blob", "dependency", "check.js"] }, options);
+  assert.equal((await review.review([]))?.receipts?.[0]?.testSource, "check.js\ntest");
+  const blank = await fixture(t);
+  await blank.write("2");
+  await blank.review.run({ ...blank.plan, inputs: [] }, blank.options);
+  assert.equal((await blank.review.review([]))?.receipts?.[0]?.testSource, "");
+});
+
 test("validation binds current version, test inputs, criterion and run through repair and restart", async t => {
   const { review, plan, write, report, options, dir } = await fixture(t);
   assert.equal((await review.review([]))?.status, "failed");

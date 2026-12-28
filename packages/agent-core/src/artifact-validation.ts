@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
@@ -69,6 +69,36 @@ async function snapshot(root: string, paths: string[], destination?: string) {
   return hash.digest("hex");
 }
 
+// Keep setup and final observations in the same sample. Redact before sampling
+// so a split assignment cannot leak its value at either side of a cut.
+async function sampleTestInputs(directory: string, inputs: string[]) {
+  const samples: string[] = [];
+  const names = [...new Set(inputs)].slice(0, 3);
+  if (!names.length) return "";
+  const limit = Math.floor((3200 - names.length + 1) / names.length);
+  for (const name of names) {
+    const file = path.join(directory, name);
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.size > 64 * 1024) continue;
+    const source = await readFile(file, "utf8");
+    if (source.includes("\0") || source.includes("\uFFFD")) continue;
+    const text = redactSensitiveText(source);
+    const label = name.slice(0, 160) + "\n";
+    const available = limit - label.length;
+    if (text.length <= available) {
+      samples.push(label + text);
+      continue;
+    }
+    const gap = "\n[… omitted …]\n";
+    // Most test harnesses put their checks after setup. Keep more space for the result.
+    const length = available - gap.length;
+    const prefix = Math.floor(length / 3);
+    const suffix = length - prefix;
+    samples.push(label + text.slice(0, prefix) + gap + text.slice(-suffix));
+  }
+  return samples.join("\n");
+}
+
 export class ArtifactReview {
   private busy = false;
   private readonly excerpts = new Map<string, string>();
@@ -125,19 +155,7 @@ export class ArtifactReview {
       if (existing.some(v => v.status === "failed" && v.snapshot === version && v.proof?.testHash === testHash && v.proof.imageId === imageId))
         return save("blocked", "Teste já falhou com estas entradas. Corrija a causa ou escolha outra verificação.");
       signal.throwIfAborted();
-      // Give the reviewer actual test source, separate from the executor's description.
-      const samples: string[] = [];
-      for (const name of inputs.slice(0, 3)) {
-        const file = path.join(directory, name);
-        if (!(await lstat(file)).isFile()) continue;
-        const handle = await open(file, "r");
-        try {
-          const { buffer, bytesRead } = await handle.read(Buffer.alloc(1800), 0, 1800, 0);
-          const text = buffer.toString("utf8", 0, bytesRead);
-          if (!text.includes("\0")) samples.push(name + "\n" + redactSensitiveText(text));
-        } finally { await handle.close(); }
-      }
-      this.excerpts.set(id, samples.join("\n").slice(0, 3200));
+      this.excerpts.set(id, await sampleTestInputs(directory, inputs));
       signal.throwIfAborted();
       let output;
       try { output = await options.execute(directory, imageId); }

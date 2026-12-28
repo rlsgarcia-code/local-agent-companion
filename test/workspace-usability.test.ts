@@ -520,6 +520,8 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
       assert.match(evidence.executionEvidence[0].detail, /41 schemas/);
       if (verified) {
         assert.equal(evidence.validation.status, "passed");
+        assert.ok(messages.some(m => m.text.includes("actual assertions and measured results") &&
+          m.text.includes("demonstrating recovery") && m.text.includes("testSource as partial")));
         if (decline) assert.deepEqual(evidence.declined, ["process_launch"]);
         if (scenario === "rejected-proof") return { verdict: "satisfied", acceptedChecks: [], reason: "Uncovered" };
         return { verdict: "satisfied", acceptedChecks: [evidence.validation.receipts[0].proof.id], reason: "Local package checked." };
@@ -545,7 +547,8 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
     });
     assert.equal(launchPrompts, decline ? 1 : 0);
     assert.ok(executor.instructions.some(text => text.includes("Test immediate reopening") &&
-      text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("simulated checks") &&
+      text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("changes a different item") &&
+      text.includes("unintended restoration") && text.includes("simulated checks") &&
       text.includes("protect new input during a pending write") && text.includes("retry commits once") &&
       text.includes("Group related criteria") && text.includes("measured result per ID")));
     if (scenario === "required-preview" || scenario === "rejected-proof") {

@@ -25,6 +25,16 @@ O modelo decide o que testar e justifica a escolha. O adaptador executa sob as p
 
 **Aceite** — Um comando alheio com saída zero, uma mensagem de sucesso do gerador ou um teste antigo não satisfazem um critério. Cliente antigo consegue ler a rodada sem os campos novos.
 
+**Revisão de comportamento.** O agente escolhe os testes a partir das operações
+e dos riscos da entrega. Onde há concorrência, comparar o estado após mudanças
+no mesmo item, em outro item e depois de uma remoção. O revisor recebe a saída
+e, na mesma execução, amostras do início e do fim de até três entradas de texto
+diretas de até 64 KiB. As entradas dividem um limite de 3.200 caracteres. O texto
+é filtrado antes do recorte. Inspecionar o que foi efetivamente
+verificado. Preservar o estado anterior durante uma falha e conseguir continuar
+depois dela são observações distintas. Lacunas devem voltar ao ciclo normal de
+reparo. Os trechos ficam em memória e podem faltar após retomada.
+
 ### 2. Descobrir e executar a estratégia
 
 **Arquivos** — `agent-core/src/{desktop-runtime,artifact-validation,desktop-artifacts}.ts`, `adapter-workspace/src/docker-sandbox.ts` e grafo compartilhado.
