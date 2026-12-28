@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[B45 · Fila](#b45--o-que-o-player-confirmou) · [B44 · Code](#b44--o-que-o-teste-aprovado-realmente-verificou) · [Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -2911,3 +2911,91 @@ Reproduzir com Chrome, Node e playwright-core executando
 `node scripts/qualify-stale-writes.mjs PAINEL` em cópia da pasta do painel.
 Ver Escritas44.json, os campos committed, persisted, final, retry e blocked,
 além de Reserva-pendente41.json para o teste de espera com Web Locks.
+
+## B45 · O que o player confirmou?
+
+**Estimativa mantida em 67%.** Músicas e Vídeos segue em 80%, Code em 70%
+e Game Design em 50%. O teste de aquisição e reprodução de B36 continua válido
+no seu escopo. A retomada manual após devolver o arquivo ajuda a entender a
+recuperação de falhas, marco já parcial na B41. O player ainda precisa explicar
+a parada e oferecer recuperação segura sem depender de iniciativa externa.
+
+**Objetivo.** Em test/environment-product-quality, base 5f13c4f, testar a
+continuidade pelo controle normal, confirmar se o executor comprova os alvos e
+qualificar a evidência em agent-core. Mudanças em produção limitadas ao agente.
+Roteiros, adaptadores de ensaio e relatórios ficam fora do produto. Sem alteração
+nas permissões, no player instalado, nos contratos compartilhados ou no KidOS.
+
+**Dois perfis descartáveis do Electron.** Cliente de desenvolvimento 0.13.21,
+fila sintética A, B, A com a duplicata na terceira posição. Transferência e
+confirmação simuladas com entradas técnicas locais. Áudio mudo, bloqueio de
+rede externa e sem provedor. Retirei B do perfil somente depois do evento de
+início de A. Conferi o acervo, a fila, o fim do vídeo no decodificador e o painel.
+Cliquei no botão Avançar antes e depois de restaurar B. A segunda execução
+também afirma a revisão inalterada após erro, ausência de eventos e os quadros
+na retomada. Repeti depois com a fila completa para validar a instalação de teste.
+
+| Passo | Electron Companion, duas execuções | Controle independente escrito pelo Codex |
+|---|---|---|
+| B ausente | A terminou com 24 quadros. Player parado em 1/3. O campo de status ficou em branco na amostra. | Chrome sem rede e mesmas cópias da segunda execução. Com autorização para pular, A e A terminaram com 24 quadros cada e o aviso de B ficou visível. |
+| Avançar com B ausente | Mesmo estado e mesma revisão. Erro ENOENT com caminho absoluto no painel. Sem novo início de reprodução. | Com parada obrigatória, uma conclusão, aviso de 2/3, motivo e instrução de recuperação. |
+| B restaurado e clique em Avançar | B e A terminaram com 24 quadros cada, em 3/3, sem repetir A no início. Fila e duplicatas preservadas. | Em uma nova reprodução com as duas cópias disponíveis, três conclusões na ordem A, B, A. |
+| Nova execução desde o início | Os três terminaram em ordem. Sem pesquisa, transferência ou autorização adicional após reabertura. | Os mesmos arquivos foram usados apenas localmente. |
+
+O controle de referência é uma implementação de transporte pequena que percorre
+os itens disponíveis em um navegador. A falta de B é indicada no ensaio
+independente. O Electron sofreu a falha real de resolução em uma cópia do perfil
+descartável. Os dois lados não têm o mesmo mecanismo de persistência. Não houve
+nova conversa com modelo real. A eventual recuperação pelo agente durante a fila
+precisa de outra prova. O aviso inicial é a leitura do campo home-status nesse
+instante. Um processamento posterior da UI pode substituir o erro escrito pelo
+tratador automático. O botão Avançar emite o erro do sistema na tentativa manual.
+O relatório local oculta o caminho. A reprodução após devolver a cópia mostra que
+o usuário pode retomar sem reiniciar a sequência.
+
+### Coerência dos efeitos no engine
+
+A comparação da ordem e da revisão existia para seleção parcial. Para uma
+operação normal, bastava um identificador ativo com aparência válida. Uma fila
+errada que mantinha o primeiro alvo poderia produzir a mesma referência no
+relatório. A verificação por origem também cobria apenas parte das gravações.
+
+O verificador comum de mudanças ordenadas compara a revisão proposta com a
+seguinte e cada posição, inclusive repetições. O adaptador de resultados no
+engine liga a confirmação aos argumentos autorizados e à posição solicitada,
+confere origem e formato da cópia e exige confirmação de atividade. Ao retomar
+sem uma nova seleção, exige índice, alvo válido, atividade e revisão seguinte.
+O contrato de retomada não carrega uma lista para comparação. Uma contradição
+interrompe novas mudanças naquela rodada e mantém os efeitos anteriores
+confirmados. O agente pode inspecionar o estado. Uma confirmação de início só
+demonstra o começo. Para pedidos de conclusão é preciso ver o término de cada
+posição. A lógica usa dados de operação e recibos, sem classificação por texto,
+fonte musical, nome de teste ou projeto. O executor e o revisor, em qualquer
+ambiente, devem distinguir autorização,
+aceite, início e conclusão, verificar o último estágio solicitado e pedir leitura
+atual quando faltar comprovação. Uma interrupção limita o que o início demonstra.
+Não há avanço automático para outro alvo.
+
+**Evidência.** Os fluxos Standard e Deep com modelo simulado e serviço real
+rejeitaram origem divergente, ordem trocada com primeiro item igual, versão
+antiga e posição ativa incorreta mesmo tendo o mesmo ID da primeira. Ambos
+aceitaram a ordem com repetição legítima e mantiveram a operação inicial
+confirmada após recusar o segundo comprovante. Casos de interrupção parcial,
+mudança de formato e recusa continuam cobertos. 124 testes focados. Em cópia
+isolada passaram tipos, build, roteamento local e 1.157 testes (1.114 principais,
+42 de repositório, um ensaio real de navegador executado à parte).
+Electron por IPC e modelos simulados são observações separadas. As falhas
+medidas na tela seguem abertas. O próximo ensaio deve exigir aviso persistente
+e recuperação conforme os limites do usuário ao executar uma tarefa real.
+
+**Reprodução e materiais.** Ver docs/HOME_MEDIA.md, Video-fila45.json
+e Video-controle45.json. Executar com perfil descartável
+`node scripts/qualify-media-recovery.mjs DESKTOP --queue-probe`, conferir as cópias
+locais pelo ID e executar o controle independente com as duas cópias temporárias
+correspondentes. Os relatórios publicados omitem caminhos reais e arquivos.
+Os programas de prova ficam fora da execução do agente.
+O caso de revisão em task-completion.test.ts mantém dois alvos de uma operação
+de cadastro. Um único comprovante leva a bloqueio mesmo com parecer positivo.
+O middleware do executor e o pedido ao revisor foram conferidos nesse teste.
+O painel abriu 49 páginas e jogos, 241 referências e 40 imagens, em 390 e
+1.130 px sem transbordamento da página principal nem erro de JavaScript.

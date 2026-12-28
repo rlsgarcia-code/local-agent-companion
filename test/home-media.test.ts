@@ -348,7 +348,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["wrong-source", "wrong-active", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -365,9 +365,12 @@ for (const agentRuntime of ["standard", "deep"])
       const redirect = action === "redirect-copies";
       const copies = partial || restricted || redirect;
       const wrongFormat = action === "wrong-format";
+      const wrongSource = action === "wrong-source";
+      const badPlayback = action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
+      const repeated = action === "repeated-targets";
       const video = videoBatch || action === "video" || wrongFormat;
       const selectedFormat = videoBatch ? { format:"video" } : {};
-      const audio = copies || video || action === "audio" || ranked || refusedPlay || cancelled;
+      const audio = wrongSource || repeated || badPlayback || copies || video || action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
       const steps: {name:string;args:Record<string,unknown>;data:Record<string,unknown>}[] = [
@@ -377,6 +380,14 @@ for (const agentRuntime of ["standard", "deep"])
         { name: "media_player", args: { action: "play", expectedRevision: 3, itemIds: [itemId] },
           data: { revision: 4, ids: [itemId], index: 0, playing: true } },
       ];
+      if (wrongSource) steps[1]!.data.sourceId = "yt-0123456789b";
+      if (badPlayback || repeated) {
+        const other = "a".repeat(64);
+        steps[3]!.args.itemIds = [itemId, other, itemId];
+        steps[3]!.data.ids = action === "changed-order" ? [itemId, itemId, other] : [itemId, other, itemId];
+        if (action === "stale-receipt") steps[3]!.data.revision = 3;
+        if (action === "wrong-active") steps[3]!.data.index = 2;
+      }
       if (video) {
         steps[1]!.args.format = "video";
         if (!wrongFormat) steps[1]!.data.format = "video";
@@ -519,7 +530,7 @@ for (const agentRuntime of ["standard", "deep"])
               calls++;
               return {generations:[{message,text:message.text}]};
             }
-            const step = (cancelled || wrongFormat) && calls >= 2 ? undefined : steps[calls++];
+            const step = (cancelled || wrongFormat || wrongSource) && calls >= 2 ? undefined : steps[calls++];
             const message = step ? new AIMessage({
               content: "",
               tool_calls: [{ name: step.name, args: step.args, id: "audio" + calls, type: "tool_call" }],
@@ -863,7 +874,7 @@ for (const agentRuntime of ["standard", "deep"])
             });
           }
           const state = store.run(reg, run.id);
-          if ((copies || blocked || cancelled || wrongFormat || refusedPlay || action === "decline") && state.state === "failed") break;
+          if ((copies || blocked || cancelled || wrongFormat || wrongSource || badPlayback || refusedPlay || action === "decline") && state.state === "failed") break;
           if (action === "invalid-arguments") assert.notEqual(state.state, "awaiting_reconciliation");
           assert.notEqual(state.state, "failed", JSON.stringify(state.result ?? state.error));
           if (
@@ -878,12 +889,12 @@ for (const agentRuntime of ["standard", "deep"])
         if (ranked) assert.ok(stalled);
         if (choice) { assert.equal(decisions,1); assert.equal(resolved,true); }
         assert.equal(reviewed, discovery);
-        assert.equal(approvals, mismatch ? 1 : playAvailable ? 4 : copies ? partial ? 3 : 2 : cancelled || wrongFormat ? 1 : audio ? 2 : searching ? 0 : 1);
+        assert.equal(approvals, mismatch ? 1 : playAvailable ? 4 : copies ? partial ? 3 : 2 : cancelled || wrongFormat || wrongSource ? 1 : audio ? 2 : searching ? 0 : 1);
         if (batch) {
           assert.equal(queries[0],queries[1]);
           assert.equal(new Set(queries).size,10);
         }
-        assert.equal(hosts, playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(hosts, playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat || wrongSource ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -943,11 +954,19 @@ for (const agentRuntime of ["standard", "deep"])
           assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
           return;
         }
-        if (wrongFormat) {
+        if (badPlayback) {
+          assert.equal(final.state,"failed");
+          assert.equal(message.outcome,"blocked");
+          assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
+          assert.match(message.text,/não confirmou a fila/);
+          assert.equal(events.filter(e=>e.id==="audio4").at(-1)?.status,"failed");
+          return;
+        }
+        if (wrongFormat || wrongSource) {
           assert.equal(final.state, "failed");
           assert.equal(message.outcome,"blocked");
           assert.equal(message.outputs?.report?.references,undefined);
-          assert.match(message.text,/não confirmou uma cópia de vídeo/);
+          assert.match(message.text,wrongSource ? /não confirmou uma cópia de áudio/ : /não confirmou uma cópia de vídeo/);
           return;
         }
         if (cancelled) {

@@ -1,3 +1,4 @@
+import { confirmsOrderedChange } from "./ordered-effect";
 import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
 import {libraryAccess,intrinsicResults,libraryGuide,environmentGroups,environmentRoles} from "./environment-profiles";
@@ -619,42 +620,54 @@ export class OllamaDesktopRuntime extends OllamaModels {
             }
             const collection = name === "media_collection" && result.ok ? (result.data as {id?:string})?.id : undefined;
             if(result.ok) {
-              const data = result.data as {id?:string; revision?:number; sourceId?:string; added?:string[]; duplicates?:string[]; failed?:string[]; itemId?:string; playing?:boolean; ids?:string[]; index?:number} | undefined;
+              const data = result.data as {
+                id?:string; revision?:number; sourceId?:string; format?:string; itemId?:string;
+                added?:string[]; duplicates?:string[]; failed?:string[];
+                playing?:boolean; ids?:string[]; index?:number;
+              } | undefined;
+              const activeIndex = data?.index;
               const itemId = name === "media_acquire" ? data?.itemId :
-                name === "media_player" && data?.playing ? data.ids?.[data.index ?? 0] : undefined;
-              if (video && (data?.sourceId !== sourceId || (data as {format?:string})?.format !== "video" ||
-                  !itemId || !/^[a-f0-9]{64}$/.test(itemId))) {
-                failedChange = "O dispositivo não confirmou uma cópia de vídeo para a fonte solicitada.";
+                name === "media_player" && data?.playing === true && Array.isArray(data.ids) &&
+                typeof activeIndex === "number" && Number.isSafeInteger(activeIndex) ? data.ids[activeIndex] : undefined;
+              const hasTarget = typeof itemId === "string" && /^[a-f0-9]{64}$/.test(itemId);
+              // Older clients omit the default format. A different explicit format or
+              // an unrelated origin cannot establish the requested effect.
+              if (name === "media_acquire" && (!hasTarget || !sourceId || data?.sourceId !== sourceId ||
+                  (data.format ?? "audio") !== (video ? "video" : "audio"))) {
+                failedChange = video
+                  ? "O dispositivo não confirmou uma cópia de vídeo para a fonte solicitada."
+                  : "O dispositivo não confirmou uma cópia de áudio para a fonte solicitada.";
                 updateActivity(id,"context",label,failedChange,"failed","execution");
                 return failure({ok:false,error:failedChange});
               }
-              const confirmed = !(name === "media_acquire" || (name === "media_player" && action === "play")) ||
-                (typeof itemId === "string" && /^[a-f0-9]{64}$/.test(itemId));
-              if (confirmed && name === "media_acquire" && sourceId && itemId) {
+              if (name === "media_player" && action === "play") {
+                const { itemIds, expectedRevision } = mediaTools.media_player.parse(input);
+                // An empty selection resumes the current list. Only an explicit
+                // replacement authorizes a new ordered set of targets.
+                if (!hasTarget || data?.playing !== true || !Array.isArray(data.ids) ||
+                    activeIndex === undefined || activeIndex < 0 || activeIndex >= data.ids.length ||
+                    !data.ids.every(id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id)) ||
+                    !confirmsOrderedChange(expectedRevision, itemIds, data.revision, data.ids) ||
+                    (itemIds?.length && activeIndex !== 0)) {
+                  failedChange = "O player não confirmou a fila solicitada. Confira o estado antes de continuar.";
+                  updateActivity(id,"context",label,failedChange,"failed","execution");
+                  return failure({ok:false,error:failedChange});
+                }
+                if (partialSelection) partialPlayConfirmed = true;
+              }
+              if (name === "media_acquire" && sourceId && itemId) {
                 confirmedCopies.set(itemId, observedInputs.get(sourceId) ?? sourceId);
-                if (batch && callId && batch.targets.get(callId) === sourceId &&
-                    data?.sourceId === sourceId) {
+                if (batch && callId && batch.targets.get(callId) === sourceId) {
                   const receipts = batchReceipts.get(batch.messageId) ?? new Map();
                   receipts.set(callId,{id:itemId, source:sourceId});
                   batchReceipts.set(batch.messageId,receipts);
                 }
               }
-              if (partialSelection) {
-                const requested = partialSelection;
-                if (!confirmed || data?.playing !== true || data.index !== 0 || data.ids?.length !== requested.length ||
-                    playerRevision === undefined || data.revision !== playerRevision + 1 ||
-                    !requested.every((id,i)=>data.ids?.[i] === id)) {
-                  failedChange = "O player não confirmou a fila solicitada. Confira o estado antes de continuar.";
-                  updateActivity(id,"context",label,failedChange,"failed","execution");
-                  return failure({ok:false,error:failedChange});
-                }
-                partialPlayConfirmed = true;
-              }
-              if (confirmed && effect && (itemId || collection)) {
+              if (effect && (itemId || collection)) {
                 const entry = resultReferences.safeParse([{ operation: effect, id: itemId ?? collection }]);
                 if (entry.success) report.references = [...(report.references ?? []), ...entry.data].slice(-12);
               }
-              if (confirmed) executionEvidence.push({kind:read?"media_read":"media_effect",
+              executionEvidence.push({kind:read?"media_read":"media_effect",
                 effect, coverage:coverage && {scope:coverage.scope,returned:coverage.returned,partialPage:coverage.partialPage},
                 receiptId:runtime.toolCall?.id,
                 resultIds:name === "media_import" ? [...(data?.added ?? []), ...(data?.duplicates ?? [])]

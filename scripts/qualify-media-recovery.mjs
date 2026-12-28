@@ -249,9 +249,61 @@ try {
       assert.deepEqual(q.ids,items);
       assert.equal(q.playing,false);
       assert.deepEqual(await audit(),observation.reopened.audit);
+
+      // Probe a real click and a fresh UI read. Keep normal player errors intact.
+      const clickNext=async()=>{
+        const marker=await page.evaluate(()=>{
+          const notices=[];
+          const el=document.querySelector("#home-status");
+          const m=new MutationObserver(()=>notices.push(el.innerText));
+          m.observe(el,{childList:true,subtree:true,characterData:true});
+          const handle=window.probeHandle={m,notices,index:events.length};
+          return handle.index;
+        });
+        const button=page.locator("#home-next");
+        assert.ok(await button.isEnabled());
+        await button.click({timeout:4000});
+        await page.waitForFunction(start=>events.length>start || probeHandle.notices.some(x=>x.trim()),marker,{timeout:5000});
+        await page.waitForTimeout(150);
+        const view=await page.evaluate(()=>{
+          const {m,notices,index}=probeHandle;
+          m.disconnect();
+          return {now:document.querySelector("#home-now").innerText,notice:document.querySelector("#home-status").innerText,
+            events:events.slice(index),notices};
+        });
+        return {name:"next",view,queue:await state()};
+      };
+      const next=await clickNext();
+      observation.gap.manual=next;
+      // Keep local paths out of shared test reports and console logs.
+      const summary=text=>text.split(root).join("[temporary profile]");
+      next.view.notice=summary(next.view.notice);
+      next.view.notices=next.view.notices.map(summary);
+      console.log("MANUAL",next.queue.index,next.queue.playing,Boolean(next.view.notice));
+      assert.deepEqual(next.queue,q);
+      assert.deepEqual(next.view.events,[]);
+
+      assert.deepEqual(await audit(),observation.reopened.audit);
     }finally{
       if((await readdir(root)).includes(path.basename(missing)))await rename(missing,middle);
     }
+    // After the copy returns use the same Next control, keeping the original queue.
+    assert.deepEqual((await state()).ids,items);
+    await page.evaluate(()=>{window.events=[]});
+    await page.locator("#home-next").click({timeout:4000});
+    await page.waitForFunction(()=>events.some(e=>e.type==="playing"));
+    await page.waitForFunction(()=>events.filter(e=>e.type==="ended").length>=2);
+    await page.waitForFunction(async()=>!(await window.companion.home("tool",{tool:"media_player",input:{action:"state"}})).data.playing);
+    observation.resumed={events:await page.evaluate(()=>events),queue:await state(),
+      notice:await page.locator("#home-status").innerText(),now:await page.locator("#home-now").innerText()};
+    console.log("RESUMED",observation.resumed.queue.index,observation.resumed.events.map(e=>e.type),observation.resumed.notice.slice(0,90));
+    assert.deepEqual(observation.resumed.events.map(e=>e.type),["playing","ended","playing","ended"]);
+    assert.deepEqual(observation.resumed.events.filter(e=>e.type==="ended").map(e=>e.id),items.slice(1));
+    assert.deepEqual(observation.resumed.events.filter(e=>e.type==="ended").map(e=>e.frames),[24,24]);
+    assert.deepEqual(observation.resumed.queue.ids,items);
+    assert.equal(observation.resumed.queue.index,2);
+    assert.equal(observation.resumed.queue.playing,false);
+    assert.deepEqual(await audit(),observation.reopened.audit);
     await page.evaluate(()=>{window.events=[]});
     await play(items);
     await page.waitForFunction(()=>events.filter(e=>e.type==="ended").length===3);

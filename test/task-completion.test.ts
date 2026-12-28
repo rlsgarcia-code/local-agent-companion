@@ -685,6 +685,8 @@ test("an independent service retains two deliverables and rejects a positive ver
   const model = {invoke: async (messages:BaseMessage[]) => {
     const input = JSON.parse(messages.at(-1)!.text);
     if ("draftAnswer" in input) {
+      assert.ok(messages.some(m => m.text.includes("Distinguish acceptance, start and completion") &&
+        m.text.includes("last stage the user requested") && m.text.includes("every intended occurrence")));
       reviewed++;
       assert.deepEqual(input.contract.requiredEffects, [op, op]);
       assert.deepEqual(input.contract.acceptanceCriteria, ["A existe", "B existe"]);
@@ -709,6 +711,8 @@ test("an independent service retains two deliverables and rejects a positive ver
   }});
   const agent = createAgent({model:new FakeToolCallingModel(), tools:[], middleware:[middleware, inspect]});
   const result = await agent.invoke({messages:[{role:"user",content:request}]});
+  assert.ok(prompts.some(text => text.includes("An acknowledgment proves only the observed stage") &&
+    text.includes("fresh read-only observations")));
   assert.ok(prompts.some(text => text.includes("Preserve requested order and duplicates") &&
     text.includes("only when authorized and safe") && text.includes("without repeating confirmed effects")));
   assert.equal(reviewed, 1);

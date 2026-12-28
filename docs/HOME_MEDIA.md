@@ -571,3 +571,31 @@ reabertura. Para vídeo, compara também a reutilização, as trilhas, o número
 quadros e a resolução. O campo `accuracyPassed` registra separadamente a
 tolerância de frequência. O relatório público não contém os arquivos para
 essa reprodução e o script não faz buscas nem downloads.
+
+## O que um recibo de operação demonstra
+
+O executor confere as propriedades declaradas na proposta autorizada com a
+resposta do dispositivo antes de registrar o efeito. Para aquisição, compara a
+origem, o formato e a identidade local. A omissão histórica do formato corresponde
+ao padrão de áudio. Para iniciar uma seleção explícita, compara todos os IDs na
+ordem recebida, inclusive repetições, a posição inicial, o estado ativo e o avanço
+unitário da revisão. A retomada de uma fila existente permite começar na posição
+ativa. A aplicação continua responsável pela autoridade sobre a fila, a revisão,
+as decisões locais e a execução. Uma divergência mantém o que já foi comprovado
+e pede inspeção do estado. Nunca justifica uma segunda alteração automática.
+
+O início confirmado cobre somente o início. Para comprovar execução até o fim,
+verificar eventos de término por posição, a ordem final e os itens pendentes.
+Reproduzir o ensaio de interrupção local com um desktop descartável, build
+de testes e engine adjacente, sem rede e com os sinais sintéticos da B35.
+
+```sh
+node scripts/qualify-media-recovery.mjs DESKTOP --queue-probe
+node scripts/qualify-media-gap-control.mjs A.mp4 B.mp4 CONTROLE.json
+```
+
+O segundo comando aceita apenas as duas cópias sintéticas restauradas, cada
+uma com 24 quadros e menos de 1 MiB. Usa Chrome offline com áudio silenciado
+e compara uma pausa explícita, continuidade autorizada e a fila completa.
+O campo complete no ensaio indica que o roteiro terminou. O resultado de produto
+depende da comparação dos eventos, do aviso e do estado com o pedido.
