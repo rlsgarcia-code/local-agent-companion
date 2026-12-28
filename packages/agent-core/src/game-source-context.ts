@@ -101,6 +101,28 @@ export function verifiedGameFile(value: unknown, path: string) {
     createHash("sha256").update(content).digest("hex") === file.sha256 ? file : undefined;
 }
 
+// A full write has stronger evidence than an edit: the exact bytes are
+// available on both sides of the tool boundary. Never infer them from a
+// successful status alone, or from projected arguments.
+export function confirmedGameWrite(name: string, args: unknown, receipt: unknown) {
+  if (name !== "game_write_file" && name !== "game_create_files") return;
+  const request = gameAgentSchemas[name].safeParse(args).data;
+  const saved = z.object({
+    id:z.string(),revision:z.number().int().positive(),contentHash:gameFile.shape.sha256,
+    committedFiles:z.array(z.object({path:z.string(),sha256:gameFile.shape.sha256,size:z.number().int().nonnegative()})),
+  }).safeParse(receipt).data;
+  if (!request || !saved || !Number.isSafeInteger(saved.revision) || request.projectId !== saved.id || request.expectedRevision + 1 !== saved.revision ||
+      ("encoding" in request && request.encoding !== "utf-8")) return;
+  const files = "files" in request ? request.files : [request];
+  if (saved.committedFiles.length !== files.length) return;
+  for (const file of files) {
+    const committed = saved.committedFiles.find(c => c.path === file.path);
+    if (!committed || committed.size !== Buffer.byteLength(file.content) ||
+        committed.sha256 !== createHash("sha256").update(file.content).digest("hex")) return;
+  }
+  return saved;
+}
+
 // A completed edit or collection closes a phase. Walk backwards so a later
 // explicit re-read always stays visible. Stop at the previous user turn.
 export function projectGameReadHistory(messages: BaseMessage[], canInspectReports: boolean): BaseMessage[] {
@@ -108,6 +130,10 @@ export function projectGameReadHistory(messages: BaseMessage[], canInspectReport
   const key = (projectId:string, revision:number) => JSON.stringify([projectId, revision]);
   const view = messages.slice();
   const edits = new Map<string, number>();
+  // A replacement makes the old bytes of this path historical. Keep reads
+  // of other files intact: they can still be needed for the next change.
+  const replaced = new Map<string, number>();
+  const fileKey = (projectId: string, path: string) => JSON.stringify([projectId, path]);
   let end = messages.length;
   for (let i = messages.length - 1; i >= 0; i--) {
     const turn = messages[i]!;
@@ -125,10 +151,18 @@ export function projectGameReadHistory(messages: BaseMessage[], canInspectReport
       if (!isToolMessage(result) || result.status !== "success" || typeof result.content !== "string") continue;
       const call = byId.get(result.tool_call_id);
       if (!call?.id || call.name !== result.name ||
-          !["game_edit_file", "game_read_file", "game_quality", "game_validate", "game_job"].includes(call.name)) continue;
+          !["game_edit_file", "game_write_file", "game_read_file", "game_quality", "game_validate", "game_job"].includes(call.name)) continue;
       let value;
       try { value = JSON.parse(result.content); } catch { continue; }
       if (!value || value.ok === false || value.error || value.denied) continue;
+      if (call.name === "game_write_file" && calls.length === 1) {
+        const saved = confirmedGameWrite(call.name, call.args, value);
+        if (saved) {
+          const target = fileKey(saved.id, saved.committedFiles[0]!.path);
+          replaced.set(target, Math.max(replaced.get(target) ?? 0, saved.revision));
+        }
+        continue;
+      }
       if (call.name === "game_edit_file" && calls.length === 1) {
         const parsed = gameAgentSchemas.game_edit_file.safeParse(call.args);
         if (parsed.success && value.id === parsed.data.projectId &&
@@ -145,16 +179,16 @@ export function projectGameReadHistory(messages: BaseMessage[], canInspectReport
         tested.set(id, job?.sourceHash ?? null);
         continue;
       }
-      if ((!edits.size && !tested.size) || result.content.length < 2048) continue;
+      if ((!edits.size && !replaced.size && !tested.size) || result.content.length < 2048) continue;
       let projected;
       if (call.name === "game_read_file") {
         const parsed = gameAgentSchemas.game_read_file.safeParse(call.args);
         if (!parsed.success) continue;
         const { projectId, revision, textPage, path } = parsed.data;
         const pinned = textPage?.revision ?? revision;
-        const newer = edits.get(projectId);
+        const newer = Math.max(edits.get(projectId) ?? 0, replaced.get(fileKey(projectId, path)) ?? 0);
         if (!pinned) continue;
-        const superseded = newer !== undefined && pinned < newer;
+        const superseded = pinned < newer;
         const testedHash = tested.get(key(projectId, pinned));
         if (!superseded && (!testedHash || (textPage && testedHash !== value.sourceHash))) continue;
         const file = verifiedGameFile({file:value.file,encoding:value.encoding,content:value.content},path);

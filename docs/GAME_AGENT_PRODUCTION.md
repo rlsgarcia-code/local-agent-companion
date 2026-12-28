@@ -375,7 +375,7 @@ build. Interfaces e modelos não fornecem o campo `ready`. Um projeto pode ter u
 alteração concluída e continuar sem aceite de jogo completo. Preview executável,
 exportação de fonte, pacotes e playtests conservam seus próprios requisitos.
 
-### Contexto após uma edição
+### Contexto após uma gravação
 
 Para entrega ou revisão que exige playtest, o executor compacto pode voltar à
 verificação após uma edição confirmada. O histórico deve vincular a chamada e
@@ -383,6 +383,12 @@ os arquivos gravados à revisão e ao hash atuais do serviço. Leituras e verifi
 de formato subsequentes precisam apontar para a mesma revisão. Uma nova instrução,
 negação, falha, recibo incompleto, build, mudança de projeto ou pedido de manual
 encerra essa orientação. O escopo exige acesso a build, validação e catálogo.
+
+O foco abrange alterações por âncoras, substituições integrais e criação em lote.
+Em gravações UTF-8 integrais, as ferramentas e o recibo precisam concordar em
+todos os caminhos, tamanhos e hashes SHA-256 dos bytes. Uma receita inválida
+requer diagnóstico. O recibo de uma gravação só identifica o material a verificar.
+Os critérios de entrega e a autoridade de validação permanecem independentes.
 
 A projeção troca instruções detalhadas de autoria e manuais de coletores pelo
 índice e pelo próximo trabalho de verificação. O agente pode pedir os detalhes
@@ -428,7 +434,9 @@ conferidos. O resultado serializado deve ter pelo menos 2.048 caracteres e
 a substituição deve ser menor. Ela preserva metadados e os argumentos para
 recuperar o arquivo. Não altera a mensagem persistida.
 
-A substituição requer uma edição posterior confirmada em revisão mais nova
+Uma regravação integral UTF-8 comprovada por revisão, caminho, tamanho e digest também encerra leituras antigas daquele mesmo arquivo. A leitura de outros caminhos e a releitura posterior ficam disponíveis.
+
+Nos demais casos a substituição requer uma edição posterior confirmada em revisão mais nova
 do projeto ou uma coleta completa e aprovada da mesma revisão. Na coleta,
 a chamada e o recibo precisam corresponder, com todos os relatórios presentes
 e todas as verificações aprovadas. Isso não confere qualidade de publicação.

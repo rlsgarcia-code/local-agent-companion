@@ -993,6 +993,24 @@ test("after a confirmed edit the executor can recover pinned reads without losin
   const history = [new AIMessage({content:"", tool_calls:[read,quality]}), report,source,
     new AIMessage({content:"", tool_calls:[edit]}), saved];
   const original = JSON.stringify(history);
+  const replacement = {id:"write",name:"game_write_file",
+    args:{projectId,expectedRevision:revision,path,mime:file.mime,content:"new"}};
+  const committed = {path,size:3,sha256:createHash("sha256").update("new").digest("hex")};
+  const write = (patch:object={})=>[
+    new AIMessage({content:"",tool_calls:[replacement]}),
+    result(replacement,{...receipt,committedFiles:[committed],...patch})
+  ];
+  const originalRead = history.slice(0,3);
+  const replaced = projectGameReadHistory([...originalRead,...write()],true);
+  assert.equal(JSON.parse(replaced[2]!.text).newerRevision,3);
+  assert.deepEqual(JSON.parse(replaced[2]!.text).recover.args,read.args);
+  assert.equal(replaced[1],report);
+  for (const patch of [{id:"other"},{revision:2},{denied:true},{committedFiles:[]},
+    ...[{size:2},{path:"src/other.ts"},{sha256:file.sha256}].map(entry=>({committedFiles:[{...committed,...entry}]}))]) {
+    assert.equal(projectGameReadHistory([...originalRead,...write(patch)],true)[2],source);
+  }
+  assert.equal(projectGameReadHistory([...originalRead,new HumanMessage("new request"),...write()],true)[2],source);
+  assert.equal(projectGameReadHistory([...write(),...originalRead],true).at(-1),source);
   const again = {...read, id:"again"};
   const reread = result(again,data);
   const view = projectGameReadHistory([...history, new AIMessage({content:"",tool_calls:[again]}), reread], true);
@@ -1308,6 +1326,18 @@ test("rebuild guidance follows a saved revision across pinned reads without gran
   const recipe=(patch:object={},revision:number|undefined=4)=>batch(["check","game_check_tests",{projectId:"demo",revision},
     {...project,path:"data/playtests.json",fileHash:"d".repeat(64),valid:true,issues:[],omittedIssues:0,scenarioCount:1,stepCount:2,...patch}]);
   const turn=[...change(),...read(),...recipe()];
+  const content="one",mime="text/plain",path=file.path;
+  const committed={...file,size:3,sha256:createHash("sha256").update(content).digest("hex")};
+  const save=(name:string,patch:object={},args:object={})=>batch(["save",name,
+    {projectId:"demo",expectedRevision:3,...(name==="game_write_file"?{path,mime,content}:{files:[{path,mime,content}]}),...args},
+    {id:"demo",revision:4,contentHash:project.sourceHash,committedFiles:[committed],...patch}]);
+  for(const method of ["game_write_file","game_create_files"]){
+    assert.equal(studioRebuildTurn(save(method),proof),true);
+    assert.equal(studioRebuildTurn(save(method,{recipeChecks:[{valid:false}]}),proof),false);
+    assert.equal(studioRebuildTurn(save(method,{committedFiles:[file]}),proof),false);
+    assert.equal(studioRebuildTurn(save(method,{committedFiles:[committed,committed]}),proof),false);
+  }
+  assert.equal(studioRebuildTurn(save("game_write_file",{},{encoding:"base64"}),proof),false);
   assert.equal(studioRebuildTurn(change(),proof),true);
   assert.equal(studioRebuildTurn(turn,proof),true);
   assert.equal(studioRebuildTurn(turn,()=>({...proof(),approvalWasDenied:true})),false);

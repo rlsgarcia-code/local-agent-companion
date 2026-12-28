@@ -9,7 +9,7 @@ App instalado 0.13.20, engine 1.1.19 e02a066 assinado. Interfaces via SDK e
 Electron, sem mudança de autoridade, perfil pessoal, distribuição ou KidOS.
 Cada alteração é reversível por commit. Não há migração de dados prevista.
 
-[Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
+[Estimativa B43](#b43--avanço-estimado-em-67) · [Estimativa B42](#b42--avanço-estimado-em-63) · [Estimativa B41 e evidências](#b41--quanto-falta-para-os-três-objetivos)
 
 ## Meta vigente
 
@@ -39,7 +39,7 @@ identificam os ensaios históricos do protocolo v1.
 | 2D de vista lateral | Correr, saltar e aterrissar em desníveis e plataformas com controle do tempo. Verificar início, progressão e controle por toque e teclado. | Jardim dos Ventos mede voo livre e Pulso de Luz mede deslocamento em um eixo. B42 concluiu três pontes por teclado após recompilação externa. Faltam entrega autônoma, caminho alto final, placar em paisagem e aceite humano. |
 | 2D de vista superior | Explorar em quatro direções, ler obstáculos e passagens, resolver desafios no mapa com colisão e retornar por uma rota aberta. | B40 permite terminar três ilhas com teclado e toque. Falta exigir a volta pelo mapa, melhorar a leitura dos controles e concluir a entrega autônoma. |
 | 3D | Profundidade real, câmera em perspectiva, colisões e controle legível nos três setores. | Arcos de Névoa tem evidências de campanha e lacunas de revisão e dificuldade. |
-| Híbrido | Demonstrar em uma partida uma troca jogável entre as três perspectivas. Reter progresso, controles, vida e itens e recuperar a partida após derrota. | Experimento adicional pendente. Medir coerência da mudança de câmera e da ação seguinte. |
+| Híbrido | Demonstrar em uma partida uma troca jogável entre as três perspectivas. Reter progresso, controles, vida e itens e recuperar a partida após derrota. | B43 completou a entrega por teclado e toque simulado após build externo. Falta entrega autônoma, rever a profundidade da fase lateral e validar em aparelho físico. |
 
 O objetivo de comparação é a qualidade da experiência entregue ao jogador.
 Nas gerações B20, B25, B34b, B39 e B40 o executor do Companion foi
@@ -2765,3 +2765,72 @@ são ferramentas oferecidas ao agente. Brasa-hashes42.json identifica arquivos
 locais, Brasa-geracao42.json o pedido e o modelo, Brasa-projecao42.json a
 estimativa e os diretórios `Brasa42-*` os relatórios de execução. O código do
 agente não inclui scripts de navegação desses jogos.
+
+## B43 · Avanço estimado em 67%
+
+**Game Design 50% · Code 70% · Músicas e Vídeos 80%.** Média de 66,7%,
+pelos cinco marcos de B41 em cada ambiente. Campanha híbrida passa de
+0 para 10/20. Os outros 14 marcos conservam a avaliação anterior. A nova
+evidência mede a capacidade que a geração já tinha antes do ajuste.
+
+### Correio das Nuvens · uma encomenda, três perspectivas
+
+Pedido original em games-v3.json, chave mixed. Uma geração isolada em Deep,
+base ccb33e1, engine 1.1.20, 177,2 s, limite de 40 chamadas e reserva de
+520 mil tokens. Modelos e manifesto local em Correio43-geracao.json.
+Após gravar seis arquivos e corrigir dois roteiros inválidos, o agente esgotou
+a reserva antes do primeiro build. A rodada falhou. Compilei externamente a
+revisão 7 com o SDK em projeto descartável, conferindo os seis hashes e
+preservando o código original. A referência Codex recebeu o mesmo pedido, com
+autoria separada e ajustes após o primeiro teste. Custos, modelos e oportunidades
+de iteração diferentes. A comparação de produto usa as duas versões jogáveis.
+
+| Prova externa | Companion | Referência Codex |
+|---|---|---|
+| Teclado, 1031 × 580 | Após dano no porto, 2 vidas e 300 pontos na lateral. Repetir restaurou esse estado. Entrou no voo com 600 e entregou com 900 e 2 vidas. | Passou de 400 a 700 e terminou com 1.375 e uma vida. Cada jogo tem sua escala. |
+| Toque simulado em 390 × 844, 568 × 320 e 320 × 568 | Três vitórias com três vidas. Entrada, pausa e retomada por toque. | O primeiro roteiro parou no canal. Com ajuste de tempo chegou ao voo nas três telas e perdeu nessa etapa. Vitória por toque permanece aberta. |
+| Recuperação | Derrota e repetição no porto. Repetição após derrota em voo restaurou 600 pontos e três vidas na terceira fase. | Derrota na lateral seguida de repetição com 400 e três vidas. |
+| Relatórios do Studio | Console e três cenários aprovados. Abertura reprovada. | Após ajustes, abertura, console e dois cenários próprios aprovados. |
+
+O Companion orientou melhor a próxima ação e facilitou o uso do impulso por
+toque. No andaime, uma vez alinhado, repetir o impulso bastava para avançar.
+A referência exigiu controlar deslocamento e salto e ofereceu mais detalhes
+visuais na cidade. Essa combinação também foi mais difícil de acertar por toque.
+Ambos deixam espaço ocioso em retrato. A encomenda tem continuidade narrativa
+com entrega no final. Sem teste independente de inventário. Faltam avaliação de
+diversão por pessoas, aparelho físico e demonstração de entrega autônoma.
+
+O coletor de abertura em adapter-game-browser/src/collect.ts mede o primeiro
+canvas. Na abertura ele estava oculto, reservado ao 3D. O mapa 2D visível
+tinha pixels distintos no menu e no porto, conforme Correio43-canvas.json.
+Mantive a reprovação original. A divergência impede atestar o conjunto da entrega
+e pede evidência visível do agente antes de decidir o que corrigir.
+
+### Mudança geral no agente e limites da evidência
+
+Depois de criação em lote ou gravação integral UTF-8 confirmada, o agente pode
+voltar à verificação da revisão atual. Exige correspondência de projeto,
+revisão, caminhos, tamanhos, hashes, recibo e evidência atual válida. O histórico
+pode abreviar leituras antigas do mesmo caminho substituído. As demais leituras
+continuam disponíveis. Mantém acesso, aprovações, checkpoints e critérios de
+entrega. A orientação pede confrontar resultados conflitantes com a observação
+real. A decisão independe de título, perspectiva, caso de teste e modelo.
+
+Na reprodução offline dos 27 registros, a projeção caiu de 132.346 para
+99.503 bytes. Mudaram dois retornos de orientação do Studio. A projeção da
+chamada passou de 281.823 para 248.980 ante 256.788 disponíveis, margem
+estimada de 7.808. O controle B42 preservou 31 mensagens, com 102 bytes a mais
+nas instruções. A projeção só mede a próxima chamada. Faltam nova geração
+e comprovação do fechamento dentro da reserva. Verificação de tipos, build,
+1.100 testes de unidade, 42 de repositório e um teste de navegador que passou
+separadamente em ambiente local isolado. Roteamento local aprovado.
+
+**Como conferir.** No painel local, abrir os dois jogos ou consultar
+Correio43-Companion.json e Correio43-Codex.json. Em uma cópia, definir O como
+a raiz do painel, Q como pasta temporária e usar Chrome com playwright-core e
+áudio mudo. Executar com Node em Correio43-roteiros os scripts route43.cjs
+com argumentos Companion e Codex separadamente, touch43.cjs e touch43d.cjs,
+recovery43.cjs, defeat43c.cjs e third43.cjs. O diagnóstico boot43.cjs depende
+também de dist-tests na raiz do checkout. Os tempos dos comandos foram ajustados
+por jogo e dependem dos quadros. Os roteiros observam a interface e ficam fora
+do produto. Correio43-hashes.json identifica fontes, entregas e roteiros locais.
