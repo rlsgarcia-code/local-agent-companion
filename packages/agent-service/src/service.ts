@@ -60,7 +60,9 @@ import {
   type HumanInputResponse,
   type PendingHumanInput,
 } from "../../contracts/src/index";
-import { namespace } from "./security";
+import { namespace, tokenDigest } from "./security";
+import { mediaTicket, mediaBinding, mediaPrincipal, applicationMediaCapability } from "../../contracts/src/application-media";
+import { basename as projectName } from "node:path";
 import { Store, desktopWorkspaceReadTools, isDesktopWorkspaceRead } from "./store";
 import { Transfers } from "./transfers";
 import { Goals } from "./goals";
@@ -139,6 +141,9 @@ export class AgentService {
   private readonly goals: Goals;
   private readonly memory: ProductMemory;
   private readonly workspaceMemory: WorkspaceMemory;
+  // Bind one request to the authenticated installation, without exporting a
+  // reusable engine credential or accepting an identity supplied by an app.
+  private readonly mediaTickets = new Map<string, {client:string; connection:string; audience:string; until:number}>();
   private readonly homes = new Map<string,string>();
   private readonly personal: PersonalMemory;
   private homeScope(reg:Registration, id:string) {
@@ -395,6 +400,31 @@ export class AgentService {
     if (method.startsWith("games.workflows.") && reg.product === "kidos") throw new AgentError(errors.forbidden, "KidOS production stages and budgets require their protected Core integration.");
     const p = params ?? {};
     switch (method) {
+      case "app.media.ticket": {
+        if (reg.product !== "companion-app") throw new AgentError(errors.forbidden, "Application only.");
+        const { audience } = z.object({audience:mediaTicket}).strict().parse(p);
+        const now = Date.now();
+        for (const [key, value] of this.mediaTickets)
+          if (value.until <= now) this.mediaTickets.delete(key);
+        if (this.mediaTickets.size >= 256) throw new AgentError(errors.unavailable, "Too many pending local proofs.");
+        const ticket = randomUUID().replaceAll("-","") + randomUUID().replaceAll("-","");
+        this.mediaTickets.set(tokenDigest(ticket), {client:reg.id, audience, connection, until:now+30_000});
+        return {ticket};
+      }
+      case "desktop.media.identify": {
+        if (reg.product !== "companion-mac" || !this.homes.has(connection) || this.store.clientRegistration(reg.id)?.product!=="companion-mac")
+          throw new AgentError(errors.forbidden, "A bound desktop is required.");
+        const {ticket, audience} = mediaBinding.parse(p);
+        const key = tokenDigest(ticket);
+        const proof = this.mediaTickets.get(key);
+        if (!proof || proof.until <= Date.now() || proof.audience !== audience)
+          throw new AgentError(errors.forbidden, "Invalid or expired application proof.");
+        this.mediaTickets.delete(key);
+        const target = this.store.clientRegistration(proof.client);
+        if (target?.product !== "companion-app")
+          throw new AgentError(errors.forbidden, "Inactive application.");
+        return mediaPrincipal.parse({id:target.id,profile:target.profile,project:projectName(target.workspace).slice(0,128)});
+      }
       case "desktop.home.bind": {
         if(reg.product!=="companion-mac")throw new AgentError(errors.forbidden,"Desktop only.");
         const {secret}=z.object({secret:z.string().uuid()}).strict().parse(p);
@@ -808,13 +838,13 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
-            ...(reg.product === "companion-mac" ? ["workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability] : []),
+            ...(reg.product === "companion-mac" ? [applicationMediaCapability,"workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability] : []),
             ...(reg.product !== "companion-app" ? ["installed-tool-invocation-v1", "installed-tool-inspection-v1"] : []),
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
             "ollama-model-jobs",
             "model-assistance",
             "public-session-snapshots",
-            ...(reg.product === "companion-app" ? applicationCapabilities.filter(name => reg.workspace || name === "app-catalog-v1") : [
+            ...(reg.product === "companion-app" ? [applicationMediaCapability, ...applicationCapabilities.filter(name => reg.workspace || name === "app-catalog-v1")] : [
               "game-projects-v2",
               "game-mutation-inspection-v1",
               "game-revision-comparison-v1",
@@ -2461,6 +2491,8 @@ export class AgentService {
     return { ...input, ...(record.response ? { response: humanInputResponse.parse(record.response) } : {}) };
   }
   disconnect(connection: string): void {
+    for (const [key, proof] of this.mediaTickets)
+      if (proof.connection === connection) this.mediaTickets.delete(key);
     this.homes.delete(connection);
     if (this.closed) return;
     for (const [id, wait] of this.pending) {

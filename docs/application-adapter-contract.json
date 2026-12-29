@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "engine": "1.1.21",
+  "engine": "1.1.22",
   "protocol": "1.0",
   "applicationProduct": "companion-app",
-  "sdkArtifact": "companion-sdks-1.1.21.tar.gz",
+  "sdkArtifact": "companion-sdks-1.1.22.tar.gz",
   "publicSdkExports": [
     ".",
     "./bootstrap",
@@ -108,6 +108,15 @@
       "app.handoff.revoke"
     ]
   },
+  "optionalTypeScriptExtensions": {
+    "app-media-v1": {
+      "minimumEngine": "1.1.22",
+      "minimumSdk": "1.1.22",
+      "desktop": "companion-mac",
+      "broker": "CompanionInterfaceBroker.media",
+      "methods": ["capabilities", "authorize", "media_search", "media_acquire", "status", "wait", "cancel", "inspect", "read", "stream"]
+    }
+  },
   "applicationRunPolicy": {
     "runtime": "standard",
     "modeForWrites": "review",
@@ -115,6 +124,6 @@
       "app-decisions-v1",
       "app-handoff-v1"
     ],
-    "releaseCandidate": "1.1.21"
+    "releaseCandidate": "1.1.22"
   }
 }

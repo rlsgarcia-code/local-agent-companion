@@ -1,3 +1,6 @@
+import {BrokerMediaError} from "./application-media";
+import {createHash} from "node:crypto";
+import { mediaEnvelope,mediaPrincipal, type AppMediaRequest, type ApplicationMediaPrincipal } from "@companion/client-sdk/contracts";
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -19,6 +22,11 @@ type InterfaceBrokerOptions = {
   configure: (input: InterfaceModelConfiguration) => Promise<InterfaceModelConfiguration>;
   leaseOpenAi: (targetClientId?: string) => Promise<void>;
   openSettings: () => void;
+  media?:{
+    identify:(ticket:string, audience:string)=>Promise<ApplicationMediaPrincipal>;
+    handle:(identity:ApplicationMediaPrincipal,request:AppMediaRequest)=>Promise<unknown>;
+    dispose:()=>void;
+  };
   descriptorPath?: string;
 };
 
@@ -54,11 +62,30 @@ export function interfaceBrokerDescriptorPath(): string {
 export async function startInterfaceBroker(options: InterfaceBrokerOptions): Promise<{ close: () => Promise<void>; descriptorPath: string }> {
   const token = randomBytes(32).toString("base64url");
   const descriptorPath = options.descriptorPath ?? interfaceBrokerDescriptorPath();
+  const mediaAudience = createHash("sha256").update(token).digest("hex");
   let server: Server;
   server = createServer(async (request, response) => {
     try {
       if (request.headers.authorization !== `Bearer ${token}`) return respond(response, 401, { detail: "Unauthorized local interface." });
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/v1/app-media") {
+        if (!options.media) return respond(response,503,{code:"unavailable"});
+        if (request.method !== "POST" || request.headers.origin || request.headers["content-type"]!=="application/json")
+          return respond(response,403,{code:"unauthorized"});
+        let raw;
+        try {raw=mediaEnvelope.safeParse(await body(request))} catch {return respond(response,400,{code:"invalid_request"})}
+        if(!raw.success) return respond(response,400,{code:"invalid_request"});
+        let principal:ApplicationMediaPrincipal;
+        try {principal=mediaPrincipal.parse(await options.media.identify(raw.data.ticket,mediaAudience))}
+        catch { return respond(response,403,{code:"unauthorized"}) }
+        try {
+          const data=await options.media.handle(principal, raw.data.request);
+          return respond(response,200,{data});
+        } catch(error) {
+          const code=error instanceof BrokerMediaError?error.code:"unavailable";
+          return respond(response,422,{code});
+        }
+      }
       if (request.method === "GET" && url.pathname === "/v1/model-configuration") {
         return respond(response, 200, await options.configuration());
       }
@@ -94,6 +121,7 @@ export async function startInterfaceBroker(options: InterfaceBrokerOptions): Pro
   await mkdir(path.dirname(descriptorPath), { recursive: true, mode: 0o700 });
   const descriptor = {
     protocolVersion: 1,
+    ...(options.media && {mediaAudience}),
     baseUrl: `http://127.0.0.1:${address.port}`,
     token,
     pid: process.pid,
@@ -108,6 +136,7 @@ export async function startInterfaceBroker(options: InterfaceBrokerOptions): Pro
   return {
     descriptorPath,
     close: async () => {
+      options.media?.dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(descriptorPath, { force: true });
     },

@@ -42,6 +42,7 @@ import type { GameWorkflow, GameWorkflowSnapshot, GameWorkflowEvent } from "../.
 import {gameRevisionCompare,gameRevisionComparison,type GameRevisionComparison} from "../../contracts/src/game-comparison";
 import {gameFileCompare,gameFileComparison,type GameFileComparison} from "../../contracts/src/game-file-comparison";
 import type { InferenceBudgetSnapshot } from "../../contracts/src/inference-budget";
+export * from "./application-media";
 export { CompanionInterfaceBroker, interfaceBrokerDescriptorPath, type InterfaceModelConfiguration } from "./interface-broker";
 
 export type HostResponses = Map<string, { signature: string; response: Promise<unknown> }>;
@@ -68,6 +69,11 @@ export class AgentClient {
   get connected(): boolean {
     return Boolean(this.socket && !this.socket.destroyed);
   }
+  /** The service derives the product and profile from this authenticated connection. */
+  applicationMediaTicket(audience: string): Promise<{ticket: string}> {
+    return this.call("app.media.ticket", {audience});
+  }
+
   async connect(): Promise<void> {
     if (this.socket && !this.socket.destroyed) return;
     const expected = new X509Certificate(this.options.certificate)

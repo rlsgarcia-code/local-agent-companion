@@ -404,6 +404,49 @@ export class MediaLibrary {
     if (erase && entry.file && path.dirname(entry.file) === path.join(this.root, "media"))
       await unlink(entry.file);
   }
+  // The broker exposes the same private catalog, never its paths. Project
+  // only verified local videos and canonical references, including cache hits.
+  async applicationCandidate(id:string) {
+    this.deleteExpired();
+    const entry = this.get(id);
+    const item = entry?.item ?? this.candidates.get(id);
+    if (!item || (item.expires && item.mode === "reference" && item.expires <= Date.now())) return;
+    const sourceId = item.mode === "reference" ? item.id : item.sourceId;
+    const url = sourceId && /^yt-[A-Za-z0-9_-]{11}$/.test(sourceId) ? sourceURL(sourceId) : undefined;
+    if (item.mode === "reference" && (!url || item.url !== url)) return;
+    const video = item.mode === "reference" ? this.db.prepare(
+      "SELECT id FROM entries WHERE json_extract(record,'$.item.sourceId')=? AND json_extract(record,'$.item.type')='video'"
+    ).get(id) : undefined;
+    const local = video ? this.get(String(video.id)) : item.type === "video" ? entry : undefined;
+    const live = local?.item.mode==="copy" && local.file && await this.matchesFile(local.file,local.identity);
+    const latest = this.get(id)?.item ?? this.candidates.get(id);
+    if (!latest || latest.revision !== item.revision || latest.mode !== item.mode) return;
+    return { id, title:item.title, artist:item.artist, url, advertisedDuration:item.duration,
+      local:!!live, ...(live && {itemId:local!.item.id}), sourceId:url ? sourceId : undefined,
+      reference:item.mode === "reference", mime:live ? local!.mime : undefined };
+  }
+
+  async applicationVideo(id:string) {
+    const entry = this.get(id);
+    if (entry?.item.type !== "video" || !entry.file || !entry.identity || !entry.mime?.startsWith("video/") ||
+        entry.item.mode !== "copy" || await realpath(entry.file) !== entry.file)
+      throw Error("Vídeo indisponível.");
+    const file = await open(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || identity(stat) !== entry.identity || this.get(id)?.identity !== entry.identity)
+        throw Error("Mídia alterada.");
+      const version = createHash("sha256").update(id + ":" + entry.identity).digest("hex");
+      return {file, mime:entry.mime, size:stat.size, version};
+    } catch (e) { await file.close(); throw e; }
+  }
+
+  /** Separate readers from the desktop player and the catalog writer. */
+  applicationItem(id:string) {
+    const item = this.get(id)?.item ?? this.candidates.get(id);
+    return item && {...item};
+  }
+
   private readonly pages = new Map<string, { query: string; items: Item[] }>();
   private async youtube(input: MediaInput<"media_search">, consent?: RunMediaConsent) {
     if (!this.web.allowed()) throw Error("O YouTube não está nos domínios permitidos da Web.");
@@ -626,7 +669,10 @@ export class MediaLibrary {
     );
   }
   private transfer?: { operation: string; sourceId: string; format: CopyFormat; controller: AbortController; result: Promise<MediaReply> };
-  cancelAcquisition() { this.transfer?.controller.abort(); }
+  isTransferring() { return !!this.transfer; }
+  cancelAcquisition(operation?: string) {
+    if (operation === undefined || this.transfer?.operation === operation) this.transfer?.controller.abort();
+  }
 
   private acquire(sourceId: string, operation: string, format: CopyFormat, consent?: RunMediaConsent) {
     if (this.transfer) {
@@ -641,6 +687,14 @@ export class MediaLibrary {
     return result;
   }
 
+  applicationReceipt(operation:string) {
+    const saved = this.db.prepare("SELECT result FROM operations WHERE id=?").get(operation);
+    if (!saved) return;
+    const result = JSON.parse(String(saved.result)) as MediaReply;
+    const data = result.data as {itemId:string; sourceId:string; duplicate:boolean; format:string};
+    return result.ok && data.format === "video" ? data : undefined;
+  }
+
   private async acquireOnce(sourceId: string, operation: string, signal: AbortSignal, format: CopyFormat, consent?: RunMediaConsent): Promise<MediaReply> {
     const video = format === "video";
     const extension = video ? ".mp4" : ".mp3";
@@ -651,7 +705,6 @@ export class MediaLibrary {
       return reply;
     }
     this.deleteExpired();
-    if (!this.web.allowed()) throw Error("Domínio não permitido.");
     const receipt = (itemId: string, duplicate: boolean) => {
       const reply = ok({itemId, sourceId, duplicate, ...(video ? {format} : {})},
         (video ? "Vídeo" : "Áudio") + (duplicate ? " já disponível na biblioteca" : " salvo na biblioteca"));
@@ -663,9 +716,10 @@ export class MediaLibrary {
       const id = String(existing.id);
       await this.resolve(id);
       signal.throwIfAborted();
-      if (!this.web.allowed()) throw Error("Domínio não permitido.");
+      if (!consent?.external && !this.web.allowed()) throw Error("Domínio não permitido.");
       return receipt(id, true);
     }
+    if (!this.web.allowed()) throw Error("Domínio não permitido.");
     const source = this.get(sourceId)?.item ?? this.candidates.get(sourceId);
     const confirm = this.web.acquire;
     if (!confirm || !source || source.mode !== "reference" || source.url !== sourceURL(sourceId))

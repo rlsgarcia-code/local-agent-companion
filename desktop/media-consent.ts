@@ -17,7 +17,8 @@ export class RunMediaConsent {
   private readonly lifetime = new AbortController();
   readonly signal = this.lifetime.signal;
 
-  constructor(private readonly current: () => boolean, private readonly changed: () => void) {}
+  constructor(private readonly current: () => boolean, private readonly changed: () => void,
+    readonly external?: { application:string; progress:(message:string)=>void }) {}
 
   get active() { return !this.signal.aborted && this.current(); }
   snapshot(): MediaPermissions { return { ...this.grants }; }

@@ -47,13 +47,15 @@ await cp("LICENSE",path.join(output,"LICENSE"));
 await mkdir(path.join(output, "integration"), { recursive: true });
 const adapterGuide = await readFile("docs/APPLICATION_ADAPTERS.md", "utf8");
 await writeFile(path.join(output, "integration", "APPLICATION_ADAPTERS.md"),
-  adapterGuide.replaceAll("../examples/application-adapter", "example"));
+  adapterGuide.replaceAll("../examples/application-adapter", "example").replaceAll("../examples/application-media", "media"));
 const integrationGuide = await readFile("docs/APPLICATION_PROFILES.md", "utf8");
 await writeFile(path.join(output, "integration", "APPLICATION_PROFILES.md"), integrationGuide
   .replaceAll("../examples/application-adapter/", "example/")
   .replaceAll("[application-sdk.test.mjs](../test/application-sdk.test.mjs)", "`test/application-sdk.test.mjs` do checkout correspondente"));
 await cp("docs/application-adapter-contract.json", path.join(output, "integration", "application-adapter-contract.json"));
 await cp("examples/application-adapter", path.join(output, "integration", "example"), { recursive: true });
+await cp("examples/application-media", path.join(output, "integration", "media"), { recursive: true,
+  filter: file => !["node_modules", "build", "package-lock.json"].includes(path.basename(file)) });
 await cp("packages/client-python", path.join(output, "python"), {
   recursive: true,
   filter: (name) => !name.includes("__pycache__"),

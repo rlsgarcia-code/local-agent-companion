@@ -32,7 +32,11 @@ export class MediaBrowser {
           (consent ? " O limite inclui esta busca. As próximas consultas do agente irão ao YouTube sem nova confirmação. Downloads exigem autorização separada." : ""),
         buttons: mediaButtons("search", !!consent), cancelId: 1, defaultId: 1, noLink: true, signal,
       });
-      if (consent) await consent.authorize("search", ask, () => !signal.aborted && !owner.isDestroyed() && permitted());
+      if (consent?.external) {
+        // Only the Mac broker creates an external session, after the native
+        // per-application grant. A disabled policy aborts this session.
+        active();
+      } else if (consent) await consent.authorize("search", ask, () => !signal.aborted && !owner.isDestroyed() && permitted());
       else if ((await ask()).response !== 0) throw Error("Pesquisa no YouTube cancelada.");
       active();
       const isolated = session.fromPartition("companion-public-video-search", {cache:false});

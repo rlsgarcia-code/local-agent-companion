@@ -1,6 +1,6 @@
 # Agentes especializados pelo SDK público
 
-**Base de desenvolvimento** · Companion, motor e SDK 1.1.20, protocolo 1.0. **Candidato** · motor e SDK 1.1.21 no mesmo protocolo. Blocos responsáveis — motor, contratos e SDKs. O aceite cobre o serviço genérico e o adaptador de terminal. A conversa central do Mac é uma etapa posterior.
+**Base de desenvolvimento** · Companion, motor e SDK 1.1.20, protocolo 1.0. **Candidato** · motor e SDK 1.1.22 no mesmo protocolo. Blocos responsáveis — motor, contratos e SDKs. O aceite cobre o serviço genérico e o adaptador de terminal. A conversa central do Mac é uma etapa posterior.
 
 O trabalho parte de `992e9aa` em `feat/specialized-apps`. A mudança percorre o motor, o serviço, os contratos, os clientes TypeScript e Python e o pacote de exemplos. O teste de aceitação usa o cliente público e um serviço isolado com dados sintéticos.
 
@@ -48,6 +48,7 @@ Negocie cada extensão com `engineInfo()` antes de abrir dados. Mantenha os arte
 
 | Entrega | Motor e SDK mínimos para reproduzir o exemplo | Capacidades exigidas | Se ausentes |
 | --- | --- | --- | --- |
+| Mídia local no Mac (TypeScript) | 1.1.22 | `app-media-v1` e desktop compatível | Desabilitar a integração de mídia se faltar o desktop ou a capacidade |
 | Perfil e decisões | 1.1.21 | `app-catalog-v1`, `app-decisions-v1` | Desabilitar o agente especializado. O CRUD genérico por chave não implementa herança |
 | Plano e efeito | 1.1.21 para o exemplo completo | `goals`, `durable-approvals`, `bound-tool-receipts`, `public-session-snapshots`, `human-input-v1` mais o perfil da primeira entrega | Clientes anteriores podem usar sessões e objetivos conforme o handshake. Efeitos desconhecidos permanecem pendentes |
 | Passagem entre aplicativos | 1.1.21 | `app-handoff-v1` nos dois registros, na mesma instalação e projeto | Deixar a solicitação na origem e explicar qual atualização falta |

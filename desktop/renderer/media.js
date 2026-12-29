@@ -565,6 +565,7 @@ export function libraryPanel(open, report, discuss) {
     box.classList.toggle("hidden", !parts.length);
   }
   window.companion.onMediaPermissions?.(renderPermissions);
+  click("home-apps", () => request("application-permissions"));
   click("home-revoke", () => request("revoke-permissions"));
   window.companion.onHomeTransfer?.((active) => {
     $("home-cancel").hidden = !active;

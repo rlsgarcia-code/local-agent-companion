@@ -6,7 +6,7 @@ O arquivo legível por máquina [`application-adapter-contract.json`](applicatio
 
 ## Aplicações especializadas
 
-O [mapa de suporte e aceite](APPLICATION_PROFILES.md) detalha versões, isolamento do catálogo, decisões por objeto, acompanhamento de objetivos, reconciliação e delegação. O [editor e o gestor de tarefas](../examples/application-adapter/README.md) usam a mesma inicialização e o mesmo SDK. Consulte as extensões por perfil com `engineInfo()`. Com o candidato 1.1.21 o perfil genérico usa `standard`, catálogo explícito e aprovação de toda escrita.
+O [mapa de suporte e aceite](APPLICATION_PROFILES.md) detalha versões, isolamento do catálogo, decisões por objeto, acompanhamento de objetivos, reconciliação e delegação. O [editor e o gestor de tarefas](../examples/application-adapter/README.md) usam a mesma inicialização e o mesmo SDK. Consulte as extensões por perfil com `engineInfo()`. Com o candidato 1.1.22 o perfil genérico usa `standard`, catálogo explícito e aprovação de toda escrita.
 
 ## O que significa integração completa
 
@@ -168,3 +168,9 @@ O Mac continua tendo uma responsabilidade adicional de host: guardar a chave Ope
 - [ ] Matriz de capacidades registrada na documentação da aplicação.
 
 Comece pelo exemplo em [`examples/application-adapter`](../examples/application-adapter/README.md). A sonda verifica o artefato e o registro. Os dois programas de terminal demonstram o ciclo de trabalho com dados sintéticos.
+
+## Referências de vídeo no macOS
+
+A extensão opcional TypeScript `app-media-v1` exige SDK e motor 1.1.22 e o Companion Mac compatível aberto. Na 1.1.21, o broker de configuração ainda não oferece esta extensão. Use `CompanionInterfaceBroker.media(client)` com o cliente autenticado da aplicação e cheque `capabilities()`. A autorização nativa e a biblioteca da instalação pertencem ao Mac. O motor autentica cada requisição com uma prova descartável vinculada à conexão e à instância do broker. O adaptador não precisa de Home ou de projeto. O escopo de autorização corresponde ao registro do aplicativo, incluindo workspace e catálogo. O mesmo perfil com registro diferente pede novo acesso.
+
+Consulte o [cliente TypeScript de dois editores](../examples/application-media/README.md) para pesquisa, confirmação de cópia, recibos e leitura por intervalo. O aplicativo hospeda as ferramentas no próprio adaptador. Exponha ao modelo apenas as operações e metadados necessários para a tarefa. O clique de seleção, a autorização e os bytes ficam no editor. A integração não habilita ferramentas globais do motor ou ligação à Home.

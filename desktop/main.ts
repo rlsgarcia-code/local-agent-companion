@@ -98,6 +98,7 @@ else app.whenReady().then(async () => {
   const broker = await startInterfaceBroker({
     ...(!app.isPackaged && process.env.COMPANION_DEV_ENGINE_STATE_DIRECTORY
       ? { descriptorPath: path.join(app.getPath("userData"), "interface-broker.json") } : {}),
+    media:personal?.apps,
     configuration: interfaceModelConfiguration,
     configure: configureInterfaceModels,
     leaseOpenAi: leaseSharedOpenAiCredential,

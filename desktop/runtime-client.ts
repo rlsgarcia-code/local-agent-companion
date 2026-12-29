@@ -111,6 +111,11 @@ export class OllamaDesktopRuntime {
   private audioClients = new WeakSet<AgentClient>();
   mediaHost?: (payload:unknown, id:string, consent?:RunMediaConsent)=>Promise<MediaReply>;
   createMediaConsent?: (threadId: string) => RunMediaConsent | undefined;
+  async identifyMediaApp(ticket:string, audience:string) {
+    const client = await this.connect();
+    return client.call<import("@companion/client-sdk/contracts").ApplicationMediaPrincipal>(
+      "desktop.media.identify", {ticket, audience});
+  }
   async initializeHome(secret:string) {
     const client=await this.connect();
     if(!(await client.call<{capabilities:string[]}>("engine.info")).capabilities.includes(homeCapability))return;

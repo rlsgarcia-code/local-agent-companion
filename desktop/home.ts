@@ -1,3 +1,4 @@
+import { ApplicationMediaHost } from "./application-media";
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile, realpath, lstat, chmod } from "node:fs/promises";
@@ -100,18 +101,21 @@ export async function initHome(
       const signal = AbortSignal.any([cancel, AbortSignal.timeout(300_000), ...(consent ? [consent.signal] : [])]);
       const watch = setInterval(() => { if (!permitted()) library.cancelAcquisition(); }, 250);
       const progress = (value: string) => {
-        if (permitted()) owner.webContents.send("home:progress", value);
+        if (permitted()) {
+          consent?.external?.progress(value);
+          owner.webContents.send("home:progress", value);
+        }
       };
       try {
         if (!permitted() || signal.aborted) throw Error("Download indisponível.");
         const ask = () => dialog.showMessageBox(owner, {
           type:"question", title:format === "video" ? "Vídeo autorizado" : "Áudio autorizado", message:"Baixar uma cópia de " + label + " para a Home?",
-          detail: [source.title,source.artist,sourceURL(source.id),"",
+          detail: [consent?.external?.application, ...[source.title,source.artist].map(v=>v?.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gi," ")),sourceURL(source.id),"",
             "O yt-dlp acessará o YouTube sem login e salvará o " + label + " nesta instalação.",
-            ...(consent ? ["O limite inclui esta cópia. O lote autoriza os próximos downloads de " + label + " do agente sem nova revisão. Revogue na Biblioteca."] : [])].join("\n"),
-          checkboxLabel:consent ? "Tenho direito de baixar e guardar todos os " + label + "s que estou autorizando" :
+            ...(consent && !consent.external ? ["O limite inclui esta cópia. O lote autoriza os próximos downloads de " + label + " do agente sem nova revisão. Revogue na Biblioteca."] : [])].join("\n"),
+          checkboxLabel:consent && !consent.external ? "Tenho direito de baixar e guardar todos os " + label + "s que estou autorizando" :
             "Tenho direito de baixar e guardar este " + label, checkboxChecked:false,
-          buttons:mediaButtons(format, !!consent), cancelId:1, defaultId:1, noLink:true, signal,
+          buttons:mediaButtons(format, !!consent && !consent.external), cancelId:1, defaultId:1, noLink:true, signal,
         });
         if (consent) await consent.authorize(format, ask, () => !signal.aborted && permitted());
         else requireAudioConsent(await ask(), format);
@@ -201,6 +205,22 @@ export async function initHome(
         error: e instanceof Error ? e.message : "Falha no catálogo." };
     }
   };
+  const apps=new ApplicationMediaHost({
+    root, catalog:library,
+    identify:(ticket,audience)=>runtime.identifyMediaApp(ticket,audience),
+    invoke:(tool,input,id,consent)=>invoke(tool,input,id,false,consent),
+    policy:()=>({enabled:store.mediaPolicy().webResearch.enabled,allowed:allowed(),online:!!window()&&!window()!.isDestroyed()}),
+    ready:async()=>!(await inspectAudio()).videoBlocked,
+    ask:async(prompt,signal)=>{
+      const owner=window();
+      if(!owner || owner.isDestroyed())return false;
+      const result=await dialog.showMessageBox(owner,{
+        type:"question",title:"Mídia · Acesso de aplicativo",message:prompt.message,detail:prompt.detail,
+        buttons:[prompt.confirm,"Cancelar"],defaultId:1,cancelId:1,noLink:true,signal
+      });
+      return result.response===0 && owner===window()&&!owner.isDestroyed()&&!signal.aborted;
+    }
+  });
   protocol.handle("companion-media", async (request) => {
     try {
       const url = new URL(request.url);
@@ -227,6 +247,47 @@ export async function initHome(
     };
     const id = String(args.id ?? "");
     switch (operation) {
+      case "application-permissions": {
+        const owner=window();
+        if (!owner) return;
+        const list=apps.permissions();
+        if(!list.length) {
+          await dialog.showMessageBox(owner,{message:"Nenhum aplicativo com acesso à mídia.",buttons:["Fechar"]});
+          return;
+        }
+        const labels:Record<string,string>={
+          library:"Pesquisar biblioteca",youtube:"Busca no YouTube",acquire:"Solicitar cópia",read:"Ler vídeo"
+        };
+        const limit=4;
+        let page=0;
+        while(true) {
+          const subset=list.slice(page*limit,(page+1)*limit);
+          const controls=["Fechar","Revogar todos",...(page>0?["Anterior"]:[]),
+            ...((page+1)*limit<list.length?["Próxima"]:[])];
+          const choice=await dialog.showMessageBox(owner,{
+            title:"Mídia · Aplicativos",message:"Qual acesso deseja revisar?",
+            detail:subset.map((grant,i)=>{
+              const [scope,id]=grant.scope.split(":");
+              const video=id?library.applicationItem(id):undefined;
+              const label=video?.title.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gi," ").slice(0,60);
+              return [i+1,grant.profile,grant.project,labels[scope],label,id?.slice(0,12),grant.app.slice(0,12)].filter(Boolean).join(" · ");
+            }).join("\n"),
+            buttons:[...controls,...subset.map((_,i)=>"Revogar "+(i+1))],defaultId:0,cancelId:0,noLink:true
+          });
+          fresh();
+          if(choice.response===0)return;
+          if(choice.response===1){
+            for(const grant of list)apps.revoke(grant.app,grant.scope);
+            return;
+          }
+          if(controls[choice.response]==="Anterior"){page--;continue}
+          if(controls[choice.response]==="Próxima"){page++;continue}
+          const grant=subset[choice.response-controls.length];
+          if(grant)apps.revoke(grant.app,grant.scope);
+          break;
+        }
+        return;
+      }
       case "permissions":
         return grants();
       case "revoke-permissions":
@@ -358,9 +419,9 @@ export async function initHome(
   await store.initializeHome(home, binding.pending);
   runtime.activateHome(secret, mediaHost);
   return {
-    home,
+    home, apps,
     check,
-    cancelSearch() { permissions?.revoke(); library.cancelAcquisition(); browser.cancel(); library.clearSearch(); },
+    cancelSearch() { apps.reset(); permissions?.revoke(); library.cancelAcquisition(); browser.cancel(); library.clearSearch(); },
     resetPlayer() {
       permissions?.close();
       library.cancelAcquisition();

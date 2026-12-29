@@ -1,0 +1,12 @@
+{
+  "name": "companion-media-example",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@companion/client-sdk": "file:../.."
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "@types/node": "^22.0.0"
+  }
+}
