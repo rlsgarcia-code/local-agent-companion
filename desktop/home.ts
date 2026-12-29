@@ -161,6 +161,7 @@ export async function initHome(
     id: string,
     manual: boolean,
     consent?: RunMediaConsent,
+    naturalAdvance = false,
   ): Promise<MediaReply> => {
     const track = tool === "media_acquire" && !downloading;
     if (track) {
@@ -169,7 +170,7 @@ export async function initHome(
     }
     let result: MediaReply;
     try {
-      result = await library.invoke(tool, input, id, manual, send, consent);
+      result = await library.invoke(tool, input, id, manual, send, consent, naturalAdvance);
     } finally {
       if (track) {
         downloading = false;
@@ -250,17 +251,8 @@ export async function initHome(
         pending.get(id)?.(args.ok === true);
         return;
       case "position": {
-        const q = library.queue();
-        if (q.ids[q.index] === id && Number.isFinite(args.position) && args.position >= 0) {
-          q.position = args.position;
-          if (args.revision !== undefined && args.revision !== q.revision) return;
-          if (args.stopped === true) {
-            q.playing = false;
-            q.revision++;
-          }
-          library.persist(q);
-          if (args.stopped === true) changed();
-        }
+        if (library.recordPosition(id, args.position, args.revision, args.stopped === true, args.ended === true, args.seek === true))
+          changed();
         return;
       }
       case "clear-queue": {
@@ -352,7 +344,10 @@ export async function initHome(
         return shell.openExternal("https://www.youtube.com/watch?v=" + id.slice(3));
       }
       case "tool": {
-        const result = await invoke(args.tool, args.input, randomUUID(), true);
+        const naturalAdvance = args.naturalAdvance === true && args.tool === "media_player" &&
+          args.input?.action === "next" && args.input.expectedRevision === library.queue().revision &&
+          args.id === library.queue().ids[library.queue().index];
+        const result = await invoke(args.tool, args.input, randomUUID(), true, undefined, naturalAdvance);
         fresh();
         return result;
       }

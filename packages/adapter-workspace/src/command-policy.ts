@@ -51,17 +51,24 @@ function normalizeExecutable(command: string): string {
   return command.toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, "");
 }
 
+const scriptRuntimes = new Map([
+  ["node", new Set(["-e", "--eval", "-p", "--print"])],
+  ["python", new Set(["-c"])],
+  ["python3", new Set(["-c"])],
+  ["py", new Set(["-c"])],
+  ["ruby", new Set(["-e"])],
+  ["perl", new Set(["-e"])],
+  ["php", new Set(["-r"])]
+]);
+
+// Share the existing runtime inventory with the independent validation tool.
+// This is a planning check. It never authorizes execution.
+export function isScriptRuntime(program: string) {
+  return scriptRuntimes.has(normalizeExecutable(program));
+}
+
 function rejectInlineCode(executable: string, args: string[]): void {
-  const blockedFlags: Record<string, Set<string>> = {
-    node: new Set(["-e", "--eval", "-p", "--print"]),
-    python: new Set(["-c"]),
-    python3: new Set(["-c"]),
-    py: new Set(["-c"]),
-    ruby: new Set(["-e"]),
-    perl: new Set(["-e"]),
-    php: new Set(["-r"])
-  };
-  const flags = blockedFlags[executable];
+  const flags = scriptRuntimes.get(executable);
   if (flags && args.some((argument) => flags.has(argument.toLowerCase()))) {
     throw new Error("Inline code execution is disabled. Run a reviewed workspace script instead.");
   }

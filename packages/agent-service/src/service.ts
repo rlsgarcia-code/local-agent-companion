@@ -1875,7 +1875,19 @@ export class AgentService {
                 },
               }
             : undefined,
-          ...(this.homeScope(reg,run.id) ? {home: {
+          ...(this.homeScope(reg,run.id) ? {
+            // Completion review has no tool-call scope. Bind this one local
+            // observation to the same installation and run. No caller input,
+            // operation receipt, change, provider access or transport retry.
+            inspectCurrentOrder: async () => {
+              controller.signal.throwIfAborted();
+              if (!this.homeScope(reg, run.id)) return;
+              const reply = await this.wait(reg, run, "tool", {
+                operation:"media", tool:"media_player", input:{action:"state"}
+              }) as MediaReply;
+              return reply.ok ? reply.data : undefined;
+            },
+            home: {
             authorizedAudio: spec.spec.authorizedAudio === true,
             authorizedVideo: spec.spec.authorizedVideo === true,
             context:query=>this.personal.context(this.homeScope(reg,run.id)!,query),

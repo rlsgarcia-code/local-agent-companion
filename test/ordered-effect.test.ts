@@ -89,3 +89,16 @@ test("ordered prerequisites preserve repeated targets, partial reads and uncerta
   assert.equal(many?.unavailableCount,500);
   assert.deepEqual(many?.unavailable,Array.from({length:20},(_,i)=>i+1));
 });
+
+test("terminal observations require continuity across repeated targets and every revision", () => {
+  const initial = {ids:["a","b","b"],revision:5,index:0,playing:true,completedCount:0};
+  const final = {...initial,revision:8,index:2,playing:false,completedCount:3};
+  const observe = (patch:Partial<typeof final>) => orderedProgress(orderedSnapshot({...final,...patch},()=>true), initial);
+  assert.equal(observe({})?.completed,3);
+  assert.equal(observe({playing:true}),undefined);
+  assert.equal(observe({index:1}),undefined);
+  assert.equal(observe({completedCount:1.1}),undefined);
+  assert.equal(observe({ids:["a","a","b"]})?.completed,undefined);
+  assert.equal(observe({revision:9})?.completed,undefined);
+  assert.equal(observe({completedCount:undefined})?.completed,undefined);
+});

@@ -20,17 +20,20 @@ export type OrderedSnapshot = {
   ids: string[];
   index: number;
   playing: boolean;
+  completedCount?: number;
 };
 
 export function orderedSnapshot(value: unknown, valid: (id: string) => boolean): OrderedSnapshot | undefined {
   if (!value || typeof value !== "object") return;
-  const { revision, ids, index, playing } = value as Partial<OrderedSnapshot>;
+  const { revision, ids, index, playing, completedCount } = value as Partial<OrderedSnapshot>;
   if (revision === undefined || !Number.isSafeInteger(revision) || revision < 0 ||
       !Array.isArray(ids) || typeof playing !== "boolean" ||
       index === undefined || !Number.isSafeInteger(index) || index < 0 ||
       (ids.length ? index >= ids.length : playing || index !== 0)) return;
   for (const id of ids) if (typeof id !== "string" || !valid(id)) return;
-  return { revision, ids: ids.slice(), index, playing };
+  if (completedCount !== undefined && (!Number.isSafeInteger(completedCount) || completedCount < 0 ||
+      !ids.length || completedCount > index + 1 || (completedCount > index && (playing || index !== ids.length - 1)))) return;
+  return { revision, ids: ids.slice(), index, playing, ...(completedCount !== undefined && {completedCount}) };
 }
 
 // The adapter observes a cursor, not a completion counter. In particular,
@@ -41,6 +44,11 @@ export function orderedProgress(snapshot: OrderedSnapshot | undefined, changed?:
   const total = snapshot.ids.length;
   return {
     revision:snapshot.revision, position, total, active:snapshot.playing, remaining:total - position,
+    ...(changed?.completedCount === 0 && changed.playing && changed.index === 0 &&
+      snapshot.completedCount !== undefined && snapshot.revision >= changed.revision &&
+      snapshot.revision - changed.revision === snapshot.completedCount &&
+      snapshot.ids.length === changed.ids.length && snapshot.ids.every((id,i)=>id===changed.ids[i]) &&
+      {completed:snapshot.completedCount}),
     ...(changed && {sameSequence: total === changed.ids.length &&
       snapshot.ids.every((id,i) => changed.ids[i] === id)}),
   };

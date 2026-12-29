@@ -173,7 +173,7 @@ test("validation samples short text intact and skips binary and oversized depend
   assert.equal((await review.review([]))?.receipts?.[0]?.testSource, "check.js\ntest");
   const blank = await fixture(t);
   await blank.write("2");
-  await blank.review.run({ ...blank.plan, inputs: [] }, blank.options);
+  await blank.review.run({ ...blank.plan, executable: "wc", inputs: [] }, blank.options);
   assert.equal((await blank.review.review([]))?.receipts?.[0]?.testSource, "");
 });
 
@@ -202,7 +202,7 @@ test("isolated snapshot rejects indirect, sensitive, declined, cancelled and con
   await writeFile(path.join(dir, ".env"), "secret");
   await symlink("data/count", path.join(dir, "indirect"));
   for (const name of [".env", "indirect", "../escape", "."]) {
-    assert.equal((await review.run({ ...plan, inputs: [name] }, { ...options, callId: name })).status, "blocked");
+    assert.equal((await review.run({ ...plan, inputs: ["check.js", name] }, { ...options, callId: name })).status, "blocked");
   }
   await assert.rejects(review.run(plan, { ...options, signal: AbortSignal.abort() }));
   assert.equal((await review.run(plan, { ...options, approve: async () => false })).status, "blocked");
@@ -326,7 +326,7 @@ test("missing evidence guidance stops on denied validation and preserves all req
 
 test("failed direct target invocation guides recovery without rejecting a legitimate direct check", async t => {
   const { review, plan, options, write } = await fixture(t);
-  const direct = { ...plan, inputs: [], targets: ["data/count"], args: ["data/count"] };
+  const direct = { ...plan, executable: "inspect", inputs: [], targets: ["data/count"], args: ["data/count"] };
   assert.equal((await review.run(direct, options)).status, "failed");
   assert.match(review.nextCheck(), /c1 declared no separate test input/);
   assert.equal(review.hasReportedChecks(), false);
@@ -335,3 +335,79 @@ test("failed direct target invocation guides recovery without rejecting a legiti
   assert.equal(review.nextCheck(), "");
   assert.equal((await review.review(["data/count"]))?.status, "passed");
 });
+
+
+test("behavior checks separate test driver and delivered targets before image lookup and approval", async t => {
+  const { review, plan, options, report, write, dir } = await fixture(t);
+  let requests = 0;
+  const guarded = { ...options,
+    resolveImage: async () => { requests++; return options.resolveImage(); },
+    approve: async () => { requests++; return true; },
+    execute: async () => { requests++; return "rows=2"; },
+  };
+  for (const executable of ["python3", "node", "/usr/bin/ruby"]) {
+    for (const inputs of [[], ["check.js"], ["data/count"]]) {
+      await assert.rejects(review.run({ ...plan, executable, inputs, args: ["/workspace/data/count"] }, guarded),
+        /programa independente/);
+    }
+  }
+  assert.equal(requests, 0);
+  assert.equal(report.validations?.length ?? 0, 0);
+  assert.equal(await review.accept(), false);
+  await write("2");
+  assert.equal((await review.run({ ...plan, args: ["/workspace/check.js", "data"] }, guarded)).status, "passed");
+  assert.equal(requests, 3);
+  assert.match((await review.review(["data/count"]))!.receipts![0]!.testSource!, /check.js/);
+  assert.equal(await readFile(path.join(dir, "data/count"), "utf8"), "2");
+});
+
+test("direct inspection and independent scope for a different behavior check remain available", async t => {
+  const { review, plan, options, write } = await fixture(t);
+  await write("2");
+  const direct = { ...plan, dimension: "integrity" as const, inputs: [], targets: ["data/count"], args: ["data/count"] };
+  assert.equal((await review.run(direct,options)).status,"passed");
+  await assert.rejects(review.run({ ...direct, dimension: "behavior" }, { ...options, callId: "new-scope" }),
+    /programa independente/);
+  assert.equal((await review.run(plan, { ...options, callId: "driver" })).status, "passed");
+  assert.equal((await review.review(["data/count"]))?.receipts?.length, 2);
+});
+
+test("the first check requires new work and no previous validation attempt", async t => {
+  const {review, plan, options} = await fixture(t);
+  assert.equal((await review.review([]))?.awaitingFirstCheck, false);
+  assert.equal((await review.review(["data/count"]))?.awaitingFirstCheck, true);
+  assert.equal((await review.review(["data/count"]))?.status, "blocked");
+  await review.run(plan, options);
+  assert.equal((await review.review(["data/count", "other"]))?.awaitingFirstCheck, false);
+});
+
+test("a failed observation can be repaired, but unchanged evidence and denials stop", async t => {
+  const { review, plan, options } = await fixture(t);
+  const changed = ["data/count"];
+  assert.equal((await review.review(changed))?.failedCheck, false);
+  await review.run(plan, { ...options, execute: async () => { throw Error("unavailable dependency"); } });
+  assert.equal((await review.review(changed))?.failedCheck, true);
+  assert.equal((await review.review(changed))?.failedCheck, false);
+  await review.run(plan, { ...options, callId: "declined", approve: async () => false });
+  assert.equal((await review.review(changed))?.failedCheck, false);
+});
+
+
+for (const source of ["input", "argument", "target"]) {
+  test("a supplied " + source + " cannot stand in for an independent observation", async t => {
+    const { review, plan, options, dir, write } = await fixture(t);
+    const claim = "observed rows=2\nsecond property OK";
+    await mkdir(path.join(dir, "notes"));
+    await writeFile(path.join(dir, "notes", "expected"), claim + "\n");
+    if (source === "target") await write(claim);
+    const receipt = await review.run({
+      ...plan, dimension: "conformance", executable: "inspect",
+      inputs: source === "input" ? ["notes"] : [],
+      args: [source === "argument" ? claim : source], expected: "rows=2"
+    }, { ...options, callId: source, execute: async () => claim.replace(/\n/g, "\r\n") + "\n" });
+    assert.equal(receipt.status, "failed");
+    assert.match(receipt.detail, /reproduziu integralmente/);
+    assert.equal(review.hasReportedChecks(), false);
+    assert.equal((await review.review(["data/count"]))?.status, "failed");
+  });
+}

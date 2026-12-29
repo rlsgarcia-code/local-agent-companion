@@ -427,8 +427,8 @@ export function libraryPanel(open, report, discuss) {
       volume: video.volume,
     }).catch(fail);
   };
-  const saveTime = () =>
-    request("position", { id: loadedId, position: video.currentTime, revision: queue?.revision });
+  const saveTime = (seek = false) =>
+    request("position", { id: loadedId, position: video.currentTime, seek, revision: queue?.revision });
   window.companion.onDeck?.(({ action, value, revision }) => {
     if (action === "library") {
       open();
@@ -446,7 +446,7 @@ export function libraryPanel(open, report, discuss) {
     else if (action === "loop") video.loop = Boolean(value);
     else if (action === "seek" && loadedId === queue.ids[queue.index] && Number.isFinite(video.duration)) {
       video.currentTime = Math.min(value, video.duration);
-      void saveTime().catch(fail);
+      void saveTime(true).catch(fail);
     }
     meter();
   });
@@ -527,13 +527,16 @@ export function libraryPanel(open, report, discuss) {
       void saveTime().catch(fail);
     }
   };
-  const stopped = (position = 0) =>
-    request("position", { id: loadedId, position, stopped: true, revision: queue?.revision }).catch(fail);
+  const stopped = (position = 0, ended = false) =>
+    request("position", { id: loadedId, position, stopped: true, ended, revision: queue?.revision }).catch(fail);
   video.onended = async () => {
     const finished = queue;
-    if (finished?.index + 1 < finished?.ids.length) {
+    if (!finished?.playing || loadedId !== finished.ids[finished.index] || !video.ended || video.error) return;
+    if (finished.index + 1 < finished.ids.length) {
       try {
-        await player("next");
+        const result = await request("tool", { tool:"media_player", naturalAdvance:true, id:loadedId,
+          input:{action:"next", expectedRevision:finished.revision} });
+        if (!result.ok) throw Error(result.error || result.detail);
         return;
       } catch (e) {
         // A different command or a replacement queue wins over a late end event.
@@ -541,7 +544,7 @@ export function libraryPanel(open, report, discuss) {
         warnNext(finished);
       }
     }
-    await stopped();
+    await stopped(0, finished.index + 1 === finished.ids.length);
   };
   video.onerror = () => {
     if (loadedId && queue?.playing) void stopped(video.currentTime || 0);
@@ -549,7 +552,7 @@ export function libraryPanel(open, report, discuss) {
   $("home-position").oninput = (e) => {
     if (loadedId) {
       video.currentTime = Number(e.target.value);
-      void saveTime().catch(fail);
+      void saveTime(true).catch(fail);
     }
   };
   function renderPermissions({ search, audio, video }) {

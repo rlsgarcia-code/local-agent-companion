@@ -595,11 +595,11 @@ for (const agentRuntime of ["standard", "deep"] as const) {
   test(agentRuntime + " rechecks an existing project without edits and requires independent verdict IDs", async t => {
     const dir = await mkdtemp(path.join(tmpdir(), "companion-verify-"));
     const runtime = new OllamaDesktopRuntime(SqliteSaver.fromConnString(":memory:"));
-    await writeFile(path.join(dir, "values"), "42");
+    await writeFile(path.join(dir, "values"), "a".repeat(42));
     const executor = new ScriptedModel([
       new AIMessage({ content: "", tool_calls: [{ name: "run_validation", id: "read-only", args: {
         criterionIds: ["c1"], targets: ["values"], inputs: [], dimension: "conformance",
-        image: "node:22", executable: "cat", args: ["values"], expected: "42", method: "read value",
+        image: "node:22", executable: "wc", args: ["-c", "values"], expected: "42", method: "measure size in bytes",
         justification: "compare observed count", limits: "only counts",
       } }] }),
       new AIMessage("42"), new AIMessage("42"), new AIMessage("42"),
@@ -618,7 +618,7 @@ for (const agentRuntime of ["standard", "deep"] as const) {
     }) };
     t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
     t.mock.method(DockerSandboxManager.prototype, "listImages", async () => [{ alias: "node:22", id: "sha256:" + "a".repeat(64), size: "" }]);
-    t.mock.method(DockerSandboxManager.prototype, "runValidation", async () => "42");
+    t.mock.method(DockerSandboxManager.prototype, "runValidation", async () => "42 values");
     try {
       const result = await runtime.run({
         thread: { id: "repeat", title: "Validate", messages: [], createdAt: 1, updatedAt: 1 },

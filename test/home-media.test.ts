@@ -252,6 +252,22 @@ test("detached transport preserves duplicates, rejects stale requests and shares
     await lib.transport("stop", 3, undefined, send);
     assert.deepEqual(sent, [0, 2, 1, 1]);
     assert.deepEqual(lib.queue(), { ids, index: 1, revision: 4, playing: false, position: 0 });
+    await lib.invoke("media_player", {action:"play",expectedRevision:4,itemIds:ids},"again",false,send);
+    assert.equal(lib.queue().completedCount,0);
+    await lib.invoke("media_player",{action:"next",expectedRevision:5},"automatic",true,send,undefined,true);
+    assert.equal(lib.queue().completedCount,1);
+    await lib.invoke("media_player",{action:"next",expectedRevision:6},"skip",true,send);
+    assert.equal(lib.queue().completedCount,undefined);
+    assert.equal(lib.recordPosition(item.id,0,6,true,true),false);
+    assert.equal(lib.recordPosition(item.id,0,7,true,true),true);
+    assert.equal(lib.queue().completedCount,undefined);
+    await lib.invoke("media_player",{action:"play",expectedRevision:8,itemIds:[item.id]},"single",false,send);
+    assert.equal(lib.recordPosition(item.id,0,9,true,true),true);
+    assert.equal(lib.queue().completedCount,1);
+    assert.equal(lib.recordPosition(item.id,0,9,true,true),false);
+    await lib.invoke("media_player",{action:"play",expectedRevision:10,itemIds:[item.id]},"error",false,send);
+    assert.equal(lib.recordPosition(item.id,0,11,true,false),true);
+    assert.equal(lib.queue().completedCount,undefined);
   } finally {
     lib.close();
   }
@@ -408,7 +424,7 @@ for (const agentRuntime of ["standard", "deep"])
         const sequence = [itemId, other, other, itemId];
         steps[2]!.data = {revision:5,ids:[itemId,other],index:0,playing:false};
         steps[3]!.args.itemIds = sequence;
-        steps[3]!.data = {revision:6, ids:sequence, index:0, playing:true};
+        steps[3]!.data = {revision:6, ids:sequence, index:0, playing:true, completedCount:0};
         steps[3]!.args.expectedRevision = 5;
         steps.push({name:"media_player",args:{action:"state"},data:{ids:sequence,...observed}});
         if (redirected) steps.at(-1)!.data.ids = [other,itemId,other,itemId];
@@ -757,7 +773,7 @@ for (const agentRuntime of ["standard", "deep"])
               const details={available:2,unavailable:[2,3],unavailableCount:2,unknown:0};
               assert.deepEqual(trace.slice(0,3), [
                 {revision:5,position:1,total:2,active:false,remaining:1},
-                {revision:6,position:1,total:4,active:true,remaining:3},
+                {revision:6,position:1,total:4,active:true,remaining:3,sameSequence:true,completed:0},
                 {revision:observed.revision,position:observed.index+1,total:4,active:observed.playing,sameSequence:!redirected,
                   remaining:3-observed.index}
               ]);
@@ -774,11 +790,11 @@ for (const agentRuntime of ["standard", "deep"])
               if (latest.remaining && !latest.active)
                 return {verdict:"blocked",reason:"Sequência inativa no item 1 de 4. Verifique o próximo item para continuar."};
               if (latest.remaining)
-                return {verdict:"satisfied",reason:"Em andamento, sem prova de conclusão."};
+                return {verdict:"satisfied",requestedStage:"progress",reportedStage:"progress",reason:"Em andamento, sem prova de conclusão."};
               return {verdict:"blocked",reason:"O último item foi selecionado. O estado atual não confirma a reprodução completa nem uma sequência ativa."};
             }
             if (name === "completion_verdict")
-              return { verdict: "satisfied", reason: "Catálogo observado", acceptedChecks: [] };
+              return { verdict: "satisfied", reason: "Catálogo observado", acceptedChecks: [], requestedStage:"start", reportedStage:"start" };
             return {
               frontId: null,
               frontTitle: "Estudo",
@@ -868,6 +884,7 @@ for (const agentRuntime of ["standard", "deep"])
           },
         }) : undefined;
         if (lib) t.after(()=>lib.close());
+        let observations = 0;
         let hosts = 0,
           approvals = 0;
         for (let i = 0; i < 350; i++) {
@@ -900,6 +917,19 @@ for (const agentRuntime of ["standard", "deep"])
               continue;
             }
             if (audio) {
+              // An independent review may make one read after the last
+              // acknowledged change. Count writes and host approvals separately.
+              if (w.payload.tool === "media_player" &&
+                  (w.payload.input as {action?:string}).action === "state" &&
+                  (hosts === steps.length && steps.at(-1)?.args.action === "play" ||
+                   observed?.playing && hosts === steps.length ||
+                   playAvailable && hosts === 6 && !mismatch)) {
+                assert.deepEqual(w.payload.input, {action:"state"});
+                assert.equal(++observations,1);
+                const data = playAvailable ? lib!.queue() : steps.at(-1)!.data;
+                await api("host.respond",{id:w.id,value:{ok:true,data,detail:"inspected"}});
+                continue;
+              }
               if (playAvailable && hosts >= 4) {
                 assert.equal(w.payload.tool,"media_player");
                 assert.deepEqual(w.payload.input, hosts++ === 4 ? {action:"state"} :
@@ -1056,6 +1086,7 @@ for (const agentRuntime of ["standard", "deep"])
         }
         if (observed) {
           assert.equal(hosts,steps.length);
+          assert.equal(observations,action==="observed-progress"?1:0);
           assert.equal(approvals,2);
           assert.deepEqual(message.outputs?.report?.references,[
             {operation:"media_acquire",id:itemId},{operation:"media_player.play",id:itemId}
@@ -1067,7 +1098,7 @@ for (const agentRuntime of ["standard", "deep"])
             assert.doesNotMatch(message.text,/A sequência segue em reprodução/);
           } else if (action==="observed-end") {
             assert.equal(message.outcome,"blocked");
-            assert.match(message.text,/último item/);
+            assert.match(message.text,/último item/i);
           } else assert.equal(final.state,"completed");
           return;
         }

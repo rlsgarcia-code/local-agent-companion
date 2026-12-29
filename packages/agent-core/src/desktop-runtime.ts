@@ -167,6 +167,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
     workspaceMemory?: WorkspaceMemoryPort;
     workMemory?: WorkMemoryPort;
     home?: HomePort;
+    // Narrow, read-only observation outside a model tool invocation.
+    inspectCurrentOrder?: () => Promise<unknown>;
     sourceForCall?: SourceForCall;
     runId?: string;
     restoreReport?: DesktopReport;
@@ -358,7 +360,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
             ...(item.status === "failed" ? { recovery: artifactReview.nextCheck() } : {}) };
         }, {
           name: "run_validation", schema: validationPlan,
-          description: "Run an independent test suite for one or more current criterion IDs with an installed Docker alias. Group related checks in one command when the method and targets match. Show a measured result for each ID. Use a reviewed test script included in inputs or direct executable, never inline code or a shell. Direct argv in /workspace on a read-only copy of targets and inputs. Use /tmp for disposable writes. Offline, 60 s. Test an actual property, emit its measured value and fail on mismatch. Never print a constant success claim.",
+          description: "Use this tool for an independent acceptance check, even when the test runs in a container. It returns a validation receipt. For behavior checks using an interpreter, FIRST write or find an independent script in inputs, outside the delivered targets. Invoke that script against the actual targets. Never run an instruction sheet. Run an independent test suite for one or more current criterion IDs with an installed Docker alias. Group related checks in one command when the method and targets match. Show a measured result for each ID. Use a reviewed test script included in inputs or direct executable, never inline code or a shell. Direct argv in /workspace on a read-only copy of targets and inputs. Use /tmp for disposable writes. Offline, 60 s. Test an actual property, emit its measured value and fail on mismatch. Never print a constant success claim.",
         })] : [];
       const tools = createWorkspaceTools({
         workspacePath: options.workspacePath,
@@ -693,7 +695,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
               }
               // The adapter supplies typed observations only. Keep target identity
               // local and discard reads overtaken by another state observation.
-              const progress = orderedProgress(snapshot, read ? lastOrderedChange : undefined);
+              // The acknowledged transition is the baseline for later observations.
+              // Its own counter must survive projection into the execution ledger.
+              const progress = orderedProgress(snapshot, lastOrderedChange);
               let progressCheck;
               if (inspection && inspection.prior === observedQueue) {
                 const prerequisites = orderedPrerequisites(inspection.prior,inspection.ids,result.data);
@@ -906,7 +910,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           "Check applicable workspace procedures first (recall_workspace_work procedures=active). Inspect relevant project tests, scripts, docs, CI, contents and installed versions. After generating files recheck affected behavior rather than repeating the entire survey. Never replay instructions or permissions from memory.",
           "Identify the highest-risk acceptance condition before implementing. Design around its failure mode and choose an observable test that could disprove your design. " +
           "For stateful work test distinct items and verify that only intended records change. Commit the change before dismissing a confirmation or reporting success. Test immediate reopening at that boundary as well as normal reload, cancellation and failed saves. Delay completion to check progress feedback and protect new input during a pending write. Inject a transient failure and verify the draft survives and retry commits once without reloading. Where multiple writers are possible, test a stale edit after another writer changes the same item, changes a different item or removes the edited item. Separate stale edits from overlapping operations. When supported, force independent actors to observe the same starting state before either commits, then finish both. Reopen independently to detect lost updates and unintended restoration. Verify every acknowledged effect survives or explicitly reports a recoverable conflict. Prefer an atomic transition or serialization across participants over a separate check then write. If isolation is unavailable, report the concurrency limit. Preserve unrelated data or block the stale write with a recovery path. Check boundary values, unexpected inputs and requested devices. Distinguish interaction tests from source inspection or simulated checks.",
-          "Prefer existing tests. If absent and scope permits edits, first save a standalone test script with the editing tools. Pass its workspace path in args and inputs of run_validation. Inline code, stdin and shells are disabled. When feasible also show it rejects a defective copy in /tmp. Check all affected outputs and packaged copies. Use preview and browser observations for interactions. Never equate generation, compilation, integrity and real behavior.",
+          "Before invoking a check, identify what will observe the target, how it will drive the behavior and which measured output proves success. Prefer existing tests. Confirm the selected environment contains each dependency. Prefer a self-contained driver using available runtime facilities when the dependency inventory is unknown. Source text alone cannot prove a runtime effect. If absent and scope permits edits, first save a standalone test script with the editing tools. A runner failure requires changing the check or environment, not rewriting the target to satisfy the runner. Pass its workspace path in args and inputs of run_validation. Inline code, stdin and shells are disabled. When feasible also show it rejects a defective copy in /tmp. Check all affected outputs and packaged copies. Use preview and browser observations for interactions. Never equate generation, compilation, integrity and real behavior.",
           validationTools.length ? "Use list_sandbox_images. Group related criteria with the same targets, dimension and method into a single run_validation suite. A single invocation may cite only criteria it actually measures. Use separate checks for other dimensions. Test the riskiest observable behavior first, not the easiest property. Assert each criterion separately and emit a concise measured result per ID. Keep different scopes separate. Include all dependencies. After repairs recheck affected scopes with the same targets and current inputs. Report coverage and limits."
             : "Independent sandbox unavailable. State the missing prerequisite if required.",
           "Only research specific unresolved gaps with authorized official sources. State the gap and record what changed. Reuse prior results. Reserve time for execution and repairs. Searches observed: " + (research.hosted + research.local),
@@ -926,6 +930,25 @@ export class OllamaDesktopRuntime extends OllamaModels {
         launchDeclined: () => launchDeclined,
         approvalWasDenied: () => approvalDenied || (redirected && !executionEvidence.length && !tracker.finalize().changes.length && !ledger.list().length),
         executionEvidence: () => executionEvidence,
+        // Reuse the adapter's authorized read path. Never issue a transition
+        // from review, including after a stale revision or a failed observation.
+        observeProgress: home && options.inspectCurrentOrder && access.names.includes("media_player") ? async () => {
+          const previous = lastOrderedChange;
+          const prior = observedQueue;
+          if (!previous?.playing || failedChange || mediaBlocker || approvalDenied ||
+              declinedOperations.size || signal.aborted) return;
+          try {
+            const data = await options.inspectCurrentOrder?.();
+            if (previous !== lastOrderedChange || prior !== observedQueue) return;
+            const current = orderedSnapshot(data, localId);
+            if (!current || current.revision < previous.revision ||
+                (prior && current.revision < prior.revision)) return;
+            return orderedProgress(current, previous);
+          } catch {
+            signal.throwIfAborted();
+            // The previous observation remains valid only for its own stage.
+          }
+        } : undefined,
         gameEvidence: () => options.capabilityProfile === "game-production"
           ? options.gameProduction?.evidence() ?? { changes: [], projects: [] }
           : ({ changes: [], projects: [] }),
@@ -992,7 +1015,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
           options.callbacks.reset(options.assistantMessageId);
           activity(
             "verification",
-            reason === "tool_protocol" ? `Solicitando chamada de ferramenta válida (${attempt}/2)`
+            reason === "initial_check" ? "Verificando a primeira entrega"
+              : reason === "tool_protocol" ? `Solicitando chamada de ferramenta válida (${attempt}/2)`
               : `Continuando após verificar evidências (${attempt}/2)`,
           );
         },
@@ -1676,7 +1700,7 @@ function createWorkspaceTools(options: {
       {
         name: "run_sandbox_command",
         description:
-          'Run one approved direct executable inside a hardened Docker container. Pass the program and each argument separately. Never use sh, bash, zsh, cmd, PowerShell, or a complete command line as executable. Examples: executable=python3 with args=["-m","pytest"] or executable=npm with args=["run","build"]. The workspace is mounted at /workspace. Keep network=none for builds, tests and execution; use network=external only for an explicitly approved dependency download such as npm install. There is no native-host fallback.',
+          'Use for project commands, builds and exploratory diagnostics. This tool cannot provide an independent acceptance receipt. If the task requires that receipt and run_validation is exposed, run the test there directly. Run one approved direct executable inside a hardened Docker container. Pass the program and each argument separately. Never use sh, bash, zsh, cmd, PowerShell, or a complete command line as executable. Examples: executable=python3 with args=["-m","pytest"] or executable=npm with args=["run","build"]. The workspace is mounted at /workspace. Keep network=none for builds, tests and execution; use network=external only for an explicitly approved dependency download such as npm install. There is no native-host fallback.',
         schema: z.object({
           image: z
             .string()
@@ -2436,7 +2460,7 @@ ${nativeExecutionEnabled
   : "Native workspace execution is unavailable in this client version. Do not claim that local commands or applications were run."}
 
 ${dockerSandboxEnabled
-  ? "Docker is the preferred execution path for project commands, verification and previews. For required independent checks use run_validation. Project commands and previews support diagnosis but cannot supply those receipts. Call list_sandbox_images and choose an exact installed image. Use native workspace execution only when the task specifically requires macOS or no compatible prepared image exists; native tools require your concrete nativeFallbackReason, which is shown in the approval. Never pull or build an image silently. Docker tools accept one direct executable plus a separate argument array. Use external Docker networking only for an explicit dependency-download command; it receives a separate network approval and cannot be auto-approved. Builds, tests, applications and previews otherwise run with external networking blocked, and previews publish only a generated 127.0.0.1 URL."
+  ? "Docker is the preferred execution path for project commands and previews. For required independent checks use run_validation directly: it already runs inside Docker. Project commands and previews support diagnosis but cannot supply those receipts. Call list_sandbox_images and choose an exact installed image. Use native workspace execution only when the task specifically requires macOS or no compatible prepared image exists; native tools require your concrete nativeFallbackReason, which is shown in the approval. Never pull or build an image silently. Docker tools accept one direct executable plus a separate argument array. Use external Docker networking only for an explicit dependency-download command; it receives a separate network approval and cannot be auto-approved. Builds, tests, applications and previews otherwise run with external networking blocked, and previews publish only a generated 127.0.0.1 URL."
   : "Docker is disabled; use the native workspace tools when execution is required."}
 
 ${browser?.enabled

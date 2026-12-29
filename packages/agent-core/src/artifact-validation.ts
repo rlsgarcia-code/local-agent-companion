@@ -1,3 +1,4 @@
+import { isScriptRuntime } from "../../adapter-workspace/src/command-policy";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -15,23 +16,47 @@ export const validationPlan = z.object({
   criterionIds: z.array(line(8)).min(1).max(20),
   dimension: z.enum(["integrity", "conformance", "behavior", "environment"]),
   targets: z.array(line(4096)).min(1).max(32).describe("Delivered files/directories relative to the workspace, never the root"),
-  inputs: z.array(line(4096)).max(32).describe("Additional local test files and dependencies. Write the executable test before invoking this tool if no appropriate test exists. [] only for a direct check."),
+  inputs: z.array(line(4096)).max(32).describe("Test-only workspace files. For interpreted behavior checks write or locate the driver first, then include its path here and in args[0]. Keep it outside targets. [] only for direct checks."),
   image: line(256).describe("Exact alias from list_sandbox_images"),
   executable: line(128).describe("Direct program compatible with the test file, not necessarily the target's runtime"),
-  args: z.array(z.string().max(12000)).max(64).describe("Direct argv. For interpreters the first argument is a test script already saved in inputs. Never execute a data or presentation file as a script."),
+  args: z.array(z.string().max(12000)).max(64).describe("Direct argv. For interpreted behavior checks start with the path of the independent test already saved in inputs. Never execute a data or presentation file as a script."),
   expected: line(300).describe("Exact short substring printed by the test on observed success. Never the objective or a narrative of expected behavior."),
   method: line(800).describe("Reusable independent test steps, prerequisites and target parameters. No secrets"),
   justification: line(500).describe("Why this test covers these criteria. Explain any change of method"),
   limits: line(500).describe("Coverage boundaries and any missing environment"),
 }).strict();
 type Plan = z.infer<typeof validationPlan>;
+
+// This applies only to interpreted behavior probes. Other dimensions can
+// directly inspect delivered files, and native checks can have no script.
+function checkBehaviorDriver(plan: Plan) {
+  if (plan.dimension !== "behavior" || !isScriptRuntime(path.basename(plan.executable))) return;
+  const arg = plan.args[0] ?? "";
+  const absolute = path.posix.resolve("/workspace", arg);
+  const entry = path.posix.relative("/workspace", absolute);
+  if (!entry || entry === ".." || entry.startsWith("../") || !plan.inputs.includes(entry) ||
+      plan.targets.some(target => entry === target || entry.startsWith(target + "/"))) {
+    throw Error("O teste de comportamento precisa de um programa independente. " +
+      "Salve o teste em arquivo separado quando autorizado, declare o caminho relativo em inputs e passe esse arquivo como primeiro argumento. " +
+      "Mantenha os arquivos entregues em targets. O teste deve exercer a entrega, medir o efeito e falhar se ele não ocorrer. " +
+      "Se o ambiente necessário estiver ausente, verifique apenas o que puder observar e informe a lacuna.");
+  }
+}
+
 type Proof = NonNullable<Validation["proof"]>;
-export type Review = { status: Validation["status"]; detail: string; receipts?: (Validation & { testSource?: string })[] };
+export type Review = { status: Validation["status"]; detail: string; awaitingFirstCheck?: boolean; failedCheck?: boolean; receipts?: (Validation & { testSource?: string })[] };
 export function criterionList(report: DesktopReport) {
   return (report.criteria.length ? report.criteria : [report.objective]).map((text, i) => ({ id: "c" + (i+1), text }));
 }
 
-async function snapshot(root: string, paths: string[], destination?: string) {
+// A matching process exit and expected substring are insufficient when the
+// entire observation was supplied verbatim before the operation. Keep only
+// digests of the authorized copy, never the raw input in the report.
+function observationHash(text: string) {
+  return digest(text.replace(/\r\n/g, "\n").trim());
+}
+
+async function snapshot(root: string, paths: string[], destination?: string, supplied?: Set<string>) {
   const files = new Set<string>();
   let budget = 3000, bytes = 0;
   async function walk(name: string) {
@@ -64,6 +89,7 @@ async function snapshot(root: string, paths: string[], destination?: string) {
       if (destination) {
         const target = path.join(destination, name);
         await mkdir(path.dirname(target), { recursive: true });
+        supplied?.add(observationHash(data.toString("utf8")));
         await writeFile(target, data, { flag: "wx", mode: 0o600 });
       }
     } finally { await file.close(); }
@@ -185,6 +211,8 @@ export class ArtifactReview {
       throw Error("Verifique os critérios, dados sensíveis e limites. Execute uma validação por vez.");
     const prior = existing.find(v => v.proof?.callId === callId && v.proof.runId === this.runId);
     if (prior) return prior;
+    signal.throwIfAborted();
+    checkBehaviorDriver(plan);
     this.busy = true;
     let directory: string | undefined;
     const contractHash = this.contractHash();
@@ -211,7 +239,8 @@ export class ArtifactReview {
       signal.throwIfAborted();
       directory = await mkdtemp(path.join(tmpdir(), "companion-validation-"));
       targetHash = await snapshot(this.root, targets);
-      version = await snapshot(this.root, [...targets, ...inputs], directory);
+      const supplied = new Set(args.map(observationHash));
+      version = await snapshot(this.root, [...targets, ...inputs], directory, supplied);
       if (existing.some(v => v.status === "failed" && v.snapshot === version && v.proof?.testHash === testHash && v.proof.imageId === imageId))
         return save("blocked", "Teste já falhou com estas entradas. Corrija a causa ou escolha outra verificação.");
       signal.throwIfAborted();
@@ -223,6 +252,10 @@ export class ArtifactReview {
       signal.throwIfAborted();
       if (version !== await snapshot(this.root, [...targets, ...inputs]) || targetHash !== await snapshot(this.root, targets))
         return save("blocked", "A entrega mudou durante a verificação.");
+      if (supplied.has(observationHash(output)))
+        return save("failed", "A saída reproduziu integralmente uma entrada fornecida. " +
+          "Execute uma verificação independente sobre os alvos e registre os efeitos medidos. " +
+          "Uma cópia de um arquivo ou argumento não comprova o resultado.");
       const safe = redactSensitiveText(output).trim();
       const at = safe.indexOf(plan.expected);
       if (at < 0) return save("failed", "Observação esperada ausente. " + safe);
@@ -265,7 +298,7 @@ export class ArtifactReview {
         ? "Failed checks " + affected.join(", ") + " declared no separate test input. " +
           "Verify that this exact invocation can exercise the required behavior and emit the expected measurement. If it cannot, create a separate test driver using the existing authorized edit tools before rerunning. "
         : "";
-      return context + "Inspect failed observations before finalizing. Determine whether the test actually reached the target behavior. " +
+      return context + "Inspect failed observations before finalizing. Compare the original method, executable, arguments and declared test files with the result. Preserve documentation and expected results when repairing a test driver. A runner error cannot establish a defect in its target. Use a failing interpreter or module load as evidence about the driver environment. Within the authorized scope, replace unavailable dependencies with supported equivalents and rerun the isolated check without changing the target, original input sequence, assertions or expected result. Never fetch packages or switch to a host process for this repair. Determine whether the test actually reached the target behavior. " +
         "If execution failed before observation, write or repair an independent executable test and use a compatible runtime. Put the test path in inputs and args and keep the original coverage. A target is what is tested, not the test driver. " +
         "If a real assertion failed, repair the cause in the deliverable. Rerun run_validation with corrected inputs, preserving criterion IDs, dimension and targets. " +
         "Never repeat an unchanged failure, weaken a check, retry a refusal or report uncovered criteria as passed.";
@@ -273,6 +306,7 @@ export class ArtifactReview {
     const pending = required.filter(id => !receipts.some(v => v.proof!.criterionIds.includes(id)));
     if (!pending.length) return "";
     return "Missing run_validation checks: " + pending.join(", ") + ". " +
+      "Your next step must resolve a missing runtime, target or observation. If deliverables already exist and need an independent test, use a compatible existing test or save a separate test first when authorized. " +
       "Plan evidence before writing production files. Inspect list_sandbox_images once. Use a compatible installed runtime to exercise actual deliverables, including isolated behavior when the full environment is absent. " +
       "Build critical transitions as independently testable units with explicit dependencies. Exercise the exact shipped code, never a reimplementation. " +
       "Save an executable test in the workspace if edits are authorized and needed. Pass the file path in inputs and args to run_validation with the deliverable in targets. Use the installed alias. The first argument is the executable test path when invoking an interpreter, not a data target. Network is disabled. Measure outcomes per criterion. " +
@@ -321,7 +355,10 @@ export class ArtifactReview {
       const evidence = digest([detail, [...changed].sort(), receipts.map(v => v.proof?.targetHash)]);
       const status = this.previousFailure === evidence || receipts.some(v => v.status === "blocked") ? "blocked" : "failed";
       this.previousFailure = evidence;
-      return { status, detail };
+      const awaitingFirstCheck = status === "failed" && required.length > 0 && changed.length > 0 &&
+        !this.report.validations?.length;
+      const failedCheck = status === "failed" && receipts.some(item => item.status === "failed");
+      return { status, detail, awaitingFirstCheck, failedCheck };
     }
     const unseen = new Map<string, Coverage>();
     return { status: "passed", detail: "Verificações executadas",

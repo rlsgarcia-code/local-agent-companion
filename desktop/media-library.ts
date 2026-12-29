@@ -77,7 +77,10 @@ type Collection = {
   members: string[];
   revision: number;
 };
-export type Queue = { ids: string[]; index: number; position: number; playing: boolean; revision: number };
+export type Queue = { ids: string[]; index: number; position: number; playing: boolean; revision: number;
+  // Natural ends in this exact sequence, including repeated IDs.
+  completedCount?: number;
+};
 const ok = (data: unknown, detail: string): MediaReply => ({ ok: true, data, detail });
 function matches(item: Item, query: string, f?: Filter) {
   const words = [item.title, item.artist, ...(item.tags ?? [])].join(" ").toLowerCase();
@@ -130,6 +133,7 @@ export class MediaLibrary {
     `);
     this.deleteExpired();
     const queue = this.queue();
+    delete queue.completedCount;
     this.persist({ ...queue, playing: false, revision: queue.revision + Number(queue.playing) });
   }
   close() {
@@ -518,6 +522,25 @@ export class MediaLibrary {
   persist(q: Queue) {
     this.db.prepare("INSERT OR REPLACE INTO player VALUES(1,?)").run(JSON.stringify(q));
   }
+  // The only end witness is the native end event for this occurrence.
+  // A pause, manual advance, seek, stale update or failure breaks continuity.
+  recordPosition(id: string, position: number, revision: unknown, stopped: boolean, ended: boolean, seek = false) {
+    const q = this.queue();
+    if (q.ids[q.index] !== id || !Number.isFinite(position) || position < 0 ||
+        (revision !== undefined && revision !== q.revision)) return false;
+    if (stopped && !q.playing) return false;
+    if (q.completedCount !== undefined && revision !== q.revision) return false;
+    if (stopped && ended && !seek && revision === q.revision && q.index === q.ids.length - 1 &&
+        q.completedCount === q.index) q.completedCount++;
+    else if (stopped || seek || !q.playing) delete q.completedCount;
+    q.position = position;
+    if (stopped) {
+      q.playing = false;
+      q.revision++;
+    }
+    this.persist(q);
+    return stopped;
+  }
   playerView() {
     const { ids, index, playing, revision, position } = this.queue();
     const tracks = ids.map((id) => {
@@ -558,10 +581,15 @@ export class MediaLibrary {
     send: (queue: Queue) => Promise<boolean>,
     selection?: number,
     stop = false,
+    naturalAdvance = false,
   ) {
     const next = this.queue();
     if (q.action === "state") return ok(next, "Estado do player");
     if (next.revision !== q.expectedRevision) throw Error("A fila mudou. Consulte o estado atual.");
+    if (q.action === "play" && q.itemIds?.length) next.completedCount = 0;
+    else if (naturalAdvance && q.action === "next" && next.playing && next.completedCount === next.index)
+      next.completedCount++;
+    else if (q.action !== "enqueue" || !next.playing) delete next.completedCount;
     const incoming = q.itemIds ?? [];
     if (incoming.some((id) => !this.get(id)?.file)) throw Error("A fila aceita somente arquivos locais.");
     if (q.action === "enqueue" && !incoming.length) throw Error("Selecione arquivos.");
@@ -721,6 +749,7 @@ export class MediaLibrary {
     manual = false,
     send: (queue: Queue) => Promise<boolean> = async () => false,
     consent?: RunMediaConsent,
+    naturalAdvance = false,
   ): Promise<MediaReply> {
     if (!Object.hasOwn(mediaTools, name)) throw Error("Ferramenta inválida.");
     const parsed = mediaTools[name].parse(input);
@@ -740,7 +769,7 @@ export class MediaLibrary {
       }
       // Never hold a SQLite transaction across IPC or filesystem I/O.
       const player =
-        name === "media_player" ? await this.control(mediaTools.media_player.parse(parsed), send) : undefined;
+        name === "media_player" ? await this.control(mediaTools.media_player.parse(parsed), send, undefined, false, manual && naturalAdvance) : undefined;
       const references = name === "media_collection" ? await this.prepareReferences(mediaTools.media_collection.parse(parsed), manual) : [];
       let reply: MediaReply;
       if (!read) this.db.exec("BEGIN IMMEDIATE");
