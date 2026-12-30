@@ -1,0 +1,338 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Store } from "../packages/agent-service/src/store";
+import { CreationVault } from "../packages/agent-service/src/creation";
+import { CreationExecutor, normalize } from "../packages/agent-service/src/creation-executor";
+import {
+  creationControls,
+  creationRequest,
+  engines,
+  type CreationRequest,
+  type CreationCommand,
+} from "../packages/contracts/src/creation";
+import { environmentGroups } from "../packages/agent-core/src/environment-profiles";
+import { capabilityCatalog } from "../packages/agent-core/src/capability-discovery";
+
+const assets = resolve("packages/agent-service/creation");
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iZ1sAAAAASUVORK5CYII=",
+  "base64",
+);
+const digest = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+class FixtureExecutor extends CreationExecutor {
+  count = 0;
+  override catalog(k?: keyof typeof engines) {
+    return super.catalog(k).map((c) => ({ ...c, ready: true }));
+  }
+  override async run(r: CreationRequest, files: Record<string, string>, stage: string, signal: AbortSignal) {
+    this.count++;
+    mkdirSync(stage, { recursive: true });
+    if (r.prompt === "block")
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    signal.throwIfAborted();
+    writeFileSync(join(stage, "image.png"), png);
+    if (r.engine === "slice") writeFileSync(join(stage, "clip.mp4"), "synthetic");
+    writeFileSync(
+      join(stage, "complete.json"),
+      JSON.stringify([
+        ...(r.engine === "slice"
+          ? [{ title: "Trecho sem áudio", file: "clip.mp4", digest: digest("synthetic") }]
+          : []),
+        { title: "Imagem", file: "image.png", digest: digest(png) },
+      ]),
+    );
+  }
+}
+function project(t: import("node:test").TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "art-test-"));
+  const store = new Store(join(root, "test.db"));
+  const executor = new FixtureExecutor(assets, root);
+  const vault = new CreationVault(store, root, assets, executor);
+  t.after(async () => {
+    await vault.close();
+    store.close();
+    rmSync(root, { force: true, recursive: true });
+  });
+  const owner = { thread: "alpha", run: randomUUID(), message: randomUUID() };
+  const rpc = (c: CreationCommand, scope = "a") =>
+    vault.dispatch(scope, creationControls.parse(c), () => png, "user");
+  const make = (props: Record<string, unknown> = {}, who = owner, op: string = randomUUID(), scope = "a") =>
+    vault.invoke(
+      scope,
+      who,
+      "artifact_generate",
+      { title: "Cena", engine: "flux", prompt: "A wooden bridge", ...props },
+      op,
+      new AbortController().signal,
+    );
+  const item = async (id: string) => (await rpc({ action: "inspect", id })) as any;
+  const review = async (id: string, state: "accepted" | "hold" | "discarded") => {
+    const i = await item(id);
+    return rpc({ action: "review", change: { state, ids: [id], expected: [i.revision] } });
+  };
+  return { store, owner, rpc, item, review, make, vault, executor, root };
+}
+test("artefatos · contrato e descoberta por resultado em todos os modos", () => {
+  for (const environment of ["assistant", "creation", "game-design", "media"] as const) {
+    const ids = new Set(["artifact_generate", "artifact_search", "creation_catalog", "ask_user"]);
+    const groups = environmentGroups(environment, "").filter((g) => g.id === "creation" || g.id === "core");
+    const graph = capabilityCatalog(groups, ids);
+    assert.equal(graph.allows("artifact_generate", graph.active({}, [])), environment === "creation");
+    assert.equal(
+      graph.allows("artifact_generate", graph.active({ requiredEvidence: "artifact_effect" }, [])),
+      true,
+    );
+  }
+  assert.throws(() =>
+    creationControls.parse({ action: "read", id: randomUUID(), offset: 0, length: 9000000 }),
+  );
+  assert.throws(() => creationRequest.parse({ engine: "flux", title: "ab", files: { base: "/etc/test" } }));
+  assert.throws(() =>
+    normalize(
+      creationRequest.parse({ engine: "ltx", title: "Cena", prompt: "p", inputs: { guide: randomUUID() } }),
+    ),
+  );
+});
+test("artefatos · repetição, seleção, versão, retenção, isolamento e descarte", async (t) => {
+  const { executor, vault, rpc, item, review, make, owner } = project(t);
+  const op = randomUUID();
+  const a = await make({}, owner, op);
+  const id = a.ids![0]!;
+  assert.deepEqual(a, await make({}, owner, op));
+  assert.equal(executor.count, 1);
+  const initial = await item(id);
+  assert.equal(initial.state, "inbox");
+  assert.equal(initial.id, id);
+  assert.equal(initial.thread, owner.thread);
+  await assert.rejects(rpc({ action: "inspect", id }, "b"));
+  assert.deepEqual(await rpc({ action: "list", filter: {} }, "b"), { items: [], until: undefined });
+  const who = { ...owner, thread: "beta", run: randomUUID() };
+  await assert.rejects(make({ inputs: { base: id } }, who));
+  await review(id, "accepted");
+  assert.match(
+    (
+      await vault.invoke(
+        "a",
+        who,
+        "artifact_search",
+        { query: "Cena" },
+        "search",
+        new AbortController().signal,
+      )
+    ).detail,
+    new RegExp(id),
+  );
+  const second = await make({ inputs: { base: id }, variationOf: id }, who);
+  assert.equal((await item(second.ids![0]!)).version, 2);
+  await review(id, "hold");
+  await assert.rejects(make({ inputs: { base: id } }, who));
+  await assert.rejects(rpc({ action: "review", change: { ids: [id], state: "accepted", expected: [1] } }));
+  await rpc({ action: "attach", id, thread: who.thread });
+  assert.equal(vault.bind("a", who).length, 1);
+  assert.equal((await make({ inputs: { base: id } }, who)).ok, true);
+  assert.equal((await item(id)).state, "hold");
+  await assert.rejects(make({ inputs: { base: id } }, { ...who, run: randomUUID() }));
+  await review(id, "discarded");
+  await assert.rejects(rpc({ action: "read", id, offset: 0, length: 1024 }));
+  assert.equal((await item(second.ids![0]!)).version, 2);
+});
+test("artefatos · guia autorizado somente no pedido e intervalo confirmados", async (t) => {
+  const { rpc, vault, make, owner, review } = project(t);
+  const { id } = (await rpc({
+    action: "import",
+    title: "Teste",
+    kind: "video",
+    transferId: "fake",
+    thread: owner.thread,
+  })) as any;
+  const clip = { engine: "slice", start: 24, frames: 8, inputs: { clip: id } };
+  await assert.rejects(make(clip));
+  await rpc({ action: "guide", id, thread: owner.thread, start: 24, frames: 8 });
+  vault.bind("a", owner);
+  await assert.rejects(make({ ...clip, start: 0 }));
+  const output = await make(clip);
+  assert.equal(output.ids?.length, 2);
+  assert.equal(new Set(output.ids).size, 2);
+  const base = (await make()).ids![0]!;
+  await review(base, "accepted");
+  const move = { engine: "camera", frames: 8, inputs: { base, clip: output.ids![0] } };
+  await assert.rejects(make(move), /câmera/);
+  await rpc({ action: "guide", id, thread: owner.thread, start: 24, frames: 8, usage: "camera" });
+  const run = { ...owner, run: randomUUID() };
+  vault.bind("a", run);
+  const other = await make(clip, run);
+  const recut = other.ids![0]!;
+  await assert.rejects(make({ engine: "depth", frames: 8, inputs: { clip: recut } }, run), /câmera/);
+  const request = { ...move, inputs: { base, clip: recut } };
+  assert.equal((await make(request, run)).ok, true);
+  await rpc({ action: "revoke", id });
+  await assert.rejects(make(request, run), /autorizado/);
+  await assert.rejects(make(clip, { ...owner, run: randomUUID() }));
+});
+test("artefatos · revisão atômica e compartilhamento explícito", async (t) => {
+  const { rpc, item, make, review } = project(t);
+  const a = (await make()).ids![0]!,
+    b = (await make({ seed: 3 })).ids![0]!;
+  await assert.rejects(rpc({ action: "review", change: { ids: [a, b], state: "hold", expected: [1, 2] } }));
+  assert.equal((await item(a)).state, "inbox");
+  await assert.rejects(rpc({ action: "share", id: b }));
+  await review(b, "accepted");
+  await rpc({ action: "share", id: b });
+  const shared = ((await rpc({ action: "shared" }, "b")) as any).items[0];
+  assert.notEqual(shared.id, b);
+  const copy = (await rpc({ action: "copy", id: shared.id }, "b")) as any;
+  assert.notEqual(copy.id, shared.id);
+  assert.equal(((await rpc({ action: "inspect", id: copy.id }, "b")) as any).hash, (await item(b)).hash);
+});
+test("artefatos · recuperação persistente, sem duplicar uma saída validada", async (t) => {
+  const { store, make, vault, owner, executor, root, rpc } = project(t);
+  const call = randomUUID(),
+    completed = await make({}, owner, call);
+  await vault.close();
+  const other = new CreationVault(store, root, assets, executor);
+  t.after(() => other.close());
+  const receipt = await other.invoke(
+    "a",
+    owner,
+    "artifact_generate",
+    { title: "Cena", engine: "flux", prompt: "A wooden bridge" },
+    call,
+    new AbortController().signal,
+  );
+  assert.deepEqual(receipt.ids, completed.ids);
+  assert.equal(executor.count, 1);
+  assert.equal(((await rpc({ action: "list", filter: {} })) as any).items.length, 1);
+});
+
+test("artefatos · interrupção entre validação e publicação, reabrir uma vez e rejeitar adulteração", async (t) => {
+  const { store, owner, executor, root, make, vault } = project(t);
+  const a = randomUUID(),
+    b = randomUUID(),
+    c = randomUUID();
+  const operation = async (call: string) => {
+    const result = await make({}, owner, call);
+    const stage = join(root, "artifacts", digest("a"), "stage", result.job!);
+    mkdirSync(stage, { recursive: true });
+    writeFileSync(join(stage, "image.png"), png);
+    writeFileSync(
+      join(stage, "complete.json"),
+      JSON.stringify([{ file: "image.png", title: "Imagem", digest: digest(call === b ? "bad" : png) }]),
+    );
+    store.db.prepare("DELETE FROM creation_items WHERE id=?").run(result.ids![0]!);
+    store.db
+      .prepare("UPDATE creation_jobs SET data=json_set(data,'$.status',?,'$.items',json('[]')) WHERE id=?")
+      .run(call === c ? "cancelled" : "working", result.job!);
+  };
+  for (const call of [a, b, c]) await operation(call);
+  await vault.close();
+  const reopened = new CreationVault(store, root, assets, executor);
+  t.after(() => reopened.close());
+  reopened.recover();
+  const repeat = (call: string) =>
+    reopened.invoke(
+      "a",
+      owner,
+      "artifact_generate",
+      { title: "Cena", engine: "flux", prompt: "A wooden bridge" },
+      call,
+      new AbortController().signal,
+    );
+  const results = await Promise.all([repeat(a), repeat(a), repeat(b), repeat(c)]);
+  assert.deepEqual(results[0]!.ids, results[1]!.ids);
+  assert.equal(results[0]!.ids?.length, 1);
+  assert.equal(results[2]!.ok, false);
+  assert.equal(JSON.parse(results[3]!.detail).state, "cancelled");
+  assert.equal(executor.count, 3);
+});
+
+test("artefatos · envio individual com prévia vinculada e sem repetição após reinício", async (t) => {
+  const { owner, make, store, executor, root, rpc, vault } = project(t);
+  const req = {
+    engine: "openai",
+    remoteModel: creationRequest.shape.remoteModel.unwrap().options[0],
+    format: "1024x1024",
+    quality: "low",
+  };
+  const result = await make(req, owner);
+  assert.equal(result.ok, false);
+  assert.equal(executor.count, 0);
+  const id = result.job!;
+  const { revision } = (await rpc({ action: "outbound", id })) as { revision: string };
+  const send = { action: "begin-send" as const, id, revision };
+  await assert.rejects(rpc({ ...send, revision: "x".repeat(64) }));
+  await assert.rejects(rpc(send, "b"));
+  await rpc(send);
+  await assert.rejects(rpc(send));
+  await vault.close();
+  const other = new CreationVault(store, root, assets, executor);
+  t.after(() => other.close());
+  other.recover();
+  await assert.rejects(other.dispatch("a", creationControls.parse(send)));
+  assert.equal(executor.count, 0);
+});
+
+test("artefatos · recusar e cancelar repetição preserva a galeria local", async (t) => {
+  const { rpc, make, owner } = project(t);
+  const call = randomUUID();
+  const r = {
+    engine: "openai",
+    remoteModel: creationRequest.shape.remoteModel.unwrap().options[0],
+    format: "1024x1024",
+    quality: "low",
+  };
+  const result = await make(r, owner, call);
+  await rpc({ action: "cancel", id: result.job! });
+  await assert.rejects(rpc({ action: "outbound", id: result.job! }));
+  assert.equal((await make(r, owner, call)).ok, false);
+  assert.equal(((await rpc({ action: "list", filter: {} })) as any).items.length, 0);
+});
+
+test("artefatos · perfil ausente preserva um pedido único e retoma após instalação explícita", async (t) => {
+  const { rpc, make, owner, executor } = project(t);
+  let installed = false;
+  const versions = executor.catalog.bind(executor);
+  executor.catalog = (k) => versions(k).map((c) => ({ ...c, ready: installed }));
+  executor.install = async () => {
+    installed = true;
+  };
+  const op = randomUUID();
+  const pending = await make({}, owner, op);
+  assert.equal(pending.ok, false);
+  assert.equal(executor.count, 0);
+  await assert.rejects(rpc({ action: "install", engine: "camera", source: "/fake", resume: pending.job! }));
+  await rpc({ action: "install", engine: "flux", source: "/fake", resume: pending.job! });
+  for (let i = 0; i < 30; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (((await rpc({ action: "jobs" })) as any).every((v: any) => v.status === "complete")) break;
+  }
+  const completed = await make({}, owner, op);
+  assert.equal(completed.ok, true);
+  assert.equal(pending.job, completed.job);
+  assert.equal(executor.count, 1);
+});
+
+test("artefatos · nenhuma instalação ou envio fora do perfil autorizado", async (t) => {
+  const { make, owner, rpc } = project(t);
+  await assert.rejects(rpc({ action: "install", engine: "openai", source: "/fake" }));
+  const request = {
+    engine: "openai",
+    remoteModel: creationRequest.shape.remoteModel.unwrap().options[0],
+    format: "1024x1024",
+    quality: "low",
+  };
+  const id = (await make(request, owner)).job!;
+  const { revision } = (await rpc({ action: "outbound", id })) as { revision: string };
+  await assert.rejects(rpc({ action: "finish-send", id, transferId: "a", receipt: "stub" }));
+  await rpc({ action: "begin-send", id, revision });
+  const res = (await rpc({ action: "finish-send", id, transferId: "a", receipt: "stub" })) as {
+    engine: string;
+    state: string;
+  };
+  assert.equal(res.engine, "openai");
+  assert.equal(res.state, "inbox");
+  await assert.rejects(rpc({ action: "finish-send", id, transferId: "a", receipt: "stub" }));
+});

@@ -301,7 +301,7 @@ function normalizeThreads(value: unknown): DesktopThread[] {
     if (typeof record.id !== "string" || !Array.isArray(record.messages)) return [];
     return [{
       id: record.id,
-      ...(["assistant","game-design","media"].includes(record.environment??"") ? { environment: record.environment } : {}),
+      ...(["assistant","game-design","media","creation"].includes(record.environment??"") ? { environment: record.environment } : {}),
       title: typeof record.title === "string" ? record.title : "Conversa",
       messages: record.messages.flatMap(normalizeMessage),
       createdAt: typeof record.createdAt === "number" ? record.createdAt : Date.now(),
@@ -342,7 +342,7 @@ function normalizeMessage(value: unknown): DesktopMessage[] {
   return [{
     id: typeof message.id === "string" ? message.id : randomUUID(),
     role: message.role,
-      ...(["assistant","game-design","media"].includes(message.environment??"") ? { environment: message.environment } : {}),
+      ...(["assistant","game-design","media","creation"].includes(message.environment??"") ? { environment: message.environment } : {}),
     text: message.text,
     createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
     ...(message.status === "complete" || message.status === "streaming" || message.status === "failed" ? { status: message.status } : {}),

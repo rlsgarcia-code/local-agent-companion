@@ -1,0 +1,42 @@
+# Criação de Mídia e Artefatos no Mac
+
+- Objetivo aceito, prévia local para avaliação. Companion macOS ativo, base local dev/mac-0.13.22-media 0ccf0cd, branch feat/mac-creation-artifacts, worktrees/companion/engine-creation. Coordenação Codex. Preservar checkouts com edições e builds existentes.
+- Engine coordena descoberta, permissão, execução, persistência e recibos. Uma coordenação para packages/contracts/src, agent-core/src, agent-service/src, client-ts/src, client-python, desktop/{main,preload,runtime-client,renderer}, adaptadores locais, scripts e testes. Fonte técnica VideoMaker/ferramentas somente para levantamento dos adaptadores. Sem imports entre checkouts.
+- Negociação opcional, escopo de projeto e Home, modo Plano sem efeitos. Manter app-media-v1, outros clientes e ambiente antigo. Artefatos em dados próprios e reversão desativando a capacidade. Manter teclado, temas e dimensões da lateral.
+- Aceite inicial: instalar modelo aprovado isolado, gerar e reabrir duas imagens, revisar no chat e reutilizar a aceita em outra conversa do projeto. Conferir isolamento, retomada e erros. Ver plano e entregas em https://chatgpt.com/space/page_b7c4b8da04ac819197230b57e2db9a89
+- Registrar evidência local, contratos, impactos e pendências. Distribuição, assinatura e troca do aplicativo principal são etapas separadas.
+
+## Testar a prévia isolada
+
+Abra `Abrir Criacao de Midia.command` na raiz desta árvore já compilada. O iniciador usa Electron de desenvolvimento e motor local de teste, com dados em `.cache/creation-preview`. Feche a janela para encerrar o motor desse perfil. O perfil e os pesos ficam no Mac. Preserve essa pasta entre testes. Os pesos e os ambientes Python ficam fora do Git. Para recompilar em um checkout com dependências de desenvolvimento, use Node 22, prepare o SDK de testes e gere os dois bundles.
+
+```sh
+npm run compile:tests
+npm run engine:build
+npm run desktop:build
+./Abrir\ Criacao\ de\ Midia.command
+```
+
+Escolha Home ou uma pasta de teste e confira o modelo de conversa. Para repetir a prova local, selecione Ollama com qwen3-coder:30b em execução. Em Artefatos → Geradores, confira os perfis. Para instalar, escolha uma pasta de pesos contendo as subpastas de packages/agent-service/creation/models.json. O instalador confere tamanho e SHA-256, usa Python 3.12, uv e FFmpeg do Homebrew e pode acessar a rede para dependências fixadas. O suporte desta prévia cobre Apple Silicon.
+
+1. Em Criação de Mídia, peça “Gere uma imagem de uma ponte de madeira na neblina com FLUX e guarde em Artefatos”. Abra Entrada, confira a origem e gere uma variação. Aceite uma, coloque a outra em espera, reinicie e procure a ponte em uma conversa do mesmo projeto. Confira que a versão em espera só aparece para o agente se for indicada.
+2. Em outro projeto, confirme o isolamento. Compartilhe uma versão aceita explicitamente. No projeto de destino, copie essa referência. Teste também uma solicitação de imagem no Assistente, em Game Design e em Músicas e Vídeos sem trocar de ambiente. Use Plano para conferir que a operação de geração fica indisponível.
+3. Escolha a personagem e um vídeo próprio. Confirme o intervalo e a finalidade do guia, peça recorte mudo, profundidade e variações LTX. Compare os quadros iniciais, o guia e a tomada. Marque um intervalo e peça uma alteração. Confira se o original foi preservado e se as dependências apontam para a versão escolhida.
+4. Peça uma narração curta e um efeito, misture com a tomada e confira os arquivos separados. Em outro ensaio, interrompa uma etapa local e reabra. Confira se a etapa retomada produziu uma única versão. Recuse um envio externo antes da transferência. Cada nova tentativa externa exige confirmação própria.
+5. Em um projeto descartável, peça uma alteração em um arquivo de texto. Confira a cópia e o relatório. Aceitar a cópia a guarda no acervo. Decisões na galeria atuam sobre a cópia. A captura é limitada às rodadas completas elegíveis, até 100 mudanças, texto de até 1 MiB por arquivo e exclusão de caminhos sensíveis. Relatórios avulsos exigem ao menos 240 caracteres.
+
+## Contrato e operação
+
+A capacidade opcional `project-artifacts-v1` usa `workspace.creation` no cliente TypeScript do desktop. O motor aplica o escopo do projeto ou da Home. O agente descobre `creation_catalog`, `artifact_search` e `artifact_generate` conforme o ambiente, as capacidades e o efeito necessário. O registro de execução exige evidência do resultado. Os comandos de revisão pertencem à interface do usuário. Os demais produtos da suíte continuam nos contratos anteriores. A prévia atende o Companion macOS. Falta validar o SDK distribuído e os demais consumidores.
+
+O catálogo informa entradas, parâmetros, revisão, estado, espaço em disco e perfis indisponíveis. As instalações são locais por perfil do Mac. A fila recupera etapas locais persistidas e confere arquivos concluídos antes de retomar. O grafo completo de uma conversa interrompida ainda depende do agente para planejar as próximas etapas. Um envio externo interrompido requer revisão.
+
+## Evidência desta árvore no Mac
+
+- Motor darwin-arm64 e desktop de desenvolvimento compilados. Passaram 202 testes de criação, ambientes, conclusão, serviço, comunicação e mídia. Electron abriu a galeria, exibiu uma imagem de 768 × 512 previamente copiada para o perfil, conferiu o aceite após reinício e mostrou 21 entradas no catálogo. O iniciador também abriu a janela com a compilação final.
+- O instalador da interface foi exercitado com FLUX. O restante do perfil de teste foi preparado com ambientes locais reaproveitados, verificando versões, commits de origem dos pacotes Git, importações e SHA-256 dos pesos. O teste do catálogo encontrou os 18 perfis locais prontos, incluindo operações auxiliares. Uma reinstalação integral offline via uv falhou por dependências ausentes no cache. O instalador recebe pesos existentes. Download retomável de pesos e instalação independente completa permanecem pendentes.
+- Qwen3-Coder 30B local, pedido de uma ponte, ensaios individuais com um FLUX disponível e limite de uma geração. Na rodada final, o padrão levou 36,743 s e o Deep levou 93,715 s, com um ID válido por agente. Invocação direta da ferramenta pelo Codex em 11,835 s. A medição direta exclui interpretação e escolha da ferramenta. Testes do agente e da janela usaram acervos de teste separados. A execução real com os 18 perfis disponíveis e a cadeia inteira pelo chat ainda exigem teste.
+- Foram executados os geradores locais de imagem, vídeo, voz, efeitos e processamento. Após preparar o perfil, repeti FLUX, câmera 2D, Kokoro e mixagem por chamadas ao serviço. O vínculo da imagem pelo usuário foi exigido antes da animação. A prova de áudio usa fala curta e efeitos. A transcrição de teste trocou palavras. Conferir inteligibilidade, tempos e timbre.
+- Duas tomadas LTX de 120 quadros com e sem guia tiveram diferença média de 38,321 em escala de cinza de 0 a 255. Correlação exploratória de variação temporal com o guia de 0,060 contra 0,159 no controle. A prova demonstra mudança de saída. A aderência do gesto continua pendente. A origem do ensaio foi sintética local. O percurso de referência autorizada do YouTube pela biblioteca até o vídeo final precisa de validação integrada.
+- Faltam testes reais pagos da OpenAI, dos serviços HTTP opcionais Prisma e Órbita e da automação completa de revisão de cenas e reuso entre conversas. A pré-catalogação local inclui indícios visuais e metadados. A cobertura de busca semântica ainda exige avaliação. As funções de retomada e isolamento têm cobertura por testes de integração e precisam do ensaio de desligamento físico.
+- Para reverter a avaliação, encerre a janela e abra o Companion habitual. Esta árvore não participa do processo de publicação. A adoção exige revisão do Mac de teste, pacote assinado e autorização de implantação.

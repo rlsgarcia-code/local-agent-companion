@@ -846,7 +846,7 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 
 .environment-row { display:flex; align-items:center; gap:6px; min-width:0; }
 #environment { -webkit-app-region:no-drag; cursor:pointer; color:var(--accent); background:transparent;
-  max-width:100%; padding:2px 0; border:0; font:600 11px/1.3 -apple-system,system-ui; }
+  max-width:100%; flex:none; field-sizing:content; width:auto; padding:2px 4px 2px 0; border:0; font:600 11px/1.3 -apple-system,system-ui; }
 #environment:focus-visible { outline:2px solid var(--accent); border-radius:5px; }
 #environment-run { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); font-size:10px; }
 #home-selected { flex-wrap:wrap; }
@@ -860,3 +860,67 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
   .sidebar-collapsed #home-mini { gap: 1px; padding-bottom: 5px; margin-bottom: 5px; }
   .sidebar-collapsed .ollama-status { padding-block: 6px; }
 }
+
+/* Artifact inspector and comparison surface */
+#artifacts {display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0;min-height:0;overflow:hidden;font-size:12px;line-height:1.45}
+.art-head,#art-body,#art-jobs,#art-actions,#art-notice {padding:12px}
+.art-head,#art-details {display:flex;flex-direction:column;gap:9px}
+#art-body {grid-row:3;overflow:auto;overscroll-behavior:contain}
+#art-filters {display:grid;gap:7px}
+.art-line,.art-chat {display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.art-line strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.art-line label {display:flex;flex:1;align-items:center;flex-wrap:wrap;gap:6px;min-width:78px;color:var(--muted)}
+#art-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr));gap:10px;align-content:start}
+.art-card,.art-engine {min-width:0;display:flex;flex-direction:column;gap:6px;padding:9px;border-radius:12px;border:1px solid var(--line);background:var(--surface)}
+.art-engine,#art-grid>p {grid-column:1/-1}
+.art-engine p {margin:0}
+.art-card small,.art-engine small,.art-sub,#art-jobs small {font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+#artifacts :is(button,input,select),.art-modal :is(button,input),.art-chat button {font:inherit;font-size:11px;color:var(--text);background:var(--surface);border:1px solid var(--line-strong);border-radius:7px;padding:6px 9px;min-width:0}
+:is(#artifacts,.art-modal,.art-chat) button {cursor:pointer}
+:is(#artifacts,.art-modal,.art-chat) button:hover {border-color:var(--accent)}
+:is(#artifacts,.art-modal) input:not([type=checkbox]),#artifacts select {flex:1;width:0;min-width:60px}
+#artifacts input[type=checkbox],.art-modal input[type=checkbox] {width:14px;margin:0}
+#art-tabs {gap:3px}
+#art-tabs button {border:none;color:var(--muted);background:transparent;padding:6px;flex:1;white-space:nowrap}
+#art-tabs button[aria-pressed=true],#art-grid .art-thumb {background:var(--surface-2);color:var(--text)}
+#art-grid .art-thumb {display:grid;place-items:center;padding:0;overflow:hidden;aspect-ratio:1.4;width:100%;color:var(--accent);font-weight:600}
+.art-thumb img {width:100%;height:100%;object-fit:cover;overflow:hidden}
+.art-card:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+#art-actions {grid-row:4;border-top:1px solid var(--line)}
+#art-notice {grid-row:2;color:var(--message-link);overflow-wrap:anywhere}
+.art-ready {color:var(--success)}
+#art-jobs:empty,#art-context:empty {display:none}
+#art-jobs {display:grid;gap:7px;border-block:1px solid var(--line);margin-bottom:12px}
+.art-modal {border:1px solid var(--line-strong);background:var(--surface);color:var(--text);padding:0;border-radius:16px;max-width:min(94vw,1080px);width:780px;max-height:92vh;box-shadow:0 16px 70px #0004}
+.art-modal::backdrop {background:#0007}
+.art-modal header {padding:12px 16px;position:sticky;top:0;background:var(--surface);z-index:2}
+#art-preview {display:flex;background:var(--bg);justify-content:center;align-items:center;overflow:auto}
+#art-preview>* {min-width:0;max-width:100%}
+#art-preview img,#art-preview video {display:block;object-fit:contain;max-height:55vh;max-width:100%}
+#art-preview audio {margin:18px auto;width:85%}
+#art-preview.art-compare>* {max-width:50%;flex:1}
+.art-area {position:relative}
+.art-area canvas {position:absolute;inset:0;cursor:crosshair;touch-action:none;width:100%;height:100%}
+#art-details {padding:14px 18px;font-size:13px;overflow-wrap:anywhere}
+.art-text {padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:45vh;font:12px/1.6 ui-monospace,monospace}
+.art-chat {margin-top:10px;font-size:11px}
+.art-chat .art-line {flex-basis:100%}
+.art-chat .art-line button:first-child {overflow:hidden;text-overflow:ellipsis;max-width:65%;white-space:nowrap}
+:is(#artifacts,.art-modal,.art-chat) button.art-main {background:#075fc5;color:white;border-color:#075fc5;font-weight:600}
+@container (max-width: 525px) {
+  .workspace-header {padding-inline:12px;gap:8px}
+  .workspace-title {flex:1}
+  .workspace-title>span {width:100%}
+  .header-actions {gap:4px}
+  .model-button {width:34px;min-width:34px;padding:0;justify-content:center}
+  .model-button span,.model-button b {display:none}
+}
+@container (max-width: 400px) {
+  .workspace-header {padding-inline:8px;gap:4px}
+  .header-actions {gap:3px}
+  .header-actions button {max-width:30px;min-width:28px;width:29px;height:29px;padding:0;justify-content:center}
+  #environment {font-size:10px}
+  .workspace-header h1 {font-size:13px}
+}
+:is(#artifacts,.art-modal,.art-chat) button.art-danger {color:var(--danger,#df6459)}
+.inspector:has(#artifacts:not(.hidden)) .inspector-modes {flex-wrap:wrap;row-gap:7px}

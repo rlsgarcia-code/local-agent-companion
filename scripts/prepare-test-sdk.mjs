@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, cp } from "node:fs/promises";
 import path from "node:path";
 
 const target = path.resolve("dist-tests/node_modules/@companion/client-sdk");
@@ -26,3 +26,5 @@ await writeFile(
     },
   }, null, 2)}\n`,
 );
+
+await cp("packages/agent-service/creation","dist-tests/packages/agent-service/creation",{recursive:true});

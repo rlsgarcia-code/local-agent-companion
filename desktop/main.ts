@@ -4,6 +4,8 @@ import {modelContextWindow} from '@companion/client-sdk/contracts';
 import { eligibleRunApproval } from "./approval-policy";
 import { needsDesktopRecovery } from "./recovery";
 import { randomUUID } from "node:crypto";
+import {imageAccess,sendImage} from "./creation-images";
+import {creationControls,imageVariants} from "./contracts";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import * as path from "node:path";
@@ -305,6 +307,83 @@ function registerIpc(): void {
     if (result.response === 1) await runtime.restartEngine(store.snapshot().workspacePath);
     return snapshot(true);
   });
+  ipcMain.handle("workspace:creation",async(event,raw)=>{
+    const snapshot=store.snapshot();
+    const workspace=snapshot.workspacePath;
+    const guard=()=>{
+      const now=store.snapshot();
+      if(event.sender!==window?.webContents || event.senderFrame!==event.sender.mainFrame ||
+        !workspace || workspace!==now.workspacePath || now.activeThreadId!==snapshot.activeThreadId)
+        throw Error("Abra um projeto ou a Home e confirme a conversa.");
+    };
+    guard();
+    const thread=snapshot.activeThreadId;
+    let data:unknown=raw,bytes:Buffer|undefined;
+    const action=(raw as {action?:unknown})?.action;
+    if(action==="library"){
+      if(!personal || personal.home!==workspace || typeof (raw as {id?:unknown}).id!=="string")throw Error("Escolha uma referência na Home.");
+      const result=await personal.guide((raw as {id:string}).id);
+      guard();
+      if(!result)return null;
+      bytes=result.bytes;
+      data={action:"import",title:result.title,kind:"video",thread,transferId:"new",origin:result.origin};
+    }
+    if(action==="install"){
+      const answer=await dialog.showOpenDialog(window!,{title:"Selecione o pacote local de pesos · dependências serão instaladas via uv",properties:["openDirectory"]});
+      if(!answer.filePaths[0])return null;
+      data={...raw,source:answer.filePaths[0]};
+    }
+    if(action==="import"){
+      const answer=await dialog.showOpenDialog(window!,{title:"Escolha uma referência própria ou autorizada",properties:["openFile"],filters:[{name:"Imagem, vídeo ou áudio",extensions:["png","jpg","jpeg","wav","mp4","mov"]}]});
+      const file=answer.filePaths[0];
+      if(!file)return null;
+      const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{
+        const info=await handle.stat();
+        if(!info.isFile()||info.size>128*1024*1024)throw Error("Escolha um arquivo de até 128 MiB.");
+        bytes=await handle.readFile();
+      }finally{await handle.close()}
+      data={action,title:path.basename(file),kind:/\.wav$/i.test(file)?"audio":/\.(mov|mp4)$/i.test(file)?"video":"image",transferId:"new",thread};
+    }
+    if(action==="attach"||action==="guide")data={...raw,thread};
+    if(["outbound","begin-send","finish-send","fail-send"].includes(String(action)))throw Error("Ação reservada ao processo principal.");
+
+    const confirm=async(message:string,detail:string,button:string)=>{
+      const choice=await dialog.showMessageBox(window!,{type:"question",buttons:["Cancelar",button],defaultId:0,cancelId:0,message,detail});
+      guard();if(choice.response!==1)throw Error("Operação cancelada.");
+    };
+    if(action==="variants"||action==="send-image"){
+      const credentials=async()=>{
+        const key=await credentialStore.openAiKey();
+        if(!key)throw Error("Salve uma chave OpenAI nas configurações.");
+        return key;
+      };
+      if(action==="variants"){
+        await confirm("Verificar acesso na OpenAI?","Consultar /v1/models com a chave do Mac. A disponibilidade da operação depende do projeto.","Consultar");
+        const list=await imageAccess(await credentials(),imageVariants.options);
+        guard();return list;
+      }
+      const {id,revision}=creationControls.parse({...raw,action:"begin-send"}) as {id:string;revision:string};
+      return sendImage((c,buffer)=>runtime.creation(workspace,c,buffer),confirm,credentials,guard,id,revision);
+    }
+    const input=creationControls.parse(data);
+    if(input.action==="guide"){
+      const item=await runtime.creation(workspace,{action:"inspect",id:input.id}) as {title:string};
+      await confirm("Autorizar este trecho como guia?",item.title+" · "+input.start/24+" s até "+(input.start+input.frames)/24+" s · "+({movement:"movimento",camera:"câmera",both:"movimento e câmera"})[input.usage]+" · sem áudio, para todas as variações do próximo pedido.","Autorizar trecho");
+    }
+    if(input.action==="review"&&input.change.state==="discarded")await confirm("Descartar "+input.change.ids.length+" item(ns)?","Os arquivos selecionados serão apagados do acervo. As mudanças no projeto permanecem.","Descartar");
+    if(input.action==="share")await confirm("Compartilhar uma cópia?","Disponibilizar esta versão na área pessoal de Artefatos para os demais projetos desta instalação.","Compartilhar");
+    if(input.action==="install"){
+      const [profile]=await runtime.creation(workspace,{action:"catalog",engine:input.engine}) as {name:string;revision:string;free:number;tempBytes:number;models:string[];system:string;cost:string}[];
+      if(!profile||input.engine==="openai")throw Error("Selecione um perfil local.");
+      const gb=(bytes:number)=>(bytes/(1024**3)).toFixed(1)+" GiB";
+      await confirm("Instalar o perfil local de "+input.engine+"?",profile.name+" · revisão "+profile.revision.slice(0,12)+"\n"+profile.system+"\n"+profile.models.join(" · ")+" · "+gb(profile.tempBytes)+" mínimos · "+gb(profile.free)+" livres.\nOs pesos serão conferidos por SHA-256. O uv instalará dependências Python das revisões do pacote pela rede. Confira a licença do modelo e o espaço disponível.","Instalar");
+    }
+    guard();
+    const result=await runtime.creation(workspace,input,bytes);
+    guard();
+    return result;
+  });
   ipcMain.handle("companion:select-home",async event=>{
     if(!personal||event.sender!==window?.webContents||event.senderFrame!==event.sender.mainFrame)throw Error("Home indisponível.");
     if(runtime.running||acceptingRequest)throw Error("Conclua a execução antes de mudar de workspace.");
@@ -497,7 +576,7 @@ Todas as leituras de arquivos e pesquisas web salvas nesta aba serão apagadas, 
   });
   ipcMain.handle("companion:set-environment", async (event, threadId:unknown, value:unknown)=>{
     if(event.sender!==window?.webContents || event.senderFrame!==event.sender.mainFrame || typeof threadId!=="string" ||
-       (value!=="assistant" && value!=="media" && value!=="game-design"))throw Error("Ambiente inválido.");
+       (value!=="assistant" && value!=="creation" && value!=="media" && value!=="game-design"))throw Error("Ambiente inválido.");
     if(value==="media"&&!personal)throw Error("Home indisponível.");
     if(value==="game-design"&&!store.snapshot().workspacePath)throw Error("Escolha uma pasta para o jogo.");
     await store.setEnvironment(threadId,value);

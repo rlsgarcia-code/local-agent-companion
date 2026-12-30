@@ -1,3 +1,5 @@
+import {CreationVault} from "./creation";
+import {creationCapability,creationControls} from "../../contracts/src/creation";
 import {environmentCapability} from "../../contracts/src/desktop";
 import { fileMemoryAnalysisMessages, fileMemoryAnalysisSchema, type FileReadingPlanner } from "../../agent-core/src/workspace-memory";
 import { InferenceBudgetCallback } from "../../agent-core/src/inference-budget";
@@ -150,6 +152,7 @@ export class AgentService {
     return this.store.receipt(reg, "private:"+id+":home")?.value as string|undefined;
   }
   private readonly handoffs: ApplicationHandoffs;
+  private readonly creations:CreationVault;
   private readonly workMemory: WorkMemory;
   private readonly models: Models;
   private readonly games: GameProjects;
@@ -179,6 +182,7 @@ export class AgentService {
       contextWorkingBudget?:import('../../contracts/src/model-context').ContextWorkingBudget } = {},
   ) {
     this.transfers = new Transfers(store);
+    this.creations=new CreationVault(store,directory,path.join(options.resourceDirectory??path.join(__dirname,".."),"creation"));
     this.goals = new Goals(store);
     this.memory = new ProductMemory(store);
     this.workspaceMemory = new WorkspaceMemory(store);
@@ -227,6 +231,7 @@ export class AgentService {
     if (this.recovered) return;
     this.store.recover();
     this.models.recover();
+    this.creations.recover();
     this.gameProduction.recover();
     this.inferenceBudgets.recover();
     this.workspaceMemory.recoverAnalyses();
@@ -351,7 +356,7 @@ export class AgentService {
       "SELECT COUNT(*) AS count FROM runs WHERE state NOT IN ('completed','failed','cancelled')",
     ).get() as { count: number };
     return {
-      activeRuns: Math.max(Number(row.count) || 0, this.running.size),
+      activeRuns: Math.max(Number(row.count) || 0, this.running.size,this.creations.busy),
       ...(this.gameProduction.busy ? { gameOperations: 1 } : {}),
       ...(this.toolInspections.size ? { toolInspections: this.toolInspections.size } : {}),
       managedProcesses: this.workspaceProcesses.runningCount,
@@ -807,6 +812,11 @@ export class AgentService {
         if (created.created) this.start(reg, created.run, spec);
         return this.store.run(reg, created.run.id);
       }
+      case "workspace.creation":{
+        if(reg.product!=="companion-mac" || !reg.workspace || !this.homes.has(connection) || this.store.clientRegistration(reg.id)?.product!=="companion-mac")throw new AgentError(errors.forbidden,"Desktop workspace only.");
+        const control=creationControls.parse(p);
+        return this.creations.dispatch(namespace(reg),control,()=>control.action==="import"||control.action==="finish-send"?this.transfers.bytes(reg,control.transferId):undefined,this.homes.get(connection));
+      }
       case "engine.info":
         return {
           version: ENGINE_VERSION,
@@ -823,6 +833,7 @@ export class AgentService {
           build: this.buildInfo,
           ...(reg.product === "companion-mac" ? { environments: [
             {id:"assistant",available:true},
+            {id:"creation",available:Boolean(reg.workspace)},
             {id:"game-design",available:Boolean(reg.workspace),...(!reg.workspace?{reason:"Escolha uma pasta."}:{})},
             {id:"media",available:this.homes.has(connection),...(!this.homes.has(connection)?{reason:"Vincule a Home."}:{})},
           ] } : {}),
@@ -838,7 +849,7 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
-            ...(reg.product === "companion-mac" ? [applicationMediaCapability,"workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability] : []),
+            ...(reg.product === "companion-mac" ? [applicationMediaCapability,"workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability,creationCapability] : []),
             ...(reg.product !== "companion-app" ? ["installed-tool-invocation-v1", "installed-tool-inspection-v1"] : []),
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
             "ollama-model-jobs",
@@ -1691,11 +1702,21 @@ export class AgentService {
         memoryId, status: "complete", createdAt: Date.now(),
       });
     };
+    const picked=reg.product==="companion-mac" && reg.workspace && "profile" in spec ?
+      this.creations.bind(namespace(reg),{run:run.id,thread:spec.spec.thread.id,message:spec.spec.assistantMessageId}):[];
     let execute: Promise<unknown>;
     try { execute = "profile" in spec
       ? this.desktop(reg).run({
           ...spec.spec,
           runId: run.id,
+          ...(reg.product==="companion-mac" && reg.workspace ? {creation:{
+            context:JSON.stringify(picked),
+            invoke:async (op,args,call)=>{
+              if(!activeTools.has(op) && spec.spec.environment || op==="artifact_generate" && spec.spec.mode==="plan")
+                throw new AgentError(errors.forbidden,"Operação indisponível.");
+              return this.creations.invoke(namespace(reg),{run:run.id,thread:spec.spec.thread.id,message:spec.spec.assistantMessageId},op,args,call,controller.signal);
+            }
+          }}:{}),
           modelContextWindows:(this.store.receipt(reg,`private:${run.id}:model-context-windows`)?.value as ModelContextWindows|undefined)??{},
           contextWorkingBudget:this.runContextWorkingBudget(reg,run),
           ...(reg.product === "companion-mac" && reg.workspace && (spec.spec.environment || spec.spec.capabilityProfile !== "game-production") ? {
@@ -2005,7 +2026,20 @@ export class AgentService {
         });
     } catch (error) { execute = Promise.reject(error); }
     const task = execute
-      .then((result) => {
+      .then(async (result) => {
+        if("profile" in spec && !this.closed && this.store.run(reg,run.id).state==="running"){
+          const response=(result as {message?:{text?:string;status?:string}})?.message;
+              if(!controller.signal.aborted && !this.closed && reg.product==="companion-mac" && reg.workspace && response?.status==="complete" && !this.store.receipt(reg, `private:${run.id}:memory-sensitive-read`)){
+                const owner={thread:spec.spec.thread.id,message:spec.spec.assistantMessageId,run:run.id};
+                const changes=(result as {changes?:{path:string;kind:string}[]}).changes??[];
+                try{
+                  if(response.text && (changes.length || response.text.length>=240))
+                    this.creations.capture(namespace(reg),owner,spec.spec.thread.title||"Relatório","report",cleanMemoryText(response.text));
+                  if(changes.length)await this.creations.snapshotChanges(namespace(reg),owner,reg.workspace,changes,cleanMemoryText);
+                }catch(e){console.warn("Erro ao registrar cópias em Artefatos.")}
+              }
+
+        }
         if (!this.closed && !controller.signal.aborted && this.store.run(reg, run.id).state === "running") {
           this.store.db.transaction(() => {
             if (!("profile" in spec) && spec.goalId) {
@@ -2539,7 +2573,7 @@ export class AgentService {
       wait.reject(new Error("Service stopping."));
     this.pending.clear();
     const resources = [...this.desktopRuntimes.values()].map((runtime) => runtime.shutdown());
-    resources.push(this.models.close(),this.workspaceProcesses.close(),this.gameProduction.close(),
+    resources.push(this.creations.close(),this.models.close(),this.workspaceProcesses.close(),this.gameProduction.close(),
       ...this.runningTasks.values(), ...(this.memoryWorker ? [this.memoryWorker] : []), ...[...this.modelTasks.values()].map(task=>task.promise.then(()=>{},()=>{})),
       ...[...this.toolInspections.values()].map(task=>task.promise.then(()=>{},()=>{})));
     for (const controller of this.advisors.values()) controller.abort();

@@ -1,4 +1,5 @@
 import { resolveDesktopContextTarget } from "../context-policy.ts";
+import { artifactPanel } from "./artifacts.js";
 import { libraryPanel } from "./media.js";
 import { workspaceMemoryPanel } from "./workspace-memory.js";
 import { updateMarkdownContent } from "./message-markdown.ts";
@@ -80,7 +81,7 @@ const el = Object.fromEntries([
   "approval-modal", "approval-title", "approval-detail", "approval-guidance", "approval-auto-note", "deny-approval", "approve-for-me", "allow-approval", "toast"
 ].map((id) => [id, document.getElementById(id)]));
 
-const environmentNames={"assistant":"Assistente","game-design":"Game Design",media:"Músicas e Vídeos"};
+const environmentNames={"assistant":"Assistente","game-design":"Game Design",media:"Músicas e Vídeos",creation:"Criação de Mídia"};
 const environmentControl=document.getElementById("environment");
 const environmentButtons = document.querySelectorAll(".environment-switcher [data-environment]");
 for (const button of environmentButtons) {
@@ -100,9 +101,16 @@ async function chooseEnvironment(value,items){
     resizePrompt();
   }
   if(value==="media")setInspectorMode("library");
+  if(value==="creation")setInspectorMode("artifacts");
   el.prompt.focus();
 }
 environmentControl.onchange=()=>chooseEnvironment(environmentControl.value).catch(e=>{render();showError(e);});
+const artifacts=artifactPanel(()=>appState.snapshot,()=>setInspectorMode("artifacts"),showError);
+document.getElementById("creation-settings").onclick=()=>{
+  setSettingsSheetOpen(false);
+  setInspectorMode("artifacts");
+  artifacts.catalog();
+};
 const library=libraryPanel(()=>setInspectorMode("library"),showError,items=>chooseEnvironment("media",items));
 const memoryPanel = workspaceMemoryPanel(openMessageLink, selectMemoryThread);
 
@@ -241,6 +249,7 @@ function handleEvent(event) {
   if (event.type === "run-done") {
     appState.snapshot.running = false;
     memoryPanel.refresh();
+    artifacts.refresh();
     readerAnchorLocked = false;
     appState.approvalQueue = [];
     if (appState.approval) {
@@ -249,6 +258,7 @@ function handleEvent(event) {
     }
   }
   render(conversationEffect);
+  if(event.type==="assistant-complete")artifacts.refresh();
 }
 
 function scheduleStreamRender() {
@@ -351,6 +361,7 @@ function render(conversationEffect = null) {
   const chosen=active?.environment||"assistant";
   environmentControl.value=chosen;
   environmentControl.disabled=archived||!snapshot.environmentsEnabled;
+  environmentControl.options[3].disabled=!snapshot.workspacePath;
   environmentControl.options[1].disabled=!snapshot.workspacePath;
   environmentControl.options[2].disabled=!snapshot.homeWorkspace;
   for (const button of environmentButtons) {
@@ -364,7 +375,7 @@ function render(conversationEffect = null) {
   const current=last?.environment||"assistant";
   const changing=(snapshot.running||snapshot.workspaceRun?.busy)&&last&&current!==chosen;
   document.getElementById("environment-run").textContent=!snapshot.environmentsEnabled?"Motor legado":changing?"Próxima rodada · em curso " + environmentNames[current]:"";
-  el.prompt.placeholder=chosen==="game-design"?"Descreva o jogo ou a alteração desejada…":chosen==="media"?"Pesquise, organize ou reproduza sua mídia…":"Peça uma análise, alteração ou investigação…";
+  el.prompt.placeholder=chosen==="creation"?"Descreva a cena, a imagem ou o som que você imaginou…":chosen==="game-design"?"Descreva o jogo ou a alteração desejada…":chosen==="media"?"Pesquise, organize ou reproduza sua mídia…":"Peça uma análise, alteração ou investigação…";
   const needsBinding = Boolean(active?.messages.length && !active.workspacePath && !archived);
   el.composer.classList.toggle("hidden", archived);
   el["thread-archived"].classList.toggle("hidden", !archived);
@@ -388,6 +399,7 @@ function render(conversationEffect = null) {
     context: activeContext?.title || "Páginas e pesquisa",
     preview: activeContext?.title || "Preview local",
     files: snapshot.workspacePath ? basename(snapshot.workspacePath) : "Arquivos do workspace",
+    artifacts:"Artefatos",
     library:"Biblioteca de mídia",
     memory: "Memória do workspace"
   };
@@ -959,6 +971,7 @@ function createMessageElement(message) {
   const content = document.createElement("div");
   content.className = "message-content";
   article.append(label, content);
+  if(message.role==="assistant" && message.status!=="streaming")artifacts.chat(article,message.id);
   return article;
 }
 
@@ -1488,6 +1501,7 @@ function renderContext() {
   const browserVisible = appState.inspectorOpen && ["context", "preview"].includes(appState.inspectorMode);
   const filesVisible = appState.inspectorOpen && appState.inspectorMode === "files";
   const memoryVisible = appState.inspectorOpen && appState.inspectorMode === "memory";
+  artifacts.show(appState.inspectorOpen && appState.inspectorMode==="artifacts");
   library.show(Boolean(appState.snapshot.homeWorkspace),appState.inspectorOpen && appState.inspectorMode==="library");
   memoryPanel.show(memoryVisible, appState.snapshot.workspacePath);
   document.querySelector(".inspector").classList.toggle("preview-mode", appState.inspectorMode === "preview");
@@ -1498,11 +1512,11 @@ function renderContext() {
   });
   el["context-view"].classList.toggle("hidden", !browserVisible);
   el["workspace-files-view"].classList.toggle("hidden", !filesVisible);
-  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files", "memory", "library"].includes(appState.inspectorMode)));
+  el["context-button"].classList.toggle("active", appState.contextLauncherOpen || (appState.inspectorOpen && ["context", "preview", "files", "memory", "artifacts", "library"].includes(appState.inspectorMode)));
   el["context-button"].setAttribute("aria-expanded", String(appState.contextLauncherOpen));
   el["context-launcher"].classList.toggle("hidden", !appState.contextLauncherOpen);
-  el["privacy-title"].textContent = appState.inspectorMode==="library"?"Home · nesta instalação":filesVisible || memoryVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
-  el["privacy-copy"].textContent = appState.inspectorMode==="library"?"O acervo e a fila acompanham você entre projetos.":memoryVisible ? "O provedor configurado pode receber lembranças selecionadas." : filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
+  el["privacy-title"].textContent = appState.inspectorMode==="artifacts"?"Artefatos do projeto":appState.inspectorMode==="library"?"Home · nesta instalação":filesVisible || memoryVisible ? "Workspace atual" : browserVisible ? (appState.inspectorMode === "preview" ? "Preview isolado" : "Contexto sob controle") : appState.snapshot.modelProvider === "openai" ? "OpenAI" : "Local por padrão";
+  el["privacy-copy"].textContent = appState.inspectorMode==="artifacts"?"Aceite para reutilizar. Compartilhe quando quiser.":appState.inspectorMode==="library"?"O acervo e a fila acompanham você entre projetos.":memoryVisible ? "O provedor configurado pode receber lembranças selecionadas." : filesVisible ? "A árvore mostra somente a pasta associada a esta sessão." : browserVisible ? (appState.inspectorMode === "preview" ? "A aplicação permanece no loopback deste Mac." : "Só abas marcadas entram no próximo pedido.") : appState.snapshot.modelProvider === "openai"
     ? "O contexto usado na resposta é enviado à OpenAI."
     : "Projeto e conversas permanecem neste Mac.";
   el["context-count"].textContent = String(context.tabs.length);
@@ -1888,7 +1902,7 @@ function applyUiPreferences() {
     document.documentElement.style.setProperty("--context-inspector", `${Math.round(savedWidth)}px`);
   }
   const savedMode = localStorage.getItem("companion.inspectorMode");
-  if (["context", "preview", "files", "memory", "library"].includes(savedMode)) appState.inspectorMode = savedMode;
+  if (["context", "preview", "files", "memory", "artifacts", "library"].includes(savedMode)) appState.inspectorMode = savedMode;
   document.querySelectorAll("[data-theme]").forEach((button) => button.classList.toggle("active", button.dataset.theme === theme));
 }
 

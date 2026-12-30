@@ -1135,3 +1135,78 @@ test("a later stage is observed without issuing a second transition or trusting 
     return later;
   },cancellation.signal),{name:"AbortError"});
 });
+
+test("a written review with action evidence cannot approve another operation", async () => {
+  const request = "Reutilize o registro anterior.";
+  const stages: string[] = [];
+  const model = {
+    withStructuredOutput: (_schema: unknown, {name}: {name:string}) => ({
+      invoke: async () => {
+        stages.push(name);
+        if (name === "continuation_destination")
+          return { goal:request, primary:"record.replace", inputs:[], additional:[], lookup:"none" };
+        return {
+          outcome:name === "delivery_intent_review" ? "answer" : "execution", objective:request,
+          requiredEffects:["record.use"], requiredEvidence:"command_success",
+        };
+      }
+    })
+  } as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model,mode:"execute",availableTools:["record"],structuredOutput:true,
+    conversation:[{role:"user",content:request}],
+    deliveryContext:{request,effects:["record.use","record.replace"].map(name =>
+      ({name,description:name,evidence:"command_success" as const}))},
+    signal:new AbortController().signal,onRetry:async()=>{},
+  });
+  const executor = new FakeToolCallingModel();
+  const result = await createAgent({model:executor, tools:[],middleware:[middleware]})
+    .invoke({messages:[{role:"user",content:request}]});
+  assert.deepEqual(stages,["task_contract","delivery_intent_review","continuation_destination"]);
+  assert.equal(executor.index,0);
+  assert.equal(completionGateResult(result).completionOutcome,"incomplete");
+});
+
+test("contradictory delivery review must resolve the registered destination before invoking tools", async () => {
+  const request = "Gere uma imagem no acervo e devolva seu identificador.";
+  const stages: string[] = [];
+  let receipt = false;
+  const id = "project-version";
+  const model = {
+    withStructuredOutput: (_schema: unknown, {name}: {name:string}) => ({
+      invoke: async () => {
+        stages.push(name);
+        switch (name) {
+          case "task_contract":
+            return { outcome:"workspace_change",objective:request,requiredEvidence:"workspace_read" };
+          case "delivery_intent_review":
+            return { outcome:"answer",objective:request,requiredEvidence:"artifact_effect", requiredEffects:[] };
+          case "continuation_destination":
+            return {goal:request,primary:"artifact_generate",inputs:[],additional:[],lookup:"none"};
+          case "completion_verdict":
+            return {verdict:"satisfied",reason:"Delivered"};
+          default:
+            throw Error(name);
+        }
+      }
+    })
+  } as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model,mode:"execute",availableTools:["artifact_generate"],structuredOutput:true,
+    signal:new AbortController().signal,conversation:[{role:"user",content:request}],
+    deliveryContext:{request,effects:[{name:"artifact_generate",evidence:"artifact_effect",description:"Render image"}]},
+    onRetry:async()=>{},
+    executionEvidence:()=>receipt?[{kind:"artifact_effect",effect:"artifact_generate",receiptId:"job",resultIds:[id],detail:id}]:[]
+  });
+  const executor = new FakeToolCallingModel({toolCalls:[[{name:"artifact_generate",id:"operation",args:{}}],[]]});
+  const result=await createAgent({model:executor,middleware:[middleware],tools:[
+    tool(async()=>{
+      assert.ok(stages.includes("continuation_destination"));
+      assert.equal(receipt,false);
+      receipt=true;
+      return id;
+    }, {name:"artifact_generate",description:"Render image",schema:z.object({})}),
+  ]}).invoke({messages:[{role:"user",content:request}]});
+  assert.equal(receipt,true);
+  assert.equal(completionGateResult(result).completionOutcome,"complete");
+});

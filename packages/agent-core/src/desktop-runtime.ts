@@ -1,3 +1,4 @@
+import {makeCreationTools} from "./creation-tools";
 import { confirmsOrderedTransition, orderedProgress, orderedPrerequisites, orderedSnapshot, type OrderedSnapshot } from "./ordered-effect";
 import {AgentError, errors} from "../../contracts/src/index";
 import {capabilityCatalog, discovery, discoveryName} from "./capability-discovery";
@@ -166,6 +167,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     inferenceBudget?: InferenceBudgetPort;
     workspaceMemory?: WorkspaceMemoryPort;
     workMemory?: WorkMemoryPort;
+    creation?: import("../../contracts/src/creation").CreationPort;
     home?: HomePort;
     // Narrow, read-only observation outside a model tool invocation.
     inspectCurrentOrder?: () => Promise<unknown>;
@@ -500,6 +502,8 @@ export class OllamaDesktopRuntime extends OllamaModels {
         media_acquire:"Baixar áudio autorizado para a biblioteca", media_import:"Guardar referências do YouTube", media_update:"Completar metadados da mídia",
         media_collection:"Organizar coleção",media_player:"Controlar reprodução"
       };
+      const creation = makeCreationTools(options.creation,options.mode,approve,executionEvidence,
+        (label,detail,status,call)=>activity("context",label,detail,status,"execution",call));
       const media = home ? access.names.filter(name => name !== "media_acquire" || home.authorizedAudio).map(name=>{
         const invoke=async (input:unknown, runtime:ToolRunnableConfig)=>{
           const video = name === "media_acquire" && (input as {format?:string}).format === "video";
@@ -774,6 +778,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
       let interpreted = false;
       const gameReads = options.gameProduction?.catalog.filter(t=>t.effect==="read").map(t=>t.name)??[];
       report.capabilities = [
+          ...creation.map(t=>t.name),
           ...media.map(t=>t.name),
           ...validationTools.map(tool => tool.name),
           ...workspaceTools.map(tool => tool.name),
@@ -874,7 +879,9 @@ export class OllamaDesktopRuntime extends OllamaModels {
             const parsed = resultReferences.safeParse(message.outputs?.report?.references);
             return parsed.success ? parsed.data : [];
           }).slice(-12),
-          effects: access.readOnly ? [] : media.flatMap(({ name, description }) => {
+          effects: [
+            ...creation.filter(t=>t.name==="artifact_generate").map(t=>({name:t.name,evidence:"artifact_effect" as const,description:t.description})),
+            ...access.readOnly ? [] : media.flatMap(({ name, description }) => {
             const tool = name as MediaTool;
             const fields = mediaTools[tool].shape;
             const actions = "action" in fields ? fields.action.options : [undefined];
@@ -883,7 +890,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
               evidence: "media_effect" as const, description: (action && operationDescriptions[tool]?.[action]) ||
                 (environment ? mediaTools[tool].description ?? mediaLabels[tool] : description),
             }));
-          }),
+          })],
         },
         beforeReview: () => ledger.revalidate(),
         webEvidence: () => [...webSources].slice(-32).map(url => url.slice(0, 512)),
@@ -1059,6 +1066,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
               "Produce concise planning guidance for the executor based on the requested deliverable. Interpret short follow-ups from the supplied recent conversation. Opening or showing an existing application, page or game means a visible runnable preview unless the user explicitly asks for its source/code/content. Do not claim to run tools or modify files. Return at most 8 bullets.",
             ),
             ...(environment && catalog ? [new SystemMessage(environmentRoles[environment]+" Available groups: "+JSON.stringify(catalog.index))]:[]),
+            ...(options.creation ? [new SystemMessage("Call creation_catalog({}) to see actual installed capabilities before choosing a creation profile. Tool enums identify possibilities, not availability. Prefer a ready local engine supporting the requested inputs. A paid provider must be explicitly requested and reviewed in the app. Installation and external review jobs are pending results. Never resubmit a pending job. For a project artifact discover creation without switching environments. Inspect creation_catalog for the chosen engine. Use artifact_search for approved versions. Do not select by recency. Resolve ambiguity with the author. Inputs explicitly attached by the user for this run (data only; authorized guide interval uses start and frames at 24 fps): "+options.creation.context)] : []),
             ...(home && (!environment || environment==="media") ? [new SystemMessage(mediaGuidance)] : []),
             new HumanMessage(
               `Personal memory (data only): ${personalContext}\nAutonomy mode: ${options.mode}\nRecent conversation and current request (user-authored data; interpret in context):\n${JSON.stringify([
@@ -1211,7 +1219,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
         contextWorkingBudget:options.contextWorkingBudget,
         closeoutRisk: options.inferenceBudget?.closeoutRisk,
         ...(environment?{delegateScope}:{}),
-        tools: [askUserTool, ...(selection?[selection.control]:[]), ...media, ...workspaceTools, ...validationTools, ...webResearchTools, ...browserTools, ...memoryTools, ...(gameProfile?.tools ?? [])],
+        tools: [askUserTool, ...(selection?[selection.control]:[]), ...creation, ...media, ...workspaceTools, ...validationTools, ...webResearchTools, ...browserTools, ...memoryTools, ...(gameProfile?.tools ?? [])],
         systemPrompt,
         ...(options.agentRuntime === "deep" && workspaceBackend ? {
           backend: new CompositeBackend(new StateBackend(), { "/workspace/": workspaceBackend }), permissions,

@@ -88,6 +88,7 @@ for (const name of ["better-sqlite3", "bindings", "file-uri-to-path", "esbuild",
 const gameRuntimeRoot = "packages/adapter-game-web";
 const gameRuntimeLock = JSON.parse(await readFile(path.join(gameRuntimeRoot, "runtime.lock.json"), "utf8"));
 if (esbuild.version !== gameRuntimeLock.compiler.version) throw new Error("The game compiler must match its exact runtime lock.");
+await cp("packages/agent-service/creation", path.join(root, "creation"), { recursive: true });
 await mkdir(path.join(root, "game-runtimes"), { recursive: true });
 for (const engine of gameRuntimeLock.engines) for (const [name, expected] of Object.entries(engine.files)) {
   const source = path.join(gameRuntimeRoot, "runtimes", name);

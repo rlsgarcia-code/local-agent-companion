@@ -420,6 +420,26 @@ export async function initHome(
   runtime.activateHome(secret, mediaHost);
   return {
     home, apps,
+    async guide(itemId:string){
+      const owner=window(),initial=store.mediaPolicy(),item=library.applicationItem(itemId);
+      if(!owner || initial.workspacePath!==home || item?.type!=="video" || item.mode!=="copy")
+        throw Error("Abra um vídeo local autorizado na Home.");
+      const original=await library.applicationVideo(itemId);
+      try{
+        if(original.size>128*1024*1024)throw Error("Selecione um guia de até 128 MiB.");
+        const ask=await dialog.showMessageBox(owner,{type:"question",message:"Levar esta referência para Artefatos?",
+          detail:item.title+" · cópia local para seleção de trecho. O uso do movimento será confirmado separadamente.",
+          defaultId:0,cancelId:0,buttons:["Cancelar","Copiar referência"]});
+        const current=store.mediaPolicy();
+        if(ask.response!==1||window()!==owner||current.workspacePath!==home||current.activeThreadId!==initial.activeThreadId)return;
+        const bytes=await original.file.readFile();
+        const next=await library.applicationVideo(itemId);
+        try{
+          if(next.version!==original.version || bytes.length!==next.size || store.mediaPolicy().workspacePath!==home)throw Error("A referência mudou.");
+          return {title:item.title.slice(0,180),kind:"video" as const,bytes,origin:{id:itemId,version:next.version}};
+        }finally{await next.file.close()}
+      }finally{await original.file.close()}
+    },
     check,
     cancelSearch() { apps.reset(); permissions?.revoke(); library.cancelAcquisition(); browser.cancel(); library.clearSearch(); },
     resetPlayer() {

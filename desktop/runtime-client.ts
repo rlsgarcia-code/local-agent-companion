@@ -247,6 +247,14 @@ export class OllamaDesktopRuntime {
     ]);
     return { ...status, version: info.version, environmentsEnabled:new Set<string>(info.capabilities).has("environments-v1") };
   }
+  async creation(workspace:string,input:import("@companion/client-sdk/desktop").CreationCommand,bytes?:Uint8Array) {
+    const client=await this.connect(workspace);
+    if((input.action==="import" || input.action==="finish-send") && bytes){
+      const transfer=await client.upload("creation:"+crypto.randomUUID(),bytes,"application/octet-stream");
+      input={...input,transferId:transfer.id};
+    }
+    return client.creation(input);
+  }
   async workspaceMemory(workspace: string, method: "list" | "get" | "delete" | "clear", input: unknown) {
     return (await this.connect(workspace)).call(`workspace.memory.${method}`, input);
   }

@@ -328,6 +328,12 @@ export function libraryPanel(open, report, discuss) {
       ),
       btn("Remover", () => request("remove", { id: item.id })),
     );
+    if (item.mode==="copy"&&item.type==="video"&&item.available!==false){
+      actions.append(btn("Usar como guia…",async()=>{
+        const file=await window.companion.creation({action:"library",id:item.id});
+        if(file)window.dispatchEvent(new CustomEvent("creation-import",{detail:file.id}));
+      }));
+    }
     if (item.mode === "copy")
       actions.append(btn("Apagar cópia", () => request("remove", { id: item.id, erase: true })));
     wrap.append(row(choice, title, play));

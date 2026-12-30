@@ -59,7 +59,7 @@ export const engineCapabilities = [
   "human-input-v1",
 ] as const;
 export const applicationCapabilities = ["app-catalog-v1", "app-decisions-v1", "app-handoff-v1"] as const;
-export type EngineCapability = (typeof engineCapabilities)[number] | (typeof applicationCapabilities)[number] | typeof import("./application-media").applicationMediaCapability;
+export type EngineCapability = (typeof engineCapabilities)[number] | (typeof applicationCapabilities)[number] | typeof import("./application-media").applicationMediaCapability | typeof import("./creation").creationCapability;
 export type EngineInfo = {
   version: string;
   protocol: string;
@@ -307,4 +307,5 @@ export { contentHash } from "./identity";
 export { gameFilePath } from "./games";
 export { gameAssetResult } from "./game-assets";
 export * from "./home";
+export {creationCapability,creationControls,type CreationCommand} from "./creation";
 export * from "./application-media";

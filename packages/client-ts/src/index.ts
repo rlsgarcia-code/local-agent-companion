@@ -259,6 +259,10 @@ export class AgentClient {
     }
     this.pending.clear();
   }
+  async creation(command:import("../../contracts/src/creation").CreationCommand) {
+    return this.call("workspace.creation",command);
+  }
+
   async upload(key: string, content: Uint8Array, mime: Transfer["mime"]): Promise<Transfer> {
     const data = Buffer.from(content);
     if (data.length > MAX_TRANSFER_BYTES) throw new Error("Attachment exceeds the negotiated transfer limit. The source was preserved.");

@@ -666,3 +666,43 @@ test("restarting the service reopens verified Standard desktop reads and preserv
     for (const { reg, id, state } of saved) assert.equal(f.store.run(reg, id).state, state);
   } finally { await f.close(); }
 });
+
+test("artefatos do desktop · SDK exige vínculo e isola projetos sobre IPC", async () => {
+  const f=await fixture();
+  const identity=await ensureIdentity(f.dir);
+  const service=new AgentService(f.store,f.dir,async()=>({text:"fixture"}),undefined,{resourceDirectory:path.resolve("packages/agent-service")});
+  const server=new LocalServer(service,f.dir);
+  const clients:AgentClient[]=[];
+  const secret=crypto.randomUUID();
+  const make=async(id:string)=>{
+    const workspace=path.join(f.dir,id);
+    await mkdir(workspace);
+    const credential=await createClientCredential(f.dir,{...registration,id,workspace});
+    f.store.register(credential);
+    const client=new AgentClient({address:ipcPath(f.dir),certificate:identity.cert,credential});
+    clients.push(client);
+    await client.connect();
+    return client;
+  };
+  try{
+    await server.listen();
+    const first=await make("mac-creation-one");
+    const second=await make("mac-creation-two");
+    const list={action:"list" as const,filter:{}};
+    await assert.rejects(first.creation(list));
+    for(const c of clients)await c.bindDesktopHome(secret);
+    const catalog=await first.creation({action:"catalog",engine:"flux"}) as any[];
+    assert.equal(catalog[0].key,"flux");
+    const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iZ1sAAAAASUVORK5CYII=","base64");
+    const transfer=await first.upload("creation:"+crypto.randomUUID(),png,"application/octet-stream");
+    const item=await first.creation({action:"import",kind:"image",title:"Teste",thread:"thread",transferId:transfer.id}) as {id:string};
+    assert.equal((await first.creation(list) as any).items.length,1);
+    assert.equal((await second.creation(list) as any).items.length,0);
+    await assert.rejects(second.creation({action:"inspect",id:item.id}));
+    assert.equal((await first.creation({action:"read",id:item.id,offset:0,length:1024}) as any).data,png.toString("base64"));
+  }finally{
+    for(const c of clients)c.close();
+    await server.close();
+    await f.close();
+  }
+});

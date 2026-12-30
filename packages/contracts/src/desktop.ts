@@ -28,7 +28,7 @@ export type DesktopBrowserConfiguration = z.infer<typeof desktopBrowserConfigura
 export type DesktopBrowserAction = z.infer<typeof desktopBrowserAction>;
 
 export const environmentCapability = "environments-v1";
-export const environmentId = z.enum(["assistant", "game-design", "media"]);
+export const environmentId = z.enum(["assistant", "game-design", "media", "creation"]);
 export type EnvironmentId = z.infer<typeof environmentId>;
 export const desktopRunSpec = z
   .object({
@@ -560,3 +560,4 @@ export type DesktopRuntimeRunResult = {
 
 export * from "./workspace-memory";
 export * from "./work-memory";
+export * from "./creation";

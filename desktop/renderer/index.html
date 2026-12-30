@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src companion-media:; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src companion-media: blob:; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'none'">
     <title>Local Companion</title>
     <link rel="stylesheet" href="styles.css">
   </head>
@@ -30,6 +30,10 @@
           <button type="button" id="environment-media" data-environment="media" aria-label="Músicas e Vídeos" title="Músicas e Vídeos" aria-pressed="false">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="m10 8.5 5.5 3.5-5.5 3.5Z"/></svg>
             <span class="sidebar-label">Músicas e Vídeos</span>
+          </button>
+          <button type="button" id="environment-creation" data-environment="creation" aria-label="Criação de Mídia" title="Criação de Mídia" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h5M4 17l5-5 5 5 2-2 4 4M17 2l1.7 4.3L23 8l-4.3 1.7L17 14l-1.7-4.3L11 8l4.3-1.7Z"/></svg>
+            <span class="sidebar-label">Criação de Mídia</span>
           </button>
         </div>
         <label class="thread-search"><span>⌕</span><input id="thread-search" type="search" autocomplete="off" placeholder="Buscar conversas" aria-label="Buscar conversas"></label>
@@ -83,6 +87,7 @@
                 <option value="assistant">Assistente</option>
                 <option value="game-design">Game Design</option>
                 <option value="media">Músicas e Vídeos</option>
+                <option value="creation">Criação de Mídia</option>
               </select>
               <small id="environment-run"></small>
             </div>
@@ -215,6 +220,7 @@
               <button type="button" class="active" data-inspector-mode="context">WEB <span id="context-count">0</span></button>
               <button type="button" data-inspector-mode="files">ARQUIVOS</button>
               <button type="button" data-inspector-mode="memory">MEMÓRIA</button>
+              <button type="button" data-inspector-mode="artifacts">ARTEFATOS</button>
               <button type="button" class="hidden" data-inspector-mode="library" aria-label="Biblioteca de mídia">BIBLIOTECA</button>
               <button type="button" class="hidden" data-inspector-mode="preview" id="preview-mode-button">PREVIEW <span id="preview-count">0</span></button>
             </nav>
@@ -222,6 +228,22 @@
           </div>
           <button type="button" class="context-close" id="context-close" aria-label="Fechar contexto" title="Fechar contexto">×</button>
         </div>
+        <section id="artifacts" class="hidden" aria-label="Artefatos">
+          <header class="art-head">
+            <div class="art-line" id="art-tabs"><button data-tab="inbox">Entrada</button><button data-tab="accepted">Acervo</button><button data-tab="hold">Em espera</button><button data-tab="catalog">Geradores</button></div>
+            <div class="art-line"><input type="search" id="art-query" placeholder="Título, pedido ou etiqueta" aria-label="Buscar artefatos"><button id="art-filter" aria-expanded="false">Filtros</button><button id="art-refresh" title="Atualizar" aria-label="Atualizar">↻</button></div>
+            <div class="hidden" id="art-filters">
+              <div class="art-line"><select id="art-kind" aria-label="Tipo"><option value="">Todos os tipos</option><option value="image">Imagem</option><option value="video">Vídeo</option><option value="audio">Áudio</option><option value="report">Relatório</option><option value="changes">Alterações</option><option value="application">Transcrição</option></select><select id="art-origin" aria-label="Origem"></select></div>
+              <div class="art-line"><input id="art-date" type="date" aria-label="Criados desde"><input id="art-tag" placeholder="Etiqueta" aria-label="Etiqueta"></div>
+              <div class="art-line"><input id="art-content" placeholder="Conteúdo observado no Mac" aria-label="Conteúdo observado"></div>
+              <div class="art-line"><select id="art-saved" aria-label="Filtros salvos"></select><button id="art-save">Salvar filtro</button><button id="art-clear">Limpar</button></div>
+            </div>
+            <div id="art-context" class="art-line"></div>
+          </header>
+          <div id="art-notice" role="status" hidden></div>
+          <div id="art-body"><div id="art-jobs"></div><div id="art-grid"></div><button id="art-more" hidden>Carregar mais</button></div>
+          <footer id="art-actions" class="art-line"></footer>
+        </section>
         <section id="home-library" class="hidden" aria-label="Biblioteca de mídia">
           <div class="home-header">
             <div class="home-row"><span class="home-caption">⌂ Home</span>
@@ -339,6 +361,7 @@
       </aside>
     </div>
 
+    <dialog id="art-viewer" class="art-modal"><header class="art-line"><strong id="art-title"></strong><button id="art-close" aria-label="Fechar">×</button></header><div id="art-preview"></div><section id="art-details"></section></dialog>
     <dialog id="memory-entry" class="memory-dialog" aria-labelledby="memory-entry-title">
       <header>
         <div><p id="memory-entry-meta"></p><h2 id="memory-entry-title"></h2></div>
@@ -386,6 +409,7 @@
         <span class="launcher-icon launcher-files" aria-hidden="true"></span>
         <span><strong>Memória</strong><small>Leituras e pesquisas anteriores</small></span>
       </button>
+      <button type="button" data-context-destination="artifacts" role="menuitem"><span class="home-symbol">◫</span><span><strong>Artefatos</strong><small>Versões, referências e geradores</small></span></button>
       <button type="button" class="hidden" data-context-destination="library" role="menuitem"><span class="home-symbol">♫</span><span><strong>Biblioteca de mídia</strong><small>Acervo e playlists da Home</small></span></button>
     </div>
 
@@ -394,6 +418,7 @@
     <div class="popover model-sheet hidden" id="model-popover" role="dialog" aria-modal="true" aria-labelledby="model-sheet-title">
       <div class="popover-head"><strong id="model-sheet-title">Configuração do ambiente</strong><button id="close-models" aria-label="Fechar configuração">×</button></div>
       <section class="provider-settings" id="provider-settings" aria-label="Provedor e seleção de modelos">
+        <button id="creation-settings">Geradores de mídia…</button>
         <div class="provider-settings-heading"><p id="active-provider-summary"></p><button id="refresh-model-catalog">Atualizar modelos</button></div>
         <div class="provider-settings-grid provider-primary">
           <label><span>Provedor</span><select id="model-provider"><option value="ollama">Ollama local</option><option value="openai">OpenAI</option></select></label>

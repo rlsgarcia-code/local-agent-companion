@@ -1,0 +1,316 @@
+"""Órbita · adaptadores offline do Wan, LTX e Depth, sem projeto do editor."""
+
+import sys
+from pathlib import Path
+
+
+def progress(label, **kw):
+    print(label, flush=True)
+
+
+def executar_wan(config, imagem, destino, raiz):
+    from mlx_video.models.wan_2 import generate as wan
+    import mlx.core as mx
+    from transformers import AutoTokenizer
+
+    # O código do provedor pede um nome do Hub. Resolver só o vocabulário da revisão recebida.
+    carregar = AutoTokenizer.from_pretrained
+
+    def local(nome, **opcoes):
+        if nome != "google/umt5-xxl":
+            raise ValueError(f"Vocabulário fora do conjunto aprovado: {nome}")
+        return carregar(str(raiz / "wan" / nome), local_files_only=True)
+
+    AutoTokenizer.from_pretrained = local
+    # A revisão convertida guarda o UMT5 em BF16. Buscar só as linhas usadas
+    # do vocabulário e fazer a mesma conta FP32 do provedor, um bloco por vez.
+    from mlx_video.models.wan_2.text_encoder import T5SelfAttentionBlock, T5LayerNorm
+    from safetensors import safe_open
+    import torch
+
+    class TextoPorBloco:
+        def __init__(self, caminho, config):
+            self.caminho = caminho
+            self.config = config
+
+        def __call__(self, ids, mask=None):
+            config = self.config
+            with safe_open(str(self.caminho), framework="pt", device="cpu") as fonte:
+                tabela = fonte.get_tensor("token_embedding.weight")
+                vetores = tabela[torch.tensor(ids.tolist(), dtype=torch.long)].float()
+                x = mx.array(vetores.numpy())
+                del tabela, vetores
+                for i in range(config.t5_num_layers):
+                    bloco = T5SelfAttentionBlock(
+                        config.t5_dim,
+                        config.t5_dim_attn,
+                        config.t5_dim_ffn,
+                        config.t5_num_heads,
+                        config.t5_num_buckets,
+                        False,
+                    )
+                    prefixo = f"blocks.{i}."
+                    tensores = [
+                        (
+                            k[len(prefixo) :],
+                            mx.array(fonte.get_tensor(k).float().numpy()),
+                        )
+                        for k in fonte.keys()
+                        if k.startswith(prefixo)
+                    ]
+                    bloco.load_weights(tensores, strict=True)
+                    x = bloco(x, mask=mask, pos_bias=None)
+                    mx.eval(x)
+                    del bloco, tensores
+                    if (i + 1) % 6 == 0:
+                        progress(
+                            f"Texto · camada {i + 1}/{config.t5_num_layers}",
+                            pico_mlx=mx.get_peak_memory(),
+                        )
+                norm = T5LayerNorm(config.t5_dim)
+                norm.weight = mx.array(fonte.get_tensor("norm.weight").float().numpy())
+                fim = norm(x)
+                mx.eval(fim)
+                return fim
+
+    torch.set_num_threads(3)
+    wan.load_t5_encoder = TextoPorBloco
+    # Materializar a saída de cada camada limita a quantidade de ativações Metal
+    # vivas ao mesmo tempo. Os cálculos de atenção e os pesos seguem no provedor.
+    from mlx_video.models.wan_2.transformer import WanAttentionBlock
+
+    executar_bloco = WanAttentionBlock.__call__
+
+    def avaliar_bloco(bloco, *args, **opcoes):
+        saida = executar_bloco(bloco, *args, **opcoes)
+        mx.eval(saida)
+        return saida
+
+    WanAttentionBlock.__call__ = avaliar_bloco
+    carregar_modelo = wan.load_wan_model
+
+    def pesos(*args, **kwargs):
+        progress(
+            "Carregando transformador",
+            pico_mlx=mx.get_peak_memory(),
+            ativos_mlx=mx.get_active_memory(),
+        )
+        rede = carregar_modelo(*args, **kwargs)
+        mx.eval(rede.parameters())
+        mx.synchronize()
+        progress(
+            "Pesos carregados",
+            pico_mlx=mx.get_peak_memory(),
+            ativos_mlx=mx.get_active_memory(),
+        )
+        return rede
+
+    wan.load_wan_model = pesos
+
+    def etapas(sequencia, **kwargs):
+        for i in sequencia:
+            progress(
+                "Inferência",
+                passo=i,
+                passos=len(sequencia),
+                pico_mlx=mx.get_peak_memory(),
+            )
+            yield i
+        mx.synchronize()
+        progress("Decodificação", passo=len(sequencia), passos=len(sequencia))
+
+    wan.tqdm = etapas
+    progress("Só texto" if imagem is None else "Texto e quadro")
+    pasta = "wan-mlx-q8" if config.get("dit_q8") else "wan-mlx"
+    wan.generate_video(
+        model_dir=str(raiz / "wan"),
+        prompt=config["instrucao"],
+        negative_prompt=config["negativo"]
+        if config.get("so_texto")
+        else config["negativo"] or None,
+        image=imagem,
+        width=config["largura"],
+        height=config["altura"],
+        num_frames=config["quadros_modelo"],
+        steps=config["passos"],
+        guide_scale=config["guia"],
+        seed=config["seed"],
+        output_path=destino,
+        scheduler="unipc",
+        tiling="aggressive",
+        no_compile=True,
+    )
+
+
+def render(config, imagem, destino, raiz, guia):
+    if config["family"] == "wan":
+        return executar_wan(config, imagem, destino, raiz)
+    if guia:
+        from ltx_pipelines_mlx.ic_lora import ICLoraPipeline
+
+        controle = [(str(guia), 1.0)]
+        adaptadores = [(str(raiz / "union" / "union.safetensors"), 1.0)]
+        modelo = ICLoraPipeline(
+            model_dir=str(raiz / "ltx"),
+            lora_paths=adaptadores,
+            low_memory=True,
+            low_ram_streaming=True,
+        )
+        modelo.generate_audio = False
+
+        modelo.generate_and_save(
+            prompt=config["instrucao"],
+            output_path=destino,
+            video_conditioning=controle,
+            images=[(imagem, 0, 1.0)],
+            height=config["altura"],
+            width=config["largura"],
+            num_frames=config["quadros_modelo"],
+            frame_rate=24,
+            seed=config["seed"],
+            single_stage=True,
+        )
+        return
+    from ltx_pipelines_mlx import cli
+
+    sys.argv = [
+        "ltx-2-mlx",
+        "generate",
+        "--distilled",
+        "--model",
+        str(raiz / "ltx"),
+        "--prompt",
+        config["instrucao"],
+        "--seed",
+        str(config["seed"]),
+        "--width",
+        str(config["largura"]),
+        "--height",
+        str(config["altura"]),
+        "--frames",
+        str(config["quadros_modelo"]),
+        "--frame-rate",
+        "24",
+        "--no-audio",
+        "--tile-frames",
+        str(config["blocos_tempo"]),
+        "--tile-spatial",
+        str(config["blocos_espaco"]),
+        "--low-ram",
+        "--output",
+        destino,
+    ]
+    if imagem is not None:
+        sys.argv.extend(["--image", imagem, "0", "1.0"])
+
+    cli.main()
+
+
+def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
+    import numpy as np
+    import torch
+    import subprocess
+    from transformers import DepthAnythingForDepthEstimation, AutoImageProcessor
+    from PIL import Image
+    import time
+
+    inicio = time.perf_counter()
+    FFMPEG = ffmpeg
+    leitor = AutoImageProcessor.from_pretrained(
+        pasta, local_files_only=True, use_fast=False
+    )
+    rede = DepthAnythingForDepthEstimation.from_pretrained(
+        pasta, local_files_only=True, use_safetensors=True
+    ).eval()
+    alvo = "mps" if torch.backends.mps.is_available() else "cpu"
+    rede.to(alvo)
+    video = trecho
+    if not (
+        0 < w * h <= 1280 * 704
+        and total in range(8, 146)
+        and guarda in (0, 1)
+        and (total + guarda - 1) % 8 == 0
+    ):
+        raise ValueError("Confira o intervalo de profundidade.")
+    linhas = []
+    with subprocess.Popen(
+        [
+            FFMPEG,
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+            str(video),
+            "-an",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ],
+        stdout=subprocess.PIPE,
+    ) as dec:
+        with torch.inference_mode():
+            for _ in range(total):
+                quadro = Image.frombytes("RGB", (w, h), dec.stdout.read(3 * w * h))
+                tensor = leitor(
+                    images=quadro,
+                    return_tensors="pt",
+                    size={"height": 266, "width": 266},
+                )["pixel_values"]
+                z = rede(pixel_values=tensor.to(alvo)).predicted_depth
+                linhas.append(
+                    torch.nn.functional.interpolate(
+                        z[:, None].cpu(),
+                        size=(h, w),
+                        mode="bilinear",
+                        align_corners=False,
+                    )[0, 0]
+                    .numpy()
+                    .copy()
+                )
+        if dec.stdout.read(1) or dec.wait():
+            raise ValueError("Duração diferente da autorizada.")
+    planos = np.stack(linhas)
+    baixo, alto = np.percentile(planos[:, ::4, ::4], [1, 99])
+    if not np.isfinite(planos).all() or alto <= baixo:
+        raise ValueError("Sem profundidade distinguível.")
+    with subprocess.Popen(
+        [
+            FFMPEG,
+            "-v",
+            "error",
+            "-nostdin",
+            "-n",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-s",
+            f"{w}x{h}",
+            "-framerate",
+            "24",
+            "-i",
+            "pipe:0",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "8",
+            "-pix_fmt",
+            "yuv420p",
+            str(destino),
+        ],
+        stdin=subprocess.PIPE,
+    ) as enc:
+        for z in linhas + [linhas[-1]] * guarda:
+            enc.stdin.write(
+                np.clip((z - baixo) * (255 / (alto - baixo)), 0, 255)
+                .astype("uint8")
+                .tobytes()
+            )
+        enc.stdin.close()
+        if enc.wait():
+            raise ValueError("Confira a codificação do controle.")

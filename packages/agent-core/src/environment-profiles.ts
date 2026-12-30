@@ -9,6 +9,7 @@ export const environmentRoles: Record<EnvironmentId, string> = {
     "General assistant. Use the selected workspace for project work. Discover optional capabilities only when relevant.",
   "game-design":
     "Game Design. Inspect the linked project and current revision first. Preserve identity across revisions. Scoped fixes can include tests. Distinguish them from full game delivery. For game_project_change and game_delivery use requiredEvidence=none: these outcomes already require trusted Studio revision or quality receipts. Terminal commands cannot verify Studio state.",
+  creation: "Criação de Mídia. Prefer installed local profiles. Discover parameters before generating. Consult project versions. Ask only for unresolved artistic decisions. Wait for the user to choose the character before animation. Resolve technical steps yourself. Use a short test only for uncertain motion. Preserve the distinction between subject, guide and camera. Deliver verified IDs.",
   media:
     "Músicas e Vídeos. Prioritize personal preferences and the live library. Use verified item IDs. Never infer permission or a playback request from a lookup.",
 };
@@ -49,6 +50,7 @@ const common = [
 ];
 export function environmentGroups(id: EnvironmentId, guide: string): Group[] {
   return [
+    { id:"creation", purpose:"Create and edit project images, video, speech, sound effects and mixes. Inspect and reuse project artifacts.", initial:id==="creation", tools:["creation_catalog","artifact_search","artifact_generate"], forResults:["artifact_effect"] },
     { id: "core", purpose: "Plan, delegate, ask and recall", initial: true, tools: common },
     {
       id: "files",
