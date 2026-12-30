@@ -267,10 +267,10 @@ export async function initHome(
           const choice=await dialog.showMessageBox(owner,{
             title:"Mídia · Aplicativos",message:"Qual acesso deseja revisar?",
             detail:subset.map((grant,i)=>{
-              const [scope,id]=grant.scope.split(":");
+              const [scope = "", id] = grant.scope.split(":");
               const video=id?library.applicationItem(id):undefined;
               const label=video?.title.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gi," ").slice(0,60);
-              return [i+1,grant.profile,grant.project,labels[scope],label,id?.slice(0,12),grant.app.slice(0,12)].filter(Boolean).join(" · ");
+              return [i+1,grant.profile,grant.project,labels[scope] ?? "Acesso à mídia",label,id?.slice(0,12),grant.app.slice(0,12)].filter(Boolean).join(" · ");
             }).join("\n"),
             buttons:[...controls,...subset.map((_,i)=>"Revogar "+(i+1))],defaultId:0,cancelId:0,noLink:true
           });
