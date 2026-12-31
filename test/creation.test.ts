@@ -34,6 +34,19 @@ class FixtureExecutor extends CreationExecutor {
     if (r.prompt === "block")
       await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
     signal.throwIfAborted();
+    if (r.engine === "ltx" && r.frames === 2160) {
+      const outputs = [
+        ...Array.from({ length: 18 }, (_, i) => "part-" + (i + 1) + ".mp4"),
+        "sequence.json",
+        "take.mp4",
+      ].map((file) => {
+        const content = file.endsWith(".json") ? "{}" : "fixture";
+        writeFileSync(join(stage, file), content);
+        return { file, title: file, digest: digest(content) };
+      });
+      writeFileSync(join(stage, "complete.json"), JSON.stringify(outputs));
+      return;
+    }
     writeFileSync(join(stage, "image.png"), png);
     if (r.engine === "slice") writeFileSync(join(stage, "clip.mp4"), "synthetic");
     writeFileSync(
@@ -335,4 +348,93 @@ test("artefatos · nenhuma instalação ou envio fora do perfil autorizado", asy
   assert.equal(res.engine, "openai");
   assert.equal(res.state, "inbox");
   await assert.rejects(rpc({ action: "finish-send", id, transferId: "a", receipt: "stub" }));
+});
+
+test("artefatos · recibo pesquisável nas entradas da rodada, UUID exato e estados de revisão", async (t) => {
+  const { vault, owner, make, review, item, executor } = project(t);
+  const created = await make();
+  const id = created.ids![0]!;
+  const find = async (query: string, who = owner, scope = "a") => {
+    const result = await vault.invoke(
+      scope,
+      who,
+      "artifact_search",
+      { query },
+      randomUUID(),
+      new AbortController().signal,
+    );
+    return JSON.parse(result.detail);
+  };
+  assert.equal(JSON.parse(created.detail).items[0].state, "inbox");
+  assert.equal((await find(id))[0].state, "inbox");
+  assert.equal((await find("Cena"))[0].id, id);
+  assert.deepEqual(await find(id, { ...owner, run: randomUUID() }), []);
+  assert.deepEqual(await find(id, { ...owner, thread: "beta" }), []);
+  assert.deepEqual(await find(id, owner, "b"), []);
+  assert.equal((await item(id)).state, "inbox");
+  assert.equal(executor.count, 1);
+  for (let n = 0; n < 21; n++) await make({ title: "Cenário " + n });
+  assert.equal((await find(id))[0].id, id);
+  await review(id, "accepted");
+  assert.equal((await find(id, { ...owner, run: randomUUID() }))[0].state, "accepted");
+  await review(id, "hold");
+  assert.deepEqual(await find(id), []);
+  await review(id, "discarded");
+  assert.deepEqual(await find(id), []);
+});
+
+test("artefatos · LTX exige duas imagens selecionadas e distingue o vídeo guia", async (t) => {
+  const { make, review } = project(t);
+  const base = (await make()).ids![0]!;
+  const endFrame = (await make()).ids![0]!;
+  const shot = (engine: string, inputs: Record<string, string>) =>
+    normalize(creationRequest.parse({ engine, title: "Cena", prompt: "bridge", inputs }));
+  assert.deepEqual(shot("ltx", { base, endFrame }).inputs, { base, endFrame });
+  assert.throws(() => shot("ltx", { endFrame }));
+  assert.throws(() => shot("ltx", { base, endFrame, guide: randomUUID() }));
+  assert.throws(() => shot("wan", { base, endFrame }));
+  const video = { engine: "ltx", inputs: { base, endFrame } };
+  await review(base, "accepted");
+  await assert.rejects(make(video));
+  await review(endFrame, "accepted");
+  await assert.rejects(
+    make({ engine: "ltx", inputs: { base, guide: endFrame }, roles: "p", cameraSource: "fixed" }),
+    /endFrame/,
+  );
+  assert.equal((await make(video)).ok, true);
+  await review(endFrame, "hold");
+  await assert.rejects(make(video));
+});
+
+
+test("vídeo · duração exata a 24 fps e limites de cada perfil", () => {
+  const shot = (engine: string, frames: number) =>
+    normalize(creationRequest.parse({ title: "Cena", engine, frames, prompt: "motion" }));
+  for (const engine of ["ltx", "wan"]) {
+    for (const frames of [49, 121, 145, 168, 240, 1440, 2160])
+      assert.equal(shot(engine, frames).frames, frames);
+    assert.throws(() => shot(engine, 2176));
+    assert.throws(() => shot(engine, 151));
+  }
+  assert.equal(shot("wan", 148).frames, 148);
+  assert.throws(() => shot("ltx", 148));
+  assert.throws(() => shot("wan", 48));
+  assert.throws(() => shot("flux", 2160));
+  assert.throws(() => creationRequest.parse({ engine: "ltx", title: "Cena", sequencePart: true }));
+});
+
+test("vídeo · uma sequência produz um recibo recuperável e não repete o trabalho", async (t) => {
+  const { make, owner, executor } = project(t);
+  const call = randomUUID();
+  const input = { engine: "ltx", frames: 2160 };
+  const first = await make(input, owner, call);
+  const replay = await make(input, owner, call);
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.ids, replay.ids);
+  assert.equal(executor.count, 1);
+  assert.equal(first.ids?.length, 20);
+  assert.equal(JSON.parse(first.detail).frames, 2160);
+  const receipt = JSON.parse(first.detail);
+  assert.equal(receipt.finalVideoId, first.ids!.at(-1));
+  assert.equal(receipt.items.at(-1).stage, "take.mp4");
 });

@@ -46,3 +46,50 @@ O catálogo informa entradas, parâmetros, revisão, estado, espaço em disco e 
 - Alvo aprovado pelo usuário, bloco companion-macos, branch dev/mac-0.13.23-creation-quality sobre b13ac4a. Base do Mac 0.13.22 em 0ccf0cd. Motor e SDKs 1.1.23 com protocolo 1.0 e versão mínima de app-media-v1 mantida em 1.1.22.
 - Integrar a rodada B126 da árvore test/environment-product-quality sobre 36b1cdb. Arquivos do motor, validação, fluxo de mídia local, cliente Mac, testes e recibos históricos em docs/quality. Reconciliar contexto e seleção de ferramentas, critérios de evidência e testes de conclusão. Manter Game Design em espera.
 - Verificar tipagem, build, testes incluindo retomada, isolamento, assinatura do motor, assinatura do pacote, ativação em estado ocioso, dados existentes, modelos e caminho de retorno antes de considerar instalado. Preservar a árvore de origem e o LAC Test.
+
+## Sequência no Mac · candidata 0.13.24
+
+Blocos Companion macOS e motor. Base 63c8fe1, ramo dev/mac-0.13.24-creation-sequence,
+SDK e motor 1.1.24. Continuam o protocolo 1.0 e a capacidade project-artifacts-v1.
+Mudam o catálogo, os papéis de referência, o limite de quadros e a consulta de recibos.
+O desktop recebe decisões, mostra o progresso e reproduz o resultado. O motor local
+valida insumos, permissões, versões, etapas e publicação.
+
+### Uso
+
+- Em Criação de Mídia, escolha uma imagem aceita ou indique a versão na conversa.
+  Para fixar também o fim, use LTX com duas imagens distintas nos papéis
+  `inputs.base` e `inputs.endFrame`. A segunda imagem é uma condição do modelo
+  e aparece também como último quadro do vídeo entregue, com o recorte da saída.
+- Peça uma única tomada, por exemplo “Anime esta imagem por 12 segundos, com câmera
+  fixa”. Em `artifact_generate`, use `frames: 288`. Para durações longas são 24 fps
+  e até 2.160 quadros (90 s). Até 145 quadros permanece a chamada curta.
+  Acima desse limite LTX aceita blocos de oito e Wan de quatro quadros.
+- Para movimento guiado, autorize o intervalo exato e a finalidade no chat,
+  gere `slice` e `depth`, depois LTX com `inputs.base`, `inputs.guide` e os
+  mesmos quadros e resolução. A guia contém vídeo de profundidade.
+  O último quadro de controle repete o último autorizado. O LTX com guia usa
+  apenas a imagem inicial, sem imagem final adicional.
+- O motor distribui os quadros em janelas balanceadas de até 120. Cada passagem
+  entrega um quadro de ligação extra usado como entrada da seguinte.
+  A semente avança por trecho. A montagem mantém os tempos a 24 fps sem exibir
+  o quadro de ligação duas vezes. A continuidade do personagem pode variar.
+- Em Artefatos → Entrada, confira o vídeo completo, os trechos e o registro de
+  intervalos, sementes e hashes. O recibo identifica `finalVideoId`.
+  O vídeo é mudo. Para uma trilha separada use o perfil de mixagem.
+  `artifact_search` aceita o UUID do recibo na rodada que criou o item e,
+  depois de aceito, em outras conversas do projeto. A consulta por ID confirma
+  o registro. A revisão visual e a decisão de aceitar são do autor.
+- Ao reabrir o mesmo pedido local interrompido, o motor revalida os arquivos,
+  as permissões e a revisão do gerador. Retoma o prefixo íntegro. Cancelar
+  explicitamente descarta a geração em curso. A publicação ocorre em uma
+  transação depois da validação do vídeo completo.
+
+### Validação local
+
+`python3 -IB test/video_sequence_test.py` requer Python 3.11+, FFmpeg e FFprobe.
+Usa geradores simulados, decodificação real, intervalos guiados, retomada e
+montagem até 90 s. `test/creation.test.ts` cobre permissões, limites,
+recuperação do recibo e idempotência. Testes com pesos locais no Mac usam
+um perfil isolado e referências sintéticas. Assinatura, instalação e avaliação
+visual de uma cena do usuário têm aceite separado.

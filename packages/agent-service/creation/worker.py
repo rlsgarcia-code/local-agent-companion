@@ -157,6 +157,11 @@ def image():
 
 
 def motion():
+    if engine in ("ltx", "wan") and frames > 145:
+        import video_sequence
+
+        video_sequence.render(request, root, ff, info, output)
+        return
     import video_local
 
     if engine == "depth":
@@ -165,7 +170,7 @@ def motion():
                 "-i",
                 source["clip"],
                 "-vf",
-                "hue=s=0",
+                "hue=s=0" + (",tpad=stop_mode=clone:stop=1" if frames % 8 == 0 else ""),
                 "-an",
                 "-c:v",
                 "libx264",
@@ -187,12 +192,18 @@ def motion():
         )
         output("Profundidade relativa", "guide.mp4")
         return
-    if base:
-        from PIL import Image, ImageOps
+    end_frame = source.get("endFrame")
+    for ref, name, label in (
+        (base, "initial.png", "Imagem inicial"),
+        (end_frame, "final.png", "Imagem final"),
+    ):
+        if ref:
+            from PIL import Image, ImageOps
 
-        ImageOps.fit(Image.open(base).convert("RGB"), (w, h)).save("initial.png")
-        output("Imagem inicial", "initial.png")
-    n = frames + int(frames % 8 == 0)
+            with Image.open(ref) as img:
+                ImageOps.fit(ImageOps.exif_transpose(img).convert("RGB"), (w, h)).save(name)
+            output(label, name)
+    n = frames + int(frames % (4 if engine == "wan" else 8) == 0)
     config = dict(
         family=engine,
         instrucao=prompt,
@@ -224,14 +235,29 @@ def motion():
         str(out / "model.mp4"),
         weights,
         guide,
+        str(out / "final.png") if end_frame else None,
     )
     output("Saída do modelo", "model.mp4")
+    # The LTX guide shapes the motion. Pin the requested stills in the delivered
+    # clip too, including when an extra padding frame is trimmed for 8n shots.
+    anchors = []
+    if base and (end_frame or request.get("sequencePart")):
+        for name in (("initial.png", "final.png") if end_frame else ("initial.png",)):
+            anchors.extend(["-i", name])
+        geometry = (
+            "[0:v]setpts=N/(24*TB)[motion];"
+            "[motion][1:v]overlay=enable='eq(n,0)'[start]"
+        )
+        if end_frame:
+            geometry += f";[start][2:v]overlay=enable='eq(n,{frames - 1})'[final]"
+        anchors.extend(["-filter_complex", geometry, "-map", "[final]" if end_frame else "[start]"])
+    else:
+        anchors = ["-vf", "setpts=N/(24*TB)"]
     ff(
         "-i",
         "model.mp4",
         "-an",
-        "-vf",
-        "setpts=N/(24*TB)",
+        *anchors,
         "-r",
         24,
         "-frames:v",

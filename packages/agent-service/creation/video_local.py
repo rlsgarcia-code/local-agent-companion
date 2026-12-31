@@ -142,7 +142,9 @@ def executar_wan(config, imagem, destino, raiz):
     )
 
 
-def render(config, imagem, destino, raiz, guia):
+def render(config, imagem, destino, raiz, guia, final=None):
+    if final and (not imagem or guia or config["family"] != "ltx"):
+        raise ValueError("Use duas imagens no LTX sem guia de profundidade.")
     if config["family"] == "wan":
         return executar_wan(config, imagem, destino, raiz)
     if guia:
@@ -203,6 +205,9 @@ def render(config, imagem, destino, raiz, guia):
     if imagem is not None:
         sys.argv.extend(["--image", imagem, "0", "1.0"])
 
+    if final:
+        sys.argv.extend(["--image", final, "last", "1.0", "guide"])
+
     cli.main()
 
 
@@ -227,12 +232,16 @@ def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
     video = trecho
     if not (
         0 < w * h <= 1280 * 704
-        and total in range(8, 146)
+        and total in range(8, 2161)
         and guarda in (0, 1)
         and (total + guarda - 1) % 8 == 0
     ):
         raise ValueError("Confira o intervalo de profundidade.")
-    linhas = []
+    # Normalize once across the whole guide without keeping 90s of RGB/depth in RAM.
+    import tempfile
+
+    backing = tempfile.TemporaryFile(dir=Path(destino).parent)
+    linhas = np.memmap(backing, dtype="float32", mode="w+", shape=(total, h, w))
     with subprocess.Popen(
         [
             FFMPEG,
@@ -253,7 +262,7 @@ def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
         stdout=subprocess.PIPE,
     ) as dec:
         with torch.inference_mode():
-            for _ in range(total):
+            for idx in range(total):
                 quadro = Image.frombytes("RGB", (w, h), dec.stdout.read(3 * w * h))
                 tensor = leitor(
                     images=quadro,
@@ -261,7 +270,7 @@ def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
                     size={"height": 266, "width": 266},
                 )["pixel_values"]
                 z = rede(pixel_values=tensor.to(alvo)).predicted_depth
-                linhas.append(
+                linhas[idx] = (
                     torch.nn.functional.interpolate(
                         z[:, None].cpu(),
                         size=(h, w),
@@ -269,13 +278,14 @@ def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
                         align_corners=False,
                     )[0, 0]
                     .numpy()
-                    .copy()
                 )
+                if not np.isfinite(linhas[idx]).all():
+                    raise ValueError("Profundidade inválida.")
         if dec.stdout.read(1) or dec.wait():
             raise ValueError("Duração diferente da autorizada.")
-    planos = np.stack(linhas)
-    baixo, alto = np.percentile(planos[:, ::4, ::4], [1, 99])
-    if not np.isfinite(planos).all() or alto <= baixo:
+    passo = max(1, (total + 119) // 120)
+    baixo, alto = np.percentile(linhas[::passo, ::4, ::4], [1, 99])
+    if alto <= baixo:
         raise ValueError("Sem profundidade distinguível.")
     with subprocess.Popen(
         [
@@ -305,7 +315,8 @@ def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
         ],
         stdin=subprocess.PIPE,
     ) as enc:
-        for z in linhas + [linhas[-1]] * guarda:
+        for i in range(total + guarda):
+            z = linhas[min(i, total - 1)]
             enc.stdin.write(
                 np.clip((z - baixo) * (255 / (alto - baixo)), 0, 255)
                 .astype("uint8")

@@ -29,13 +29,17 @@ const optional: Partial<Record<EngineKey, string[]>> = {
   sd: ["base"],
   study: ["base", "style"],
   camera: ["clip"],
-  ltx: ["base", "guide"],
+  ltx: ["base", "endFrame", "guide"],
   wan: ["base"],
   mix: ["second", "third", "fourth", "clip"],
 };
 export function parameters(key: EngineKey) {
   return { required: required[key] ?? [], optional: optional[key] ?? [] };
 }
+export function isSequence(r: CreationRequest) {
+  return (r.engine === "ltx" || r.engine === "wan") && r.frames > 145;
+}
+
 export function normalize(r: CreationRequest) {
   const k = r.engine;
   if ((r.roles || r.cameraSource) && (!r.inputs.guide || k !== "ltx"))
@@ -89,6 +93,8 @@ export function normalize(r: CreationRequest) {
     throw Error("Referências incompatíveis. Consulte creation_catalog.");
   if (["flux", "qwen", "wan", "ltx", "sd", "kokoro", "qwen-tts", "sfx", "foley"].includes(k) && !r.prompt)
     throw Error("Escreva a instrução.");
+  if (r.inputs.endFrame && (!r.inputs.base || r.inputs.guide))
+    throw Error("Use uma imagem inicial e uma final no LTX, sem vídeo guia.");
   if (r.inputs.guide && (!r.inputs.base || !r.roles || !r.cameraSource))
     throw Error("Defina a imagem inicial, os papéis e a câmera para usar o guia.");
   if (
@@ -97,10 +103,16 @@ export function normalize(r: CreationRequest) {
   )
     throw Error("Informe a imagem base e uma operação de edição.");
   if (r.width * r.height > 1572864 || r.width % 2 || r.height % 2) throw Error("Ajuste a resolução.");
+  if (r.frames > 145) {
+    if (!["ltx", "wan", "depth", "slice", "compose", "camera"].includes(k))
+      throw Error("Duração incompatível com este perfil.");
+    if (["ltx", "depth", "wan"].includes(k) && r.frames % (k === "wan" ? 4 : 8))
+      throw Error("Para vídeo longo use frames = segundos inteiros × 24 ou blocos de 8 (LTX) ou 4 (Wan).");
+  }
   if (["ltx", "depth"].includes(k) && (r.frames % 8 > 1 || r.width % 64 || r.height % 64))
     throw Error("Use dimensões múltiplas de 64 e 8n ou 8n+1 quadros.");
-  if (k === "wan" && (r.frames % 4 !== 1 || r.width % 32 || r.height % 32))
-    throw Error("Use 4n+1 quadros e dimensões múltiplas de 32.");
+  if (k === "wan" && ((r.frames <= 145 && r.frames % 4 !== 1) || r.width % 32 || r.height % 32))
+    throw Error("Use dimensões múltiplas de 32. Para Wan curto use 4n+1 quadros.");
   if (k === "qwen-tts" && r.speed !== undefined && r.speed !== 1)
     throw Error("Use direction para ajustar o ritmo.");
   if (
@@ -253,6 +265,8 @@ export class CreationExecutor {
       { ...normalize(r), files },
       signal,
       progress,
+      false,
+      isSequence(r) ? Math.ceil(r.frames / 120) : 1,
     );
   }
   private async launch(
@@ -263,6 +277,7 @@ export class CreationExecutor {
     signal: AbortSignal,
     progress: (s: string) => void,
     install = false,
+    passes = 1,
   ) {
     signal.throwIfAborted();
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -299,22 +314,21 @@ export class CreationExecutor {
           } catch {}
       };
       signal.addEventListener("abort", terminate, { once: true });
-      const timer = setTimeout(terminate, 90 * 60 * 1000);
+      const timer = setTimeout(terminate, passes * 90 * 60 * 1000);
       child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify(request));
-      child.stdout.on("data", (raw) =>
-        progress(
-          String(raw)
-            .trim()
-            .split(/[\n\r]/)
-            .pop()!
-            .slice(-120),
-        ),
-      );
+      let segment = "";
+      child.stdout.on("data", (raw) => {
+        const detail = String(raw).trim().split(/[\n\r]/).pop()!.slice(-120);
+        const current = detail.match(/^Trecho \d+\/\d+/);
+        if (current) segment = current[0] + " · ";
+        if (detail.startsWith("Montando ")) segment = "";
+        progress((current ? detail : segment + detail).slice(0, 120));
+      });
       child.stderr.on("data", (raw) => {
         tail = (tail + raw).slice(-500);
         const percent = tail.match(/(\d+)%\|[^\n]*$/);
-        if (percent) progress(percent[1] + "%");
+        if (percent) progress(segment + percent[1] + "%");
       });
       child.once("error", reject);
       child.once("close", (code) => {

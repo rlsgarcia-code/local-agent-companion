@@ -26,6 +26,7 @@ import {
   engines,
   engineKey,
   creationTools,
+  id as artifactId,
   creationRequest,
   creationControls,
   type CreationRequest,
@@ -33,7 +34,7 @@ import {
   type CreationPort,
   type EngineKey,
 } from "../../contracts/src/creation";
-import { CreationExecutor, normalize } from "./creation-executor";
+import { CreationExecutor, isSequence, normalize } from "./creation-executor";
 import type { Store } from "./store";
 
 const unavailableServices = [
@@ -118,7 +119,7 @@ const labels = z
     }),
   )
   .min(1)
-  .max(20);
+  .max(22);
 function decode<T>(row: unknown): T {
   return JSON.parse((row as { data: string }).data);
 }
@@ -343,9 +344,20 @@ export class CreationVault {
   get busy() {
     return this.working.size;
   }
-  private query(scope: string, q: z.infer<typeof import("../../contracts/src/creation").creationQuery>) {
+  private query(
+    scope: string,
+    q: z.infer<typeof import("../../contracts/src/creation").creationQuery>,
+    viewer?: Owner,
+  ) {
     const clauses = ["scope=?", "json_extract(data,'$.state')!='discarded'", "rowid<?"];
     const values: (string | number)[] = [scope, q.until ?? Number.MAX_SAFE_INTEGER];
+    if (viewer) {
+      clauses.push("COALESCE(json_extract(data,'$.restricted'),0)=0");
+      clauses.push(`(json_extract(data,'$.state')='accepted' OR
+        (json_extract(data,'$.state')='inbox' AND json_extract(data,'$.run')=?
+        AND json_extract(data,'$.thread')=? AND json_extract(data,'$.engine')!='import'))`);
+      values.push(viewer.run, viewer.thread);
+    }
     for (const field of ["state", "kind", "thread", "message"] as const) {
       if (q[field]) {
         clauses.push("json_extract(data,'$." + field + "')=?");
@@ -370,7 +382,10 @@ export class CreationVault {
       clauses.push("EXISTS(SELECT 1 FROM json_each(data,'$.observed') WHERE instr(lower(value),?)>0)");
       values.push(q.content.toLowerCase());
     }
-    if (q.search) {
+    if (viewer && q.search && artifactId.safeParse(q.search.trim()).success) {
+      clauses.push("id=?");
+      values.push(q.search.trim().toLowerCase());
+    } else if (q.search) {
       const terms = q.search.toLocaleLowerCase().split(/\s+/).filter(Boolean).slice(0, 12);
       for (const term of terms) {
         clauses.push("instr(json_extract(data,'$.indexText'),?)>0");
@@ -433,19 +448,21 @@ export class CreationVault {
       if (!id) continue;
       const i = this.item(scope, id),
         grant = grants.find((g) => g.id === id);
-      const expected = ["base", "style", "view1", "view2"].includes(role)
+      const expected = ["base", "endFrame", "style", "view1", "view2"].includes(role)
         ? "image"
         : ["clip", "guide", "replacement"].includes(role)
           ? "video"
           : "audio";
       if (i.engine === "import" && ["audio", "video"].includes(i.kind))
         check(grant, "Indique este arquivo para o pedido atual.");
+      if (role === "guide" && i.kind === "image")
+        throw Error("guide exige vídeo de profundidade. Para duas imagens use ltx com base e endFrame, sem guide.");
       check(i.kind === expected, "Tipo incorreto para " + role);
 
-      if (role === "base" && ["ltx", "wan", "camera"].includes(r.engine))
+      if ((role === "base" || role === "endFrame") && ["ltx", "wan", "camera"].includes(r.engine))
         check(
           i.state === "accepted" || grant || (i.state === "inbox" && j.authorized?.includes(i.id)),
-          "Escolha a personagem ou imagem inicial antes de animar.",
+          role === "endFrame" ? "Escolha a imagem final antes de animar." : "Escolha a personagem ou imagem inicial antes de animar.",
         );
       if (role === "guide") {
         check(
@@ -578,8 +595,7 @@ export class CreationVault {
     }
     if (op === "artifact_search") {
       const { query } = creationTools.artifact_search.parse(input);
-      const results = this.query(scope, { search: query, state: "accepted", limit: 100 })
-        .items.filter((i) => !i.restricted)
+      const results = this.query(scope, { search: query, limit: 100 }, owner).items
         .sort((a, b) => Number(b.pinned) - Number(a.pinned))
         .slice(0, 20);
       return {
@@ -588,6 +604,7 @@ export class CreationVault {
           results.map((i) => ({
             id: i.id,
             title: i.title,
+            state: i.state,
             version: i.version,
             engine: i.engine,
             kind: i.kind,
@@ -619,9 +636,24 @@ export class CreationVault {
           job: job.id,
           state: job.status,
           detail: job.detail,
+          ...(job.status === "complete" && isSequence(req)
+            ? {
+                finalVideoId: job.items.at(-1),
+                frames: req.frames,
+                fps: 24,
+              }
+            : {}),
           items: job.items.map((id) => {
             const i = this.item(scope, id);
-            return { id, stage: i.stage, kind: i.kind, version: i.version, inputs: i.inputs };
+            return {
+              id,
+              title: i.title,
+              state: i.state,
+              stage: i.stage,
+              kind: i.kind,
+              version: i.version,
+              inputs: i.inputs,
+            };
           }),
         }),
         ids: job.status === "complete" ? job.items : [],
@@ -778,11 +810,20 @@ export class CreationVault {
               check(freemem() > 128 * 1024 * 1024, "Pressão de memória. Libere memória antes de prosseguir.");
             }
             if (restarting) progress("Reiniciando apenas a etapa local interrompida");
-            rmSync(stage, { force: true, recursive: true });
+            if (!restarting || !isSequence(j.request)) rmSync(stage, { force: true, recursive: true });
+            else {
+              progress("Conferindo trechos já gerados");
+              rmSync(join(stage, "take.mp4"), { force: true });
+            }
             await this.executor.run(j.request, files, stage, signal, progress);
           } else progress("Conferindo resultados recuperados");
           signal.throwIfAborted();
           const outputs = labels.parse(JSON.parse(readFileSync(join(stage, "complete.json"), "utf8")));
+          if (isSequence(j.request))
+            check(
+              outputs.at(-1)?.file === "take.mp4" && outputs.length === Math.ceil(j.request.frames / 120) + 2,
+              "Montagem incompleta. Confira os trechos e o vídeo final.",
+            );
           this.db.transaction(() => {
             this.checkInputs(scope, j);
             for (const result of outputs) {

@@ -1,0 +1,167 @@
+from pathlib import Path
+from fractions import Fraction
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+repo = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(repo / "packages/agent-service/creation"))
+import video_sequence as seq
+
+root = repo
+ffmpeg = "ffmpeg"
+probe = "ffprobe"
+
+
+for block in (4, 8):
+    for count in range(8, 2161, block):
+        parts = list(seq.windows(count, block))
+        assert len(parts) == (count + 119) // 120
+        assert parts[0][0] == 0 and parts[-1][1] == count
+        assert all(a == b for (_, a), (b, _) in zip(parts, parts[1:]))
+        lengths = [b - a for a, b in parts]
+        assert all(n <= 120 and n % block == 0 for n in lengths)
+        assert max(lengths) - min(lengths) <= block
+assert list(seq.windows(144)) == [(0, 72), (72, 144)]
+assert len(list(seq.windows(2160))) == 18
+
+
+def ff(*args):
+    subprocess.run(
+        [ffmpeg, "-nostdin", "-v", "error", "-n", *map(str, args)], check=True
+    )
+
+
+def info(p):
+    return json.loads(
+        subprocess.check_output(
+            [
+                probe,
+                "-v",
+                "error",
+                "-count_frames",
+                "-show_streams",
+                "-of",
+                "json",
+                str(p),
+            ]
+        )
+    )
+
+
+def raw(p):
+    return subprocess.check_output(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(p),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "pipe:1",
+        ]
+    )
+
+
+# Exercise the actual FFmpeg path with a controlled model double.
+with tempfile.TemporaryDirectory() as tmp:
+    os.chdir(tmp)
+    path = Path.cwd()
+    ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=128x128:r=24",
+        "-frames:v",
+        169,
+        "-crf",
+        10,
+        "guide.mp4",
+    )
+    ff("-i", "guide.mp4", "-frames:v", 1, "start.png")
+    request = dict(
+        engine="ltx",
+        frames=168,
+        seed=2147483647,
+        width=128,
+        height=128,
+        files=dict(base=str(path / "start.png"), guide=str(path / "guide.mp4")),
+    )
+    actual = subprocess.run
+    history = []
+
+    def child(args, **kw):
+        if args[0] != sys.executable:
+            return actual(args, **kw)
+        r = json.loads(kw["input"])
+        i = len(history)
+        history.append(r["seed"])
+        assert r["frames"] in (88, 80) and r["sequencePart"]
+        if i == 1:
+            raise InterruptedError()
+        local = kw["cwd"]
+        if r["seed"] == 0:
+            assert (
+                Path(r["files"]["base"]).read_bytes()
+                == Path("guard-01.png").read_bytes()
+            )
+        ff("-i", r["files"]["guide"], "-c", "copy", local / "model.mp4")
+        ff(
+            "-i",
+            local / "model.mp4",
+            "-frames:v",
+            r["frames"],
+            "-crf",
+            14,
+            local / "take.mp4",
+        )
+
+    with patch("subprocess.run", child):
+        try:
+            seq.render(request, root, ff, info, lambda *x: None)
+        except InterruptedError:
+            pass
+        assert history == [2147483647, 0] and not Path("take.mp4").exists()
+        seq.render(request, root, ff, info, lambda *x: None)
+        assert history == [2147483647, 0, 0]
+        a, b = raw("take.mp4"), raw("guide.mp4")
+        assert len(a) == 168 * 128 * 128
+        assert sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 2
+        print("guide, guard, resume, fps, frame count OK", flush=True)
+        Path("take.mp4").unlink()
+        Path("part-01.mp4").write_bytes(b"corrupt")
+        seq.render(request, root, ff, info, lambda *x: None)
+        assert history[-2:] == [2147483647, 0]
+        print("corrupted prefix regenerated OK")
+
+    # Largest output set. Simulate only the model, not packaging or time stamps.
+    Path("take.mp4").unlink()
+    ff("-i", "guide.mp4", "-frames:v", 121, "-c:v", "copy", "native.mp4")
+    ff("-i", "native.mp4", "-frames:v", 120, "-crf", 14, "trim.mp4")
+    request.update(engine="wan", frames=2160, files={})
+    outputs = []
+
+    def wan(args, **kw):
+        if args[0] != sys.executable:
+            return actual(args, **kw)
+        inputs = json.loads(kw["input"])
+        assert inputs["frames"] == 120
+        n = len(outputs)
+        if n:
+            assert Path(inputs["files"]["base"]).name == f"guard-{n:02}.png"
+        else:
+            assert inputs["files"] == {}
+        os.link("native.mp4", kw["cwd"] / "model.mp4")
+        os.link("trim.mp4", kw["cwd"] / "take.mp4")
+
+    with patch("subprocess.run", wan):
+        seq.render(request, root, ff, info, lambda title, p: outputs.append(p))
+    assert len(outputs) == 20 and outputs[-1] == "take.mp4"
+    assert Fraction(info("take.mp4")["streams"][0]["duration"]) == 90
+    print("90 seconds / 18 windows / 2160 frames OK")

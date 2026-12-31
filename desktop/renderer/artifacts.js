@@ -337,8 +337,8 @@ export function artifactPanel(snapshot, open, report) {
         const interval = () => {
           const a = Math.round(+start.value * 24),
             n = Math.round(+end.value * 24) - a;
-          if (n < 8 || n > 145 || a < 0 || (el.duration && a + n > Math.round(el.duration * 24)))
-            throw Error("Escolha de 8 a 145 quadros dentro da cena.");
+          if (n < 8 || n > 2160 || a < 0 || (el.duration && a + n > Math.round(el.duration * 24)))
+            throw Error("Escolha de 8 a 2.160 quadros (90 s) dentro da cena.");
           return { start: a, frames: n };
         };
         info.append(

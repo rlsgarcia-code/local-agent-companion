@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.24
+
+### Mac candidate with engine and SDK 1.1.24
+
+- Find current-run inbox results by UUID and distinguish generation receipts from visual inspection.
+- Animate between two selected stills with LTX. Reserve the depth input for authorized video guides.
+- Chain local LTX and Wan passes up to 90 seconds at 24 fps, with verified local checkpoints.
+
 ## 0.13.23
 
 ### Mac candidate with engine and SDK 1.1.23
