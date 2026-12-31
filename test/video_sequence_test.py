@@ -2,6 +2,7 @@ from pathlib import Path
 from fractions import Fraction
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -174,6 +175,52 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as asse
         assert json.loads(marker.read_text())["inference"]["guide"] == b["control"]
         print("divergent guide receipt regenerated OK")
         del request["segmentPrompts"]
+
+    # Same framing and blocking on return. Keep the previous guard for the
+    # start while guiding the end with the original, authorized reference.
+    import numpy as np
+
+    a = np.zeros(4096, dtype=np.uint8)
+    a[:1000] = 255
+    b = np.roll(a, 2000)
+    assert seq.matches(a, a) and not seq.matches(a, b)
+    assert not seq.matches(a * 0, a * 0)
+    assert not seq.matches(a, a // 2)
+    root = Path(assets)
+    (root / "bin").mkdir()
+    (root / "bin/ffmpeg").symlink_to(shutil.which("ffmpeg"))
+    sample = seq.guide_boundaries(root, "guide.mp4", list(seq.windows(168)))
+    assert sample.shape == (3, 4096) and sample[0].std() > 0
+    request.update(cameraSource="fixed", segmentPrompts=["Repeat", "Repeat"])
+    Path("take.mp4").unlink()
+
+    def recurring(args, **kw):
+        if args[0] != sys.executable:
+            return actual(args, **kw)
+        job = json.loads(kw["input"])
+        ref = job.get("continuityReference")
+        if job["seed"] == 0:
+            assert ref == request["files"]["base"]
+            assert Path(job["files"]["base"]).name == "guard-01.png"
+        else:
+            assert not ref
+        child(args, **kw)
+        if ref:
+            data = dict(guide=job["controlDigest"], reference=dict(frame=80, sha256=seq.digest(Path(ref))))
+            (kw["cwd"] / "control.json").write_text(json.dumps(data))
+
+    with patch.object(seq, "guide_boundaries", return_value=[a,b,a]), patch("subprocess.run", recurring):
+        seq.render(request, root, ff, info, lambda *x: None)
+        assert json.loads(marker.read_text())["reference"]["frame"] == 0
+        Path("take.mp4").unlink()
+        state = json.loads(marker.read_text())
+        state["inference"].pop("reference")
+        marker.write_text(json.dumps(state))
+        n = len(history)
+        seq.render(request, root, ff, info, lambda *x: None)
+        assert history[n:] == [0]
+    print("Recurring guide, original identity and verified resume OK")
+    del request["segmentPrompts"]
 
     # Largest output set. Simulate only the model, not packaging or time stamps.
     Path("take.mp4").unlink()

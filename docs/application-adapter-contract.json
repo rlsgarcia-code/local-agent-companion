@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "engine": "1.1.24",
+  "engine": "1.1.25",
   "protocol": "1.0",
   "applicationProduct": "companion-app",
-  "sdkArtifact": "companion-sdks-1.1.24.tar.gz",
+  "sdkArtifact": "companion-sdks-1.1.25.tar.gz",
   "publicSdkExports": [
     ".",
     "./bootstrap",
@@ -124,6 +124,6 @@
       "app-decisions-v1",
       "app-handoff-v1"
     ],
-    "releaseCandidate": "1.1.24"
+    "releaseCandidate": "1.1.25"
   }
 }

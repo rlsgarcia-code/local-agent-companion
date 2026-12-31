@@ -181,11 +181,19 @@ def render(config, imagem, destino, raiz, guia, final=None):
         if config.get("digest") and registro["guide"] != config["digest"]:
             raise ValueError("O controle recortado diverge da entrada esperada.")
 
+        images = [(imagem, 0, 1.0)]
+        if config.get("reference"):
+            from ltx_pipelines_mlx.utils.types import ImageConditioningInput
+
+            target = config["quadros_modelo"] - 1
+            reference = config["reference"]
+            images.append(ImageConditioningInput.guide(reference, target, 1.0, crf=0))
+            registro["reference"] = dict(frame=target, sha256=sha(reference))
         modelo.generate_and_save(
             prompt=config["instrucao"],
             output_path=destino,
             video_conditioning=controle,
-            images=[(imagem, 0, 1.0)],
+            images=images,
             height=config["altura"],
             width=config["largura"],
             num_frames=config["quadros_modelo"],
@@ -193,6 +201,8 @@ def render(config, imagem, destino, raiz, guia, final=None):
             seed=config["seed"],
             single_stage=True,
         )
+        if config.get("reference") and sha(reference) != registro["reference"]["sha256"]:
+            raise ValueError("A referência de continuidade mudou durante a inferência.")
         if sha(guia) != registro["guide"] or sha(imagem) != registro["first"]:
             raise ValueError("A condição mudou durante o processamento.")
         registro.update(seconds=round(time.monotonic()-inicio, 3),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.25
+
+### Mac candidate with engine and SDK 1.1.25
+
+- Review direction and alternatives by shot, scene or project, with per-task image provider preferences.
+- Compare and inspect staged motion-to-target previews and local SDR finishing receipts.
+- Reuse an earlier appearance guide for returning compositions in long fixed-camera LTX shots, and record its provenance.
+
 ## 0.13.24
 
 ### Mac candidate with engine and SDK 1.1.24

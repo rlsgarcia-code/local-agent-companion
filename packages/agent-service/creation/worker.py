@@ -237,6 +237,8 @@ def motion():
         guia=request.get("guidance", 5),
     )
     if guide:
+        if request.get("sequencePart") and request.get("continuityReference"):
+            config["reference"] = request["continuityReference"]
         config.update(controle=request.get("controlStrength", 1.0), adapterScale=request.get("adapterScale",1.0),
                       revision=request.get("profileRevision"),
                       digest=request.get("controlDigest"), camera=request["cameraSource"],

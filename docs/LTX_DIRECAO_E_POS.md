@@ -4,6 +4,8 @@
 
 Fonte Companion em desenvolvimento sobre `b477e8dd733925df2bfcd30e4bc70ebefed98a51`. Perfil do ensaio no Mac: LTX-2.5 Distilled Q8, [port MLX fixado na árvore](../packages/agent-service/creation/locks/ltx.txt), [manifesto dos pesos](../packages/agent-service/creation/models.json), 24 fps. [Índice comentado dos tutoriais e fontes técnicas F00–F29](LTX_LEITURAS.md). Referências de produto do VideoMaker lidas na árvore local: [LEITURAS-LTX.md](../../../../../VideoMaker/ferramentas/orbita/LEITURAS-LTX.md) e [LTX.md](../../../../../VideoMaker/ferramentas/orbita/LTX.md). A primeira organiza as leituras por decisão de produção. A segunda subordina a disponibilidade à prova da combinação de versão, pesos, adaptador, entrada e entrega. Esse critério orienta a matriz abaixo.
 
+[Pós no visor · o que já funciona, a seleção vinculada ao chat e o que exige integração](POS_NO_VISOR.md)
+
 ## 1. O que a direção precisa decidir
 
 1. **Escolher o plano.** Separar assunto, ação observável, contato, reação, câmera, composição de saída, luz e instante sonoro. Pedir ao autor a personagem quando ambígua e a finalidade da referência. Preparar recortes e mapas sem lhe pedir parâmetros de engenharia. Usar um trecho autorizado, com início, duração e finalidade. Guardar a relação entre o original e a variação.
@@ -132,6 +134,14 @@ O perfil local consulta o manifesto para encontrar arquivos e o marcador do ambi
 - **Mac.** O tutorial do Desktop cobre a aplicação da LTX, verificação da máquina e alternativas de execução. Neste Companion o caminho de geração é o port MLX; profundidade usa Torch MPS quando disponível. A memória unificada é dividida entre texto, denoiser, VAE, imagens e aplicações abertas. Medir prévia e resolução de entrega em separado, serializar a renderização e conservar a opção de interromper. Antes de ampliar, repetir o enquadramento e comparar velocidade, custo, memória e detalhes em vez de extrapolar a partir de 256 × 320. [F26](LTX_LEITURAS.md)
 - **ComfyUI e Python.** Reconstruir a ordem dos nós e conferir checkpoint, encoder, adaptador, escala de referência, FPS, amostragem, estágio e saída. Só traduzir para campos do Companion o que a versão instalada recebe. A presença de uma classe no ambiente pode anteceder os pesos e a prova. O ComfyUI é útil como bancada de comparação para receitas sem operador MLX. [F27–F28](LTX_LEITURAS.md)
 - **Studio e API.** Quando a única opção compatível for remota, explicar ao autor quais arquivos e campos sairiam da máquina, duração, preço e formato. Definir o plano local alternativo, se existir. Uma autorização de pesquisa ou de referência não autoriza envio ao serviço nem uso para treinamento. [F29](LTX_LEITURAS.md)
+
+### Como reduzir o acúmulo de erro nas sequências
+
+A guarda é o primeiro quadro da próxima janela. É eficiente para alinhar duas imagens vizinhas, mas levar em frente apenas a saída da VAE repete erros de textura e forma. A partir de 0.13.25, uma tomada LTX com câmera fixa e guia estrutural ativo compara os controles nas fronteiras. Em um retorno com estrutura e contraste compatíveis e mesma instrução de entrada do trecho de destino, o modelo pode rever uma imagem anterior. Planeje cada passagem como um plano. Repita a mesma indicação nas voltas do mesmo gesto e mude o texto onde a aparência deve evoluir. Um guia uniforme não confirma retorno. A instrução de uma nova ação, uma referência final explícita e uma mudança de câmera não devem ser anuladas.
+
+A partida de cada trecho continua ligada à saída imediatamente anterior. A referência é um condicionamento adicional de fim, sem substituição do quadro gerado, nem repetição automática do trecho. O vídeo de controle é recortado na faixa autorizada. O recibo registra a origem da referência, o resumo SHA-256 usado pelo modelo e o índice local a que a condição foi aplicada, incluindo o quadro de guarda. Na retomada, um recibo divergente obriga a refazer o trecho e os seguintes. A aprovação visual do movimento é separada do resultado da validação técnica. O mecanismo não promete reidentificar um assunto oculto, prender conteúdo numa câmera livre, ou preservar toda cena sem guia.
+
+Para um ensaio comparável, repetir com a mesma fonte, estrutura, imagem inicial, sementes, adaptadores, resolução, passos e revisão dos pesos. Verificar a geometria da tomada, presença e trajetória dos elementos em todos os quadros, perda de nitidez em cada janela e energia nas emendas. Comparar no mesmo tempo com o guia e a versão anterior. Não tomar a detecção de cor de uma prova sintética como método geral de aceite.
 
 ## 5. Critérios do Órbita para evolução
 

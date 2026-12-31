@@ -60,6 +60,30 @@ def review_joins(ff, transitions, total):
         path.unlink(missing_ok=True)
 
 
+def guide_boundaries(root, guide, parts):
+    """Small signatures from the authorized control only, including the padded frame."""
+    import numpy as np
+
+    boundaries = [0] + [stop for _, stop in parts]
+    select = "+".join(f"eq(n\\,{n})" for n in boundaries)
+    data = subprocess.check_output([
+        str(root / "bin/ffmpeg"), "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+        "-i", str(guide), "-vf", f"select={select},scale=64:64:flags=area",
+        "-fps_mode", "passthrough", "-an", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1",
+    ])
+    return np.frombuffer(data, dtype=np.uint8).reshape(len(boundaries), 4096)
+
+
+def matches(first, last):
+    """Require both layout and contrast to return. Flat guides give no evidence."""
+    import numpy as np
+
+    a, b = first.astype(float), last.astype(float)
+    if min(a.std(), b.std()) < 4 or abs(a.mean() - b.mean()) > 3:
+        return False
+    return np.linalg.norm(a - b) <= 0.4 * min(np.linalg.norm(a - a.mean()), np.linalg.norm(b - b.mean()))
+
+
 def render(request, root, ff, info, output):
     home = Path.cwd()
     files = request["files"]
@@ -81,6 +105,10 @@ def render(request, root, ff, info, output):
     ).encode()).hexdigest()
     # The broker revalidates the source hashes, grants and model revision on restart.
     # Reuse only an intact prefix from this private job.
+    boundaries = None
+    if (guide and request["engine"] == "ltx" and request.get("cameraSource") == "fixed"
+            and request.get("controlStrength", 1) > 0):
+        boundaries = guide_boundaries(root, guide, parts)
     reuse = True
     manifest = []
     base = files.get("base")
@@ -97,8 +125,21 @@ def render(request, root, ff, info, output):
             plan["initial"] = digest(Path(base))
         if guide:
             plan.update(guide=sources["guide"], controlStart=start, controlStop=stop+1)
+        anchor = None
+        if boundaries is not None and not (stop == total and files.get("endFrame")):
+            # The live guard still starts this pass. A matching still guides only
+            # its unseen end. Never override explicit references or a changed shot.
+            next_prompt = prompts[i + 1] if prompts and stop < total else prompt
+            for j in range(i):
+                if manifest[j]["prompt"] != next_prompt or not matches(boundaries[j], boundaries[i + 1]):
+                    continue
+                anchor = files.get("base") if j == 0 else str(home / f"guard-{j:02}.png")
+                if anchor:
+                    plan["reference"] = dict(frame=parts[j][0], sha256=digest(Path(anchor)))
+                    break
         if stop == total and "endFrame" in sources:
             plan["final"] = sources["endFrame"]
+        expected = dict(frame=size, sha256=plan["reference"]["sha256"]) if anchor else None
         if reuse and all(
             p.is_file() and not p.is_symlink() for p in (marker, part, guard)
         ):
@@ -113,6 +154,7 @@ def render(request, root, ff, info, output):
                     isinstance(saved.get("control"), str) and len(saved["control"]) == 64
                     and isinstance(saved.get("inference"), dict)
                     and saved["inference"].get("guide") == saved["control"]
+                    and saved["inference"].get("reference") == expected
                 ))
             except (UnicodeError, json.JSONDecodeError):
                 reuse = False
@@ -151,6 +193,8 @@ def render(request, root, ff, info, output):
             if guide:
                 plan["control"] = digest(cut)
                 child["controlDigest"] = plan["control"]
+            if anchor:
+                child["continuityReference"] = anchor
             child.pop("segmentPrompts", None)
             # Fresh MLX process per pass. Inherit the job process group for cancellation.
             subprocess.run(
@@ -171,6 +215,8 @@ def render(request, root, ff, info, output):
                 receipt = json.loads((work / "control.json").read_text())
                 if receipt.get("guide") != plan["control"]:
                     raise ValueError("A inferência não confirmou o recorte solicitado.")
+                if receipt.get("reference") != expected:
+                    raise ValueError("Referência de continuidade divergente.")
                 plan["inference"] = receipt
             native = work / "model.mp4"
             verify(native, size + 1, request, info)
