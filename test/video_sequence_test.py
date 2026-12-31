@@ -154,6 +154,8 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as asse
         summary = json.loads(Path("sequence.json").read_text())
         assert [p["prompt"] for p in summary["parts"]] == request["segmentPrompts"]
         a, b = summary["parts"]
+        assert summary["continuity"]["review"] == "pending"
+        assert [j["frame"] for j in summary["continuity"]["joins"]] == [b["start"]]
         assert (a["controlStart"], a["controlStop"]) == (0, 89)
         assert (b["controlStart"], b["controlStop"]) == (88, 169)
         assert a["transition"] == b["initial"]

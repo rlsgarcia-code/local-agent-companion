@@ -13,6 +13,7 @@ import {
 
 const required: Partial<Record<EngineKey, string[]>> = {
   camera: ["base"],
+  finish: ["clip"],
   slice: ["clip"],
   depth: ["clip"],
   a2v: ["audio"],
@@ -31,7 +32,8 @@ const optional: Partial<Record<EngineKey, string[]>> = {
   qwen: ["base", "style"],
   sd: ["base"],
   study: ["base", "style"],
-  camera: ["clip"],
+  finish: ["replacement","style","audio"],
+  camera: ["clip", "endFrame"],
   ltx: ["base", "endFrame", "guide", "keyframe"],
   a2v: ["base"],
   wan: ["base"],
@@ -48,6 +50,36 @@ export function normalize(r: CreationRequest) {
   const k = r.engine;
   if (["ltx", "a2v", "retake", "extend"].includes(k) && (r.guidance !== undefined || r.negative))
     throw Error("O perfil Distilled usa passos fixos, sem guidance ou prompt negativo.");
+  if(k==="compose" && (r.inputs.base||r.inputs.endFrame||!r.inputs.replacement))
+    throw Error("compose precisa de dois vídeos: clip e replacement. Para corte com duas imagens use camera, inputs.base, endFrame e cutAt. Para transição contínua use ltx, base e endFrame.");
+  if ((k==="finish") !== !!r.finish) throw Error("Defina finish apenas para acabamento.");
+  if(r.brief){
+    const b=r.brief;
+    if(b.stage==="final"&&(b.decision||b.uncertainty||b.concession))throw Error("Resolva a escolha com o autor na prévia.");
+    for(const c of b.controls){
+      if(c.input&&!r.inputs[c.input])throw Error("O papel "+c.input+" não foi enviado a "+k+". Entradas nesta chamada: "+Object.keys(r.inputs).join(", ")+". Use somente papéis desta operação. Consulte creation_catalog({engine:"+k+"}).");
+      if(c.interval && (c.interval[0]<r.start || c.interval[1]>r.start+r.frames) && engines[k][1]==="video" && !["extend","retake"].includes(k))throw Error("O controle ultrapassa a tomada.");
+    }
+  }
+  if (r.finish) {
+    const f=r.finish, op=f.operation;
+    const supported = new Set(["engine","title","inputs","finish","tags","frames","start","width","height","region","brief","variationOf","reference","seed","prompt","steps"]);
+    if(Object.keys(r).some(k=>!supported.has(k)) || (r.steps!==undefined&&r.steps!==4))
+      throw Error("Use somente os parâmetros do acabamento. Consulte creation_catalog({engine:finish}).");
+
+    const ref=({overlay:"replacement",palette:"style",timing:"audio"} as Record<string,keyof typeof r.inputs>)[op];
+    const area=["erase","light","overlay","timing"].includes(op);
+    if (op==="trajectory" && (!r.inputs.clip || r.frames%8>1))
+      throw Error("Para sinal de trajetória escolha um clipe de 8n ou 8n+1 quadros.");
+    if ((op==="overlay"||op==="erase") && r.region?.some(([a,b,c,d])=>a===0&&b===0&&c===1&&d===1))
+      throw Error("Escolha uma área com contexto em volta ou use compose para trocar o quadro.");
+
+    if (Object.keys(r.inputs).some(key=>key!=="clip" && key!==ref) || (ref && !r.inputs[ref]) ||
+      (area ? r.region?.length!==1 : !!r.region) || (op==="trajectory")!==!!f.points ||
+      (!!f.destination && !area) || (f.event && op!=="timing") || (f.gain!==undefined && !["light","timing"].includes(op)) ||
+      (op==="trajectory"&&(r.width%64!==0||r.height%64!==0)) || r.start+r.frames>2160 || (["trajectory","delivery"].includes(op) && r.start))
+      throw Error("Confira o efeito, referências e a área do acabamento. Trajetória e entrega começam no quadro zero.");
+  }
   if (k === "ltx" && r.start)
     throw Error("Para selecionar um intervalo de controle use slice antes de gerar.");
   if (["ltx", "a2v", "retake", "extend"].includes(k) && r.strength !== undefined)
@@ -95,6 +127,7 @@ export function normalize(r: CreationRequest) {
         (s) =>
           ![
             "engine",
+            "brief",
             "remoteModel",
             "title",
             "quality",
@@ -129,21 +162,36 @@ export function normalize(r: CreationRequest) {
   const { required, optional } = parameters(k);
   const keys = Object.keys(r.inputs);
   if (required.some((s) => !keys.includes(s)) || keys.some((s) => ![...required, ...optional].includes(s)))
-    throw Error("Referências incompatíveis. Consulte creation_catalog.");
+    throw Error("Referências incompatíveis com "+k+". Exigidas: "+required.join(", ")+" · opcionais: "+optional.join(", ")+". Confira o tipo de cada artefato.");
   if (["flux", "qwen", "wan", "ltx", "sd", "kokoro", "qwen-tts", "sfx", "foley"].includes(k) && !r.prompt)
     throw Error("Escreva a instrução.");
-  if (r.inputs.endFrame && (!r.inputs.base || r.inputs.guide))
-    throw Error("Use uma imagem inicial e uma final no LTX, sem vídeo guia.");
+  if(r.inputs.guide && r.inputs.endFrame && !r.handoffAt)
+    throw Error("Para conservar guia e chegada use uma prévia em etapas com handoffAt, handoffPrompts e brief.concession.");
+  if(r.adapterScale!==undefined && (k!=="ltx"||!r.inputs.guide))
+    throw Error("O adaptador Union exige LTX com guia.");
+  if(r.handoffAt!==undefined||r.handoffPrompts){
+    const at=r.handoffAt;
+    if(!at||!r.handoffPrompts||k!=="ltx"||!r.inputs.base||!r.inputs.guide||!r.inputs.endFrame||r.frames>113||
+       r.brief?.controls.some(c=>(c.input==="guide" && c.interval && c.interval[1]>at+1) || (c.input==="endFrame" && c.interval && c.interval[0]<at)) ||
+       at%8!==0||at<16||r.frames-at<17||r.frames%8!==1||r.brief?.stage==="final"||!r.brief?.concession||r.inputs.keyframe||r.inputs.audio||r.nativeAudio)
+      throw Error("Para prévia em etapas combine base, guide e endFrame, handoffAt múltiplo de 8, handoffPrompts e a concessão da emenda. Use 33 a 113 quadros 8n+1 e ao menos 16 quadros antes e depois.");
+  }
+  if (r.cutAt!==undefined || (k==="camera" && r.inputs.endFrame)){
+    if(k!=="camera" || !r.cutAt || r.cutAt>=r.frames-1 || r.start || r.inputs.clip || !r.inputs.endFrame)
+      throw Error("Para testar um corte com duas imagens use camera, inputs.base, inputs.endFrame, cutAt e frames. Omita clip.");
+  }
+  if (r.inputs.endFrame && !r.inputs.base)
+    throw Error("Use inputs.base e endFrame para ligar uma imagem inicial e uma final no LTX.");
   if (r.inputs.guide && (!r.inputs.base || !r.roles?.trim() || !r.cameraSource))
     throw Error("Defina a imagem inicial, os papéis e a câmera para usar o guia.");
   if (
-    (r.region && (!r.inputs.base || !["flux", "sd", "study", "qwen"].includes(k))) ||
-    (r.inputs.style && !r.inputs.base)
+    (r.region && k !== "finish" && (!r.inputs.base || !["flux", "sd", "study", "qwen"].includes(k))) ||
+    (r.inputs.style && !r.inputs.base && k !== "finish")
   )
     throw Error("Informe a imagem base e uma operação de edição.");
   if (r.width * r.height > 1572864 || r.width % 2 || r.height % 2) throw Error("Ajuste a resolução.");
   if (r.frames > 145) {
-    if (!["ltx", "wan", "depth", "slice", "compose", "camera"].includes(k))
+    if (!["ltx", "wan", "depth", "slice", "compose", "camera", "finish"].includes(k))
       throw Error("Duração incompatível com este perfil.");
     if (["ltx", "depth", "wan"].includes(k) && r.frames % (k === "wan" ? 4 : 8))
       throw Error("Para vídeo longo use frames = segundos inteiros × 24 ou blocos de 8 (LTX) ou 4 (Wan).");
@@ -206,6 +254,7 @@ export class CreationExecutor {
     return JSON.parse(readFileSync(path.join(this.assets, "models.json"), "utf8")) as ModelIndex;
   }
   private versions(k: EngineKey) {
+    if (k === "finish") return ["sd"];
     if (utility.has(k)) return [];
     return engines[k][2] === "ltx" ? ["ltx", "union"] : [k];
   }

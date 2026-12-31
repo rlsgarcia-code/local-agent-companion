@@ -161,7 +161,7 @@ def render(config, imagem, destino, raiz, guia, final=None):
 
         inicio = time.monotonic()
         controle = [(str(guia), config.get("controle", 1.0))]
-        adaptadores = [(str(raiz / "union" / "union.safetensors"), 1.0)]
+        adaptadores = [(str(raiz / "union" / "union.safetensors"), config.get("adapterScale",1.0))]
         modelo = ICLoraPipeline(
             model_dir=str(raiz / "ltx"),
             lora_paths=adaptadores,

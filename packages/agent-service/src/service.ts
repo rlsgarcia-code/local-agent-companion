@@ -1710,7 +1710,7 @@ export class AgentService {
           ...spec.spec,
           runId: run.id,
           ...(reg.product==="companion-mac" && reg.workspace ? {creation:{
-            context:JSON.stringify(picked),
+            context:JSON.stringify({selected:picked,...(spec.spec.environment==="creation"?{direction:this.creations.direction(namespace(reg),spec.spec.thread.id)}:{})}),
             invoke:async (op,args,call)=>{
               if(!activeTools.has(op) && spec.spec.environment || op==="artifact_generate" && spec.spec.mode==="plan")
                 throw new AgentError(errors.forbidden,"Operação indisponível.");

@@ -41,6 +41,25 @@ def verify(path, frames, request, info):
         raise ValueError(f"Confira tamanho, duração e taxa de {path.name}.")
 
 
+def review_joins(ff, transitions, total):
+    """Measure luma differences, not semantic continuity. Frame n compares n-1 to n."""
+    path = Path("join-deltas.txt")
+    try:
+        ff("-i", "take.mp4", "-map", "0:v:0", "-an", "-vf",
+           "signalstats,metadata=print:key=lavfi.signalstats.YDIF:file=join-deltas.txt",
+           "-f", "null", "-")
+        changes = [float(line.split("=", 1)[1]) for line in path.read_text().splitlines()
+                   if line.startswith("lavfi.signalstats.YDIF=")]
+        if len(changes) != total:
+            raise ValueError("Faltam amostras para conferir as emendas.")
+        return dict(unit="mean absolute Y delta", review="pending", joins=[
+            dict(frame=n, before=changes[n-1], delta=changes[n], after=changes[n+1])
+            for n in transitions
+        ])
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def render(request, root, ff, info, output):
     home = Path.cwd()
     files = request["files"]
@@ -201,6 +220,7 @@ def render(request, root, ff, info, output):
     Path("sequence.json").write_text(
         json.dumps(
             dict(fps=24, frames=total, engine=request["engine"],
+                 continuity=review_joins(ff, [p["start"] for p in manifest[1:]], total),
                  width=request["width"], height=request["height"],
                  steps=request.get("steps"), parts=manifest, inputs=sources,
                  output=digest(Path("take.mp4")), interval="[start,stop)"),

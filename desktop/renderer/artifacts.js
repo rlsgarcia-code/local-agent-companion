@@ -331,6 +331,32 @@ export function artifactPanel(snapshot, open, report) {
           both: "Movimento e câmera",
         }))
           usage.add(new Option(label, id));
+        if(!i.restricted && i.engine!=="import"){
+          const layer=node("canvas"),box=node("div","art-area");
+          layer.width=1000;layer.height=1000;
+          const brush=layer.getContext("2d");brush.fillStyle="rgba(26,137,255,.32)";
+          let from,area;
+          function point(e){
+            const rect=layer.getBoundingClientRect();
+            return [Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))];
+          }
+          layer.onpointerdown=e=>{from=point(e);layer.setPointerCapture(e.pointerId)};
+          layer.onpointerup=e=>{
+            if(!from)return;
+            const [x,y]=point(e),[a,b]=from;from=null;
+            if(Math.abs(a-x)<.01||Math.abs(b-y)<.01)return;
+            area=[Math.min(x,a),Math.min(y,b),Math.max(x,a),Math.max(y,b)];
+            brush.clearRect(0,0,1000,1000);brush.fillRect(1000*a,1000*b,1000*(x-a),1000*(y-b));
+          };
+          layer.hidden=true;box.append(el,layer);previewBox.append(box);
+          info.append(line(button("Marcar área",()=>{el.pause();layer.hidden=!layer.hidden}),
+            button("Editar área no chat",async()=>{
+              if(!area)throw Error("Arraste para marcar uma área.");
+              const segment=interval();
+              await rpc("attach",{id:i.id,thread});
+              compose(i,{...segment,region:[area],fps:24});
+            })));
+        }
         info.append(field("Uso do trecho", usage));
         const start = child("input", { type: "number", min: 0, value: "0", step: 1 / 24 });
         const end = child("input", { type: "number", min: 0, value: "2", step: 1 / 24 });
@@ -402,6 +428,26 @@ export function artifactPanel(snapshot, open, report) {
         node("p", "art-sub", "Observado no Mac · " + (i.observed.join(", ") || "Análise pendente")),
       );
       if (item.request) info.append(node("p", "", item.request.prompt));
+      const data=item.evidence;
+      if(data){
+        info.append(node("strong","","Conferência técnica · revisão visual pendente"));
+        if(data.joins){
+          info.append(node("p","art-sub","Variação de luminosidade entre quadros · antes, na emenda e depois. Confira a continuidade do movimento."));
+          for(const j of data.joins){
+            const label="Quadro "+j.frame+" · "+[j.before,j.delta,j.after].map(n=>n.toFixed(2)).join(" → ");
+            info.append(button(label,()=>{
+              if(el.readyState<1)throw Error("Aguarde o vídeo.");
+              el.pause();el.currentTime=Math.max(0,j.frame-3)/24;
+              el.playbackRate=.25;
+              el.play().catch(report);
+            }));
+          }
+        }
+        if(data.changed?.length)info.append(node("p","art-sub","Quadros alterados · "+data.changed.length+" de "+data.changed[0]+" a "+data.changed.at(-1)));
+        if(data.events?.length)info.append(node("p","art-sub","Ataques detectados · "+data.events.slice(0,50).join(", ")));
+        if(data.protected)info.append(node("p","art-sub","Área e tempo protegidos conferidos quadro a quadro."));
+        if(data.audioPreserved)info.append(node("p","art-sub","Pista de áudio original conferida."));
+      }
       for (const id of i.inputs)
         info.append(
           button("Abrir origem · " + id.slice(0, 8), async () => inspect([await rpc("inspect", { id })])),
@@ -419,6 +465,7 @@ export function artifactPanel(snapshot, open, report) {
               revision: item.revisionId,
               request: item.request,
               metadata: item.metadata,
+              evidence: item.evidence,
               dependents: (item.dependents || []).map((v) => v.title),
             },
             null,
@@ -426,6 +473,7 @@ export function artifactPanel(snapshot, open, report) {
           ),
         ),
       );
+      if(item.brief && i.state!=="hold" && !i.restricted)info.append(directionCard({...i,brief:item.brief}));
       info.append(details);
     }
     if (items.length === 2) {
@@ -434,8 +482,32 @@ export function artifactPanel(snapshot, open, report) {
         const sync = () => {
           if (Math.abs(a.currentTime - b.currentTime) > 0.06) b.currentTime = a.currentTime;
         };
+        const first=child("input",{type:"number",min:0,step:1,value:0}),
+          stop=child("input",{type:"number",min:1,step:1}),
+          replay=child("input",{type:"checkbox"}),marker=node("output");
+        const limit=()=>Math.floor(Math.min(a.duration,b.duration)*24+0.001);
+        function seek(frame){
+          if(!Number.isFinite(limit()))throw Error("Aguarde a leitura das versões.");
+          a.pause();b.pause();a.currentTime=b.currentTime=Math.max(0,Math.min(frame,limit()-1))/24;
+        }
+        const frame=()=>Math.round(a.currentTime*24);
+        const playRange=()=>{
+          if(!Number.isInteger(+first.value)||!Number.isInteger(+stop.value)||+first.value<0||+stop.value<=+first.value||+stop.value>limit())throw Error("Marque o intervalo comum às versões.");
+          seek(+first.value);a.play().catch(report);
+        };
+        info.append(node("strong","","Revisão A/B · 24 fps"),line(
+          button("−1 quadro",()=>seek(frame()-1)),marker,button("+1 quadro",()=>seek(frame()+1)),
+          button("Alternar A/B",()=>{b.hidden=!b.hidden;a.hidden=!b.hidden;previewBox.classList.toggle("art-compare",false)}),
+          button("Lado a lado",()=>{a.hidden=b.hidden=false;previewBox.classList.add("art-compare")})),
+          line(field("De",first),button("Entrada",()=>first.value=frame()),field("Até (exclusivo)",stop),button("Saída",()=>stop.value=frame()+1),
+            field("Repetir",replay),button("Rever",playRange),button("½×",()=>a.playbackRate=b.playbackRate=0.5)),
+          button("Anotar trecho no chat",()=>{if(+stop.value<=+first.value || +stop.value>limit())throw Error("Marque o trecho.");
+            compose(items[0],{compare:items[1].id,start:+first.value,frames:+stop.value- +first.value,fps:24})}));
         a.onseeked = sync;
-        a.ontimeupdate = sync;
+        a.ontimeupdate = ()=>{
+          marker.value="Quadro "+frame();sync();
+          if(replay.checked&&stop.value&&frame()>=+stop.value)playRange();
+        };
         a.onplay = () => {
           sync();
           b.muted = true;
@@ -525,8 +597,22 @@ export function artifactPanel(snapshot, open, report) {
           byId("origin").add(new Option(p.name, p.key));
         const section = node("section", "art-engine");
         if (p.key === "openai") {
+          const prefs=await rpc("preferences");
+          for (const [task,label] of [["create","Criar imagem"],["edit","Editar imagem"]]){
+            const select=child("select",{});
+            select.add(new Option("Local · OpenAI desativada",""));
+            for(const model of prefs.models)select.add(new Option("Priorizar "+model,model));
+            select.value=prefs[task]||"";
+            select.onchange=event(async()=>{
+              try{
+                await rpc("prefer",{task,model:select.value||null});
+                prefs[task]=select.value;
+              }catch(error){select.value=prefs[task]||"";throw error}
+            });
+            section.append(field(label,select));
+          }
+          section.prepend(node("strong","","Preferências deste projeto"),node("p","art-sub","A prioridade vale por tarefa. Cada envio externo pede confirmação. Vídeo e som usam os perfis locais."));
           section.append(
-            node("strong", "", p.name),
             node("p", "art-sub", p.guide),
             button("Consultar variantes na OpenAI…", async () => {
               const variants = await rpc("variants");
@@ -699,6 +785,68 @@ export function artifactPanel(snapshot, open, report) {
     byId("more").hidden = !until;
     actions();
   }
+  function directionCard(item) {
+    const plan=item.brief,box=node("details","art-direction");
+    box.append(node("summary","",plan.summary),node("p","",plan.recommendation));
+    if(item.state!=="accepted")box.append(node("small","art-sub","Ajustes desta cena. Aceite a versão para guardar também os vínculos de origem."));
+    box.append(node("small","art-sub","Revisão do autor pendente · "+({option:"Opção",preview:"Prévia",final:"Versão final"})[plan.stage]));
+    for(const text of plan.alternatives)box.append(node("p","art-sub","Alternativa · "+text));
+    for(const [key,title] of Object.entries({decision:"Escolha",concession:"Concessão",uncertainty:"Revisar"}))
+      if(plan[key])box.append(node("p","",title+" · "+plan[key]));
+    for(const test of plan.review)box.append(node("p","art-sub","Conferir · "+test));
+    if(item.kind==="video")box.append(node("small","art-sub","Intervalos a 24 fps. Deixe os dois campos vazios para a tomada inteira."));
+    const controls=plan.controls.map(c=>{
+      const rule=child("select",{}),intent=child("input",{value:c.intent,maxLength:280});
+      for(const [key,label] of Object.entries({preserve:"Manter",guide:"Orientar",free:"Deixar livre"}))rule.add(new Option(label,key));
+      rule.value=c.rule;
+      const desc=field(c.effect+(c.input?" · "+c.input:""),intent);
+      const row=line(desc,rule);
+      if(c.input&&item.inputs?.length)row.append(node("small","art-sub","Papel da versão original · "+c.input));
+      const start=child("input",{type:"number",min:0,step:1,value:c.interval?.[0]??""});
+      const end=child("input",{type:"number",min:1,step:1,value:c.interval?.[1]??""});
+      if(item.kind==="video"||c.interval)row.append(field("Do quadro",start),field("Até (exclusivo)",end));
+      box.append(row);
+      return ()=>{
+        if((start.value==="")!==(end.value===""))throw Error("Preencha início e fim, em quadros.");
+        return {...c,rule:rule.value,intent:intent.value,
+        interval:start.value||end.value?[+start.value,+end.value]:undefined};};
+    });
+    const scope=child("select",{}),scene=child("input",{value:plan.scene,maxLength:80}),shot=child("input",{value:plan.shot||"",maxLength:80});
+    scope.add(new Option("Só nesta cena","scene"));scope.add(new Option("Só neste plano","shot"));scope.add(new Option("Neste projeto","project"));
+    const decision=child("input",{placeholder:"Minha escolha para a próxima versão",maxLength:280});
+    const note=node("output","art-sub");
+    box.append(line(field("Cena",scene),field("Plano",shot),scope),field("Ajuste",decision));
+    const confirmed=child("input",{type:"checkbox"});
+    if(plan.uncertainty||plan.concession||plan.decision)
+      box.append(field("Revisei a prévia e resolvi as escolhas acima",confirmed));
+    let revision;
+    box.ontoggle=()=>{if(box.open)revision=rpc("read-direction",{thread}).catch(report)};
+    const apply=async(reset)=>{
+      const d=await (revision??rpc("read-direction",{thread}));
+      if(!d)throw Error("Reabra os controles.");
+      const slot=scope.value==="project"?d.project:d.current;
+      const updated={...plan,scene:scene.value,shot:shot.value||undefined,controls:controls.map(get=>get())};
+      if(scope.value==="shot"&&!updated.shot&&!reset)throw Error("Dê um nome ao plano antes de salvar.");
+      if(decision.value.trim())updated.recommendation=decision.value.trim();
+      const ref=!reset&&item.state==="accepted"&&!item.restricted?item.id:undefined;
+      if(!ref)for(const c of updated.controls)delete c.input;
+      if(updated.decision && !confirmed.checked && !decision.value.trim() && !reset)
+        throw Error("Registre a escolha ou confirme a prévia antes de salvar.");
+      if(decision.value.trim())delete updated.decision;
+      if(!reset && updated.stage==="final" && (updated.uncertainty||updated.decision||updated.concession))updated.stage="preview";
+      if(confirmed.checked) {
+        delete updated.uncertainty;
+        delete updated.concession;
+        delete updated.decision;
+      }
+      const saved=await rpc("direct",{thread,expected:slot?.revision??0,plan:reset?null:updated,scopeOfChoice:scope.value,source:ref});
+      note.textContent=reset?"Direção removida":"Direção salva · v"+saved.revision;
+      if(scope.value==="project")d.project=saved;else d.current=saved;
+    };
+    box.append(line(button("Usar direção",()=>apply(false)),button("Limpar",()=>apply(true)),
+       button("Pedir variação",async()=>{await apply(false);compose(item,{direction:decision.value||plan.recommendation,scope:scope.value})})),note);
+    return box;
+  }
   function chat(article, id, source = list) {
     const items = source.filter((i) => i.message === id);
     const old = article.querySelector(".art-chat");
@@ -707,8 +855,41 @@ export function artifactPanel(snapshot, open, report) {
       return;
     }
     const actions = node("div", "art-chat");
+    const annotated=items.filter(i=>i.brief&&i.state!=="hold"&&!i.restricted);
+    for(const item of [...new Map(annotated.map(i=>[i.job,i])).values()].slice(0,3)){
+      const card=directionCard(item);
+      card.dataset.job=item.job;
+      actions.append(card);
+    }
     for (const item of items.slice(0, 6)) {
       const row = line(button(item.stage + " · " + item.title, () => inspect([item])));
+      if(item.state!=="hold"&&!item.restricted&&item.kind==="image" && item.bytes<=8388608){
+        const target=child("img",{alt:item.title,loading:"lazy",className:"art-study"});
+        const stampAtStart=stamp;
+        const observer=new IntersectionObserver(entries=>{
+          if(!entries.some(x=>x.isIntersecting))return;
+          observer.disconnect();
+          if(stampAtStart!==stamp||!target.isConnected)return;
+          const uri=async()=>{
+            const bytes=new Uint8Array(item.bytes);
+            for(let offset=0;offset<item.bytes;){
+              if(!target.isConnected||stampAtStart!==stamp)return;
+              const chunk=await rpc("read",{id:item.id,offset,length:512*1024});
+              if(chunk.end<=offset||chunk.total!==item.bytes)throw Error("Imagem mudou.");
+              bytes.set(Uint8Array.from(atob(chunk.data),s=>s.charCodeAt(0)),offset);
+              offset=chunk.end;
+            }
+            if(!target.isConnected||stampAtStart!==stamp)return;
+            const url=URL.createObjectURL(new Blob([bytes],{type:item.mime}));
+            target.onload=target.onerror=()=>URL.revokeObjectURL(url);
+            target.src=url;
+          };
+          uri().catch(report);
+        });
+        observer.observe(target);
+        target.onclick=()=>inspect([item]).catch(report);
+        row.prepend(target);
+      }
       row.append(...states([item]));
       actions.append(row);
     }
@@ -720,6 +901,11 @@ export function artifactPanel(snapshot, open, report) {
         refresh();
       }),
     );
+    const editing=old?.querySelector("details[open]");
+    if(editing){
+      const fresh=[...actions.querySelectorAll("details")].find(d=>d.dataset.job===editing.dataset.job);
+      if(fresh)fresh.replaceWith(editing);
+    }
     if (old) old.replaceWith(actions);
     else article.append(actions);
   }

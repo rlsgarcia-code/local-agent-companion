@@ -157,6 +157,10 @@ def image():
 
 
 def motion():
+    if request.get("handoffAt"):
+        from video_handoff import render
+        render(request, root, ffmpeg, ff, info, output)
+        return
     if engine in ("ltx", "wan") and frames > 145:
         import video_sequence
 
@@ -233,7 +237,7 @@ def motion():
         guia=request.get("guidance", 5),
     )
     if guide:
-        config.update(controle=request.get("controlStrength", 1.0),
+        config.update(controle=request.get("controlStrength", 1.0), adapterScale=request.get("adapterScale",1.0),
                       revision=request.get("profileRevision"),
                       digest=request.get("controlDigest"), camera=request["cameraSource"],
                       papeis=request["roles"])
@@ -451,6 +455,10 @@ def timeline():
             )
             output("Cena com som", "mix.mp4")
         return
+    if engine=="camera" and request.get("cutAt"):
+        from video_finish import storyboard
+        storyboard(request, ff, info, output)
+        return
     if engine == "camera" and clip:
         from camera_motion import track
 
@@ -573,6 +581,9 @@ def timeline():
 def main():
     if engine in ("flux", "qwen", "study", "sd"):
         image()
+    elif engine == "finish":
+        from video_finish import render
+        render(request, ffmpeg, ff, info, output)
     elif engine in ("retake", "extend"):
         import video_edit
 

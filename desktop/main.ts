@@ -345,13 +345,16 @@ function registerIpc(): void {
       }finally{await handle.close()}
       data={action,title:path.basename(file),kind:/\.wav$/i.test(file)?"audio":/\.(mov|mp4)$/i.test(file)?"video":"image",transferId:"new",thread};
     }
-    if(action==="attach"||action==="guide")data={...raw,thread};
+    if(action==="attach"||action==="guide"||action==="read-direction"||action==="direct")data={...raw,thread};
     if(["outbound","begin-send","finish-send","fail-send"].includes(String(action)))throw Error("Ação reservada ao processo principal.");
 
     const confirm=async(message:string,detail:string,button:string)=>{
       const choice=await dialog.showMessageBox(window!,{type:"question",buttons:["Cancelar",button],defaultId:0,cancelId:0,message,detail});
       guard();if(choice.response!==1)throw Error("Operação cancelada.");
     };
+    if(action==="prefer"&&data && (data as {model:unknown}).model){
+      await confirm("Priorizar a OpenAI neste projeto?","Cada envio de imagem será apresentado para confirmação. As demais tarefas seguem locais.","Priorizar");
+    }
     if(action==="variants"||action==="send-image"){
       const credentials=async()=>{
         const key=await credentialStore.openAiKey();

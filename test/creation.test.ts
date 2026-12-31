@@ -270,6 +270,8 @@ test("artefatos · envio individual com prévia vinculada e sem repetição apó
     format: "1024x1024",
     quality: "low",
   };
+  await assert.rejects(make(req,owner),/Ative o modelo/);
+  await rpc({action:"prefer",task:"create",model:req.remoteModel!});
   const result = await make(req, owner);
   assert.equal(result.ok, false);
   assert.equal(executor.count, 0);
@@ -297,6 +299,7 @@ test("artefatos · recusar e cancelar repetição preserva a galeria local", asy
     format: "1024x1024",
     quality: "low",
   };
+  await rpc({action:"prefer",task:"create",model:r.remoteModel!});
   const result = await make(r, owner, call);
   await rpc({ action: "cancel", id: result.job! });
   await assert.rejects(rpc({ action: "outbound", id: result.job! }));
@@ -337,6 +340,7 @@ test("artefatos · nenhuma instalação ou envio fora do perfil autorizado", asy
     format: "1024x1024",
     quality: "low",
   };
+  await rpc({action:"prefer",task:"create",model:request.remoteModel!});
   const id = (await make(request, owner)).job!;
   const { revision } = (await rpc({ action: "outbound", id })) as { revision: string };
   await assert.rejects(rpc({ action: "finish-send", id, transferId: "a", receipt: "stub" }));
@@ -494,4 +498,90 @@ test("vídeo · uma sequência produz um recibo recuperável e não repete o tra
   const receipt = JSON.parse(first.detail);
   assert.equal(receipt.finalVideoId, first.ids!.at(-1));
   assert.equal(receipt.items.at(-1).stage, "take.mp4");
+});
+
+test("direção · emenda condicionada, intervalo e concessão identificada",()=>{
+ const inputs={base:randomUUID(),guide:randomUUID(),endFrame:randomUUID()};
+ const preview={...example,concession:"O guia termina no meio",controls:[
+   {effect:"motion",intent:"Curva",rule:"guide",input:"guide",interval:[0,25]},
+   {effect:"arrival",intent:"Alcançar o fim",rule:"preserve",input:"endFrame",interval:[24,49]}]};
+ const shot=(overrides:Record<string,unknown>={})=>normalize(creationRequest.parse({title:"Percurso",prompt:"Moving light",engine:"ltx",inputs,
+   frames:49,width:192,height:128,handoffAt:24,handoffPrompts:["Rise","Settle"],cameraSource:"fixed",roles:"signal",brief:preview,...overrides}));
+ assert.equal(shot().handoffAt,24);
+ const edit=(extra:object={})=>normalize(creationRequest.parse({title:"Corte",engine:"camera",inputs:{base:inputs.base,endFrame:inputs.endFrame},cutAt:12,frames:24,...extra}));
+ assert.equal(edit().cutAt,12);
+ for(const args of [{cutAt:undefined},{cutAt:23},{engine:"wan"},{inputs:{base:inputs.base}},{inputs:{...inputs,clip:randomUUID()}}])assert.throws(()=>edit(args));
+ assert.throws(()=>normalize(creationRequest.parse({title:"Corte",engine:"compose",inputs:{clip:inputs.base}})),/replacement/);
+ for(const bad of [{handoffAt:20},{handoffAt:undefined},{handoffPrompts:["só um"]},{brief:example},
+    {brief:{...preview,controls:[{...preview.controls[0],interval:[0,49]}]}},
+    {engine:"wan"},{frames:161},{adapterScale:0},{nativeAudio:true}])assert.throws(()=>shot(bad));
+});
+const example = {
+  summary:"Duas formas no horizonte",
+  controls:[{effect:"light",intent:"Conservar o contraluz",rule:"preserve"}],
+  recommendation:"Manter o plano aberto",
+  stage:"preview",
+};
+test("direção · descobrir efeitos sem assumir conteúdo, tarefa, fornecedor ou prova",async t=>{
+ const {vault,owner,rpc}=project(t);
+ const catalog=async(input:unknown={},scope="a")=>JSON.parse((await vault.invoke(scope,owner,"creation_catalog",input,randomUUID(),new AbortController().signal)).detail);
+ const initial=await catalog({effects:["motion","arrival","hdr","trajectory"]});
+ assert.ok(initial.staged);
+ assert.equal(initial.routes.find((x:any)=>x.goal==="hdr").candidates.length,0);
+ assert.equal(initial.priority.create,"local");
+ assert.ok(!JSON.stringify(initial).includes(creationRequest.shape.remoteModel.unwrap().options[0]!));
+ assert.equal((await catalog({engine:"openai"})).length,0);
+ const one=creationRequest.shape.remoteModel.unwrap().options[0]!;
+ await rpc({action:"prefer",task:"edit",model:one});
+ assert.deepEqual((await catalog()).priority,{create:"local",edit:one});
+ assert.deepEqual((await catalog({engine:"openai"}))[0].guideVariants,[one]);
+ assert.equal((await catalog({},"b")).priority.edit,"local");
+ assert.equal((await catalog({effects:["still"]})).available.some((x:any)=>x.engine==="wan"),false);
+});
+
+test("direção · cena, conflito de revisão, reuso explícito e suspensão",async t=>{
+ const {owner,vault,rpc,review,make,item}=project(t);
+ const id=(await make({brief:example})).ids![0]!;
+ const plan=(await item(id)).brief;
+ const save={action:"direct" as const,thread:owner.thread,expected:0,plan};
+ await assert.rejects(rpc({...save,source:id}));
+ await review(id,"accepted");
+ await rpc({...save,source:id});
+ await assert.rejects(rpc(save));
+ assert.equal(vault.direction("a",owner.thread).current.plan?.scene,plan.scene);
+ assert.equal(vault.direction("a","else").current.plan,null);
+ assert.equal(vault.direction("b",owner.thread).current.plan,null);
+ await assert.rejects(make({brief:{...plan,stage:"final",decision:"qual versão?"}}));
+ await rpc({...save,source:id,scopeOfChoice:"project"});
+ assert.equal(vault.direction("a","else").project?.source,id);
+ await review(id,"hold");
+ assert.equal(vault.direction("a","else").project?.plan,null);
+ assert.equal(vault.direction("a",owner.thread).current.plan,null);
+ assert.equal(vault.direction("a",owner.thread).current.revision,1);
+});
+
+test("direção · a imagem remota volta a exigir um pedido após desligar e ligar",async t=>{
+ const {rpc,make}=project(t);
+ const request={engine:"openai",remoteModel:creationRequest.shape.remoteModel.unwrap().options[0]!,format:"1024x1024",quality:"low"};
+ await rpc({action:"prefer",task:"create",model:request.remoteModel});
+ const job=(await make(request)).job!;
+ const {revision}=await rpc({action:"outbound",id:job}) as {revision:string};
+ await rpc({action:"prefer",task:"create",model:null});
+ await assert.rejects(rpc({action:"outbound",id:job}));
+ await rpc({action:"prefer",task:"create",model:request.remoteModel});
+ await assert.rejects(rpc({action:"begin-send",id:job,revision}));
+});
+
+test("direção · validar papéis, operação, intervalo e decisão pendente",()=>{
+ const clip=randomUUID(),audio=randomUUID();
+ const plan={engine:"finish",title:"Marcação",inputs:{clip,audio},region:[[.1,.1,.25,.25]],frames:72,finish:{operation:"timing",event:"last"}};
+ const submit=(r:object)=>normalize(creationRequest.parse({...plan,...r}));
+ assert.equal(submit({}).finish?.event,"last");
+ for(const r of [
+  {region:[]}, {inputs:{clip}}, {start:2159},
+  {finish:{operation:"trajectory",points:[[0,0],[1,1]]}},
+  {brief:{...example,decision:"Confirmar?",stage:"final"}},
+  {brief:{...example,controls:[{...example.controls[0],input:"guide"}]}},
+  {brief:{...example,controls:[{...example.controls[0],interval:[9,8]}]}},
+ ])assert.throws(()=>submit(r));
 });

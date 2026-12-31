@@ -30,12 +30,13 @@ import {
   videoOperations,
   id as artifactId,
   creationRequest,
-  creationControls,
+  imageVariants,creationControls,
   type CreationRequest,
   type CreationTool,
   type CreationPort,
   type EngineKey,
 } from "../../contracts/src/creation";
+import { effects,directionGuide,brief } from "../../contracts/src/direction";
 import { CreationExecutor, isSequence, normalize } from "./creation-executor";
 import type { Store } from "./store";
 
@@ -79,9 +80,18 @@ type Item = Owner & {
   source?: string;
   restricted?: boolean;
   revisionId?: string;
+  evidence?: {
+    joins?: {frame:number; before:number; delta:number; after:number}[];
+    changed?:number[];
+    events?:number[];
+    protected?:boolean;
+    audioPreserved?:boolean;
+  };
   metadata?: Record<string, unknown>;
 };
 type Job = Owner & {
+  evidence?:Item["evidence"];
+  policyVersion?:number;
   id: string;
   op: string;
   request: CreationRequest;
@@ -185,6 +195,8 @@ function publicItem(item: Item) {
     job,
     shared,
     metadata,
+    ...(!item.restricted && !["hold","discarded"].includes(item.state) ? {evidence:item.evidence} : {}),
+    ...(item.request?.brief && !item.restricted && !["hold","discarded"].includes(item.state)?{brief:item.request.brief}:{}),
   };
 }
 export class CreationVault {
@@ -211,6 +223,8 @@ export class CreationVault {
       CREATE INDEX IF NOT EXISTS artifact_scope ON creation_items(scope);
       CREATE TABLE IF NOT EXISTS creation_jobs(id TEXT PRIMARY KEY,scope TEXT NOT NULL,op TEXT NOT NULL,data TEXT NOT NULL,UNIQUE(scope,op));
       CREATE TABLE IF NOT EXISTS creation_picks(scope TEXT,thread TEXT,id TEXT,data TEXT NOT NULL,PRIMARY KEY(scope,thread,id));
+      CREATE TABLE IF NOT EXISTS creation_preferences(scope TEXT,task TEXT,model TEXT,version INTEGER,PRIMARY KEY(scope,task));
+      CREATE TABLE IF NOT EXISTS creation_direction(scope TEXT,thread TEXT,data TEXT NOT NULL,PRIMARY KEY(scope,thread));
       CREATE TABLE IF NOT EXISTS creation_grants(scope TEXT,run TEXT,id TEXT,data TEXT NOT NULL,PRIMARY KEY(scope,run,id));`);
   }
   recover() {
@@ -459,13 +473,14 @@ export class CreationVault {
       if (!id) continue;
       const i = this.item(scope, id),
         grant = grants.find((g) => g.id === id);
-      const expected = ["base", "endFrame", "keyframe", "style", "view1", "view2"].includes(role)
+      const expected = ["base", "endFrame", "keyframe", "style", "view1", "view2"].includes(role) || (role==="replacement"&&r.engine==="finish"&&i.kind==="image")
         ? "image"
         : ["clip", "guide", "replacement"].includes(role)
           ? "video"
           : "audio";
       if (i.engine === "import" && ["audio", "video"].includes(i.kind))
         check(grant, "Indique este arquivo para o pedido atual.");
+      if(r.engine==="finish") check(!i.restricted && !["slice","depth"].includes(i.engine),"Use material integral autorizado para acabamento.");
       if (role === "guide" && i.kind === "image")
         throw Error("guide exige vídeo de controle do perfil depth. Para duas imagens use ltx com base e endFrame, sem guide.");
       check(i.kind === expected, "Tipo incorreto para " + role);
@@ -479,9 +494,16 @@ export class CreationVault {
         );
       if (role === "guide") {
         check(
-          i.engine === "depth" && i.name === "guide.mp4" && i.request?.width === r.width && i.request?.height === r.height,
+          ((i.engine === "depth" && i.name==="guide.mp4") ||
+           (i.engine==="finish" && i.request?.finish?.operation==="trajectory" && i.name==="take.mp4" && (r.frames%8===1 || r.frames%8===0 && r.frames===i.request.frames))) &&
+          i.request?.width===r.width && i.request?.height===r.height && i.request?.frames===r.frames,
           "Use um guia autorizado na resolução exata da tomada.",
         );
+      }
+      if(role==="guide"&&i.engine==="finish"){
+        const source=this.item(scope,i.request!.inputs.clip!);
+        check(source.state==="accepted"&&!source.restricted&&source.engine!=="import"&&r.cameraSource==="fixed",
+          "Para uma trajetória use uma base de tempo local aceita e câmera fixa.");
       }
       if (r.engine === "camera" && role === "clip")
         check(
@@ -574,6 +596,52 @@ export class CreationVault {
     return paths;
   }
 
+  // Do not echo prompts, file locations or IDs of granted references in reusable settings.
+  private recipe(scope:string,id:string){
+    const source=this.item(scope,id); const r=source.request;
+    if(!r)return {};
+    return {
+      profile:source.revisionId,seed:r.seed,width:r.width,height:r.height,steps:r.steps,
+      frames:engines[r.engine][1]==="video"?r.frames:undefined,
+      controlStrength:r.controlStrength,adapterScale:r.adapterScale,
+      cameraSource:r.cameraSource,finish:r.finish,region:r.region
+    };
+  }
+  private preference(scope:string,task:string){
+    const row=this.db.prepare("SELECT model,version FROM creation_preferences WHERE scope=? AND task=?").get(scope,task);
+    return row as {model:string|null;version:number}|undefined;
+  }
+  private external(scope:string,r:CreationRequest){
+    const task=r.inputs.base?"edit":"create";
+    const policy=this.preference(scope,task);
+    check(policy?.model && policy.model===r.remoteModel, "Ative o modelo escolhido para esta tarefa em Artefatos · Geradores.");
+    return policy.version;
+  }
+  direction(scope:string,thread:string){
+    type Choice={links?:Record<string,string>,revision:number,plan:import("zod").infer<typeof brief>|null,source?:string,scopeOfChoice:string};
+    const read=(key:string)=>{
+      const row=this.db.prepare("SELECT data FROM creation_direction WHERE scope=? AND thread=?").get(scope,key);
+      if (!row) return;
+      const d=decode<Choice>(row);
+      if(!d.source||!d.plan)return d;
+      // Recheck the version and its linked inputs on every read (hold and discard take effect immediately).
+      const hidden:Choice={revision:d.revision,plan:null,scopeOfChoice:d.scopeOfChoice};
+      try{
+        const origin=this.item(scope,d.source);
+        if(origin.restricted || origin.state!=="accepted") return hidden;
+        const links:Record<string,string>={};
+        for(const control of d.plan.controls)if(control.input){
+          const id=origin.request?.inputs[control.input];
+          if(!id)return hidden;
+          const item=this.item(scope,id);
+          if(item.state!=="accepted" || item.restricted)return hidden;
+          links[control.input]=id;
+        }
+        return {...d,links};
+      }catch{return hidden}
+    };
+    return {current:read("thread:"+thread)??{revision:0,plan:null,scopeOfChoice:"scene",links:undefined},project:read("*")??null};
+  }
   async invoke(
     scope: string,
     owner: Owner,
@@ -584,8 +652,24 @@ export class CreationVault {
   ): ReturnType<CreationPort["invoke"]> {
     signal.throwIfAborted();
     if (op === "creation_catalog") {
-      const { engine } = creationTools.creation_catalog.parse(input);
-      const profiles = this.executor.catalog(engine);
+      const { engine, effects:goals } = creationTools.creation_catalog.parse(input);
+      const priority={create:this.preference(scope,"create")?.model??"local",edit:this.preference(scope,"edit")?.model??"local"};
+      const enabled=[...new Set(Object.values(priority).filter(m=>m!=="local"))];
+      let profiles = this.executor.catalog(engine).filter(p=>p.key!=="openai"||enabled.length).map(p=>p.key==="openai"?{...p,guideVariants:p.guideVariants.filter(m=>enabled.includes(m))}:p);
+      const requested=goals??[];
+      const routes=requested.map(goal=>{
+        const [label,...known]=effects[goal];
+        const candidates=known.map(key=>({key,ready:profiles.some(p=>p.key===key&&p.ready)}));
+        return {goal,label,candidates,review:"unverified"};
+      });
+      if(!engine && goals?.length){
+        const desired=new Set<string>(goals.flatMap(effect=>effects[effect].slice(1)));
+        if(goals.includes("still")||goals.includes("appearance"))desired.add("openai");
+        profiles=profiles.filter(p=>desired.has(p.key));
+      }
+      const structural=requested.some(k=>["motion","trajectory"].includes(k));
+      const staged=structural && requested.some(k=>["arrival","moment"].includes(k))
+        ? "Preview a guided pass then use its selected exit still for an anchored LTX pass. Mark the handoff. Guide cannot constrain the final pass. Wait for review." : undefined;
       const optional = unavailableServices;
       if (engine) {
         const operations = videoOperations[engine];
@@ -603,6 +687,27 @@ export class CreationVault {
       return {
         ok: true,
         detail: JSON.stringify({
+          directionGuide,priority,direction:this.direction(scope,owner.thread),routes,staged,
+          effects:Object.keys(effects),
+          boundaries:{unavailable:Object.entries(effects).filter(([,v])=>v.length===1).map(([k])=>k),
+            timing:"use finish for exact frame events, a2v for expressive influence",
+            guide:"With arrival or moment preview two passes. A guide cannot constrain the anchored pass. Show the seam and wait.",
+            finish:"24 fps full authorized SDR clip. Inspect review.json; verifyProtectedPixels is technical, not artistic.",
+            reuse:"Only accepted project recipes. Do not transfer source grants. Compare identical seeds and vary one control."},
+          inputCompatibility:{
+            still:"Edit a still with base and style if supported. For different roles, use qwen/flux base and style. The second image can guide colors, not exact pixels.",
+            transition:"For two stills with an ongoing change choose LTX, inputs.base and endFrame. Use a short study to assess movement.",
+            cut:"For a cut between two stills choose camera with inputs.base, endFrame and cutAt (second shot start), strength:0. compose requires two actual videos: inputs.clip and replacement. Never substitute an image UUID for clip.",
+            roles:"controls.input must be supplied to this call in inputs. Other design intent can omit input. If a profile rejects an input, re-read its required and optional roles and revise the routing."
+          },
+          combinations:{
+            structural:["slice.clip → depth.clip → ltx.guide + base","inspect movement and exit before adding an anchor"],
+            trajectory:["finish.trajectory → visual motion study","silent generated guide signal; no automatic object lock"],
+            palette:["finish.palette style + clip","match average chroma; no arrival constraint"],
+            timing:["finish.timing clip + audio + region","event:last or all, 24 fps. Markers are not mixed; use mix for a separate track."],
+            delivery:["finish.delivery clip → SDR at width × height; pad instead of cropping; keep master"],
+          },
+          stagedOperation:staged?"ltx + base, guide, endFrame, handoffAt and handoffPrompts; guide covers [0,handoffAt], anchors cover [handoffAt,frames). Preview only.":undefined,
           videoDirection,
           available: summary.filter((p) => p.ready),
           optional: summary.filter((p) => !p.ready),
@@ -629,12 +734,26 @@ export class CreationVault {
             pinned: i.pinned,
             observed: i.observed,
             ...geometry(i),
+            ...(i.state==="accepted"&&!i.restricted&&i.brief?{recipe:{
+              summary:i.brief.summary,controls:i.brief.controls,
+              ...this.recipe(scope,i.id)
+            }}:{}),
             inputs: i.inputs,
           })),
         ),
       };
     }
-    const req = normalize(creationRequest.parse(input));
+    const parsed=creationRequest.parse(input);
+    if(!parsed.brief && (engines[parsed.engine][1]==="image"||engines[parsed.engine][1]==="video") && parsed.prompt.trim()){
+      // Old clients can submit a plain proposal. Do not infer reference roles or approval.
+      parsed.brief=brief.parse({summary:parsed.title,stage:"preview",recommendation:parsed.title,
+        controls:[{effect:engines[parsed.engine][1]==="image"?"still":"action",intent:parsed.prompt.trim().slice(0,280),rule:"guide"}],
+        review:["Conferir a prévia com o autor. Direção parcial, sem detalhamento por papel."]});
+    }
+    const req = normalize(parsed);
+    const choice=this.direction(scope,owner.thread);
+    if(req.brief && !req.brief.shot && choice.current.scopeOfChoice==="shot" &&
+       choice.current.plan?.scene===req.brief.scene && choice.current.plan.shot)req.brief.shot=choice.current.plan.shot;
     const job = this.start(scope, owner, req, sha(JSON.stringify([owner.run, call])));
     if (job.status === "setup" || job.status === "approval" || job.status === "sending") {
       return {
@@ -654,6 +773,10 @@ export class CreationVault {
           job: job.id,
           state: job.status,
           detail: job.detail,
+          ...(job.status==="complete"&&req.cutAt?{cutAt:req.cutAt,finalVideoId:job.items.at(-1),fps:24,frames:req.frames}:{}),
+          ...(job.status==="complete"&&req.handoffAt?{seam:req.handoffAt,finalVideoId:job.items.at(-1),fps:24,frames:req.frames}:{}),
+          ...(job.status==="complete"&&job.evidence?{evidence:job.evidence}:{}),
+          ...(job.status === "complete" && (req.brief||req.finish)?{review:{technical:"files-validated",artistic:"pending",checks:req.brief?.review,finalItemId:job.items.at(-1)}}:{}),
           ...(job.status === "complete" && (req.engine === "a2v" || req.nativeAudio)
             ? { finalVideoId: job.items.at(-1), fps: 24, frames: req.frames }
             : {}),
@@ -706,6 +829,21 @@ export class CreationVault {
       );
       return job;
     }
+    if (!install && request.brief) {
+      const {current,project}=this.direction(scope,owner.thread);
+      const b=request.brief;
+      const local = current.plan?.scene===b.scene && (current.scopeOfChoice!=="shot" || current.plan.shot===b.shot);
+      const active = local ? current : project;
+      if(active?.plan && b.stage==="final"){
+        check(!active.plan.decision && !active.plan.uncertainty && !active.plan.concession,
+          "A direção guarda uma escolha pendente. Revise os controles com o autor antes de finalizar.");
+        for(const saved of active.plan.controls.filter(c=>c.rule==="preserve")){
+          check(b.controls.some(c=>c.effect===saved.effect && c.intent===saved.intent && c.rule==="preserve" && JSON.stringify(saved.interval)===JSON.stringify(c.interval) &&
+            (!saved.input || (c.input===saved.input && active.links?.[saved.input]===request.inputs[c.input]))),
+            "Reveja a direção salva. Falta conservar: "+saved.intent);
+        }
+      }
+    }
     const profile = this.executor.catalog(request.engine)[0]!;
     check(
       request.engine !== "openai" || !install,
@@ -739,6 +877,7 @@ export class CreationVault {
         " MB de pesos. O pedido ficará salvo.";
     }
     if (request.engine === "openai") {
+      job.policyVersion=this.external(scope,request);
       job.status = "approval";
       job.detail = "Aguardando sua revisão em Artefatos · Geradores. Nenhum envio realizado.";
     }
@@ -844,6 +983,53 @@ export class CreationVault {
           } else progress("Conferindo resultados recuperados");
           signal.throwIfAborted();
           const outputs = labels.parse(JSON.parse(readFileSync(join(stage, "complete.json"), "utf8")));
+          if(j.request.cutAt){
+            check(outputs.at(-1)?.file==="take.mp4" && outputs.some(v=>v.file==="cut.json"),"Falta o registro do corte.");
+          }
+          if(j.request.handoffAt || isSequence(j.request)){
+            const path=j.request.handoffAt?"handoff.json":"sequence.json";
+            const receipt=outputs.find(o=>o.file===path);
+            check(receipt,"Falta o registro da montagem.");
+            check(lstatSync(join(stage,path)).isFile(),"Registro de montagem inválido.");
+            const content=readFileSync(join(stage,path));
+            check(sha(content)===receipt.digest,"Registro da montagem divergente.");
+            const report=JSON.parse(content.toString("utf8"));
+            if (j.request.handoffAt) {
+              const guide = j.request.inputs.guide;
+              check(guide && report.sourceGuide === this.item(scope, guide).hash,
+                "A emenda não corresponde ao guia autorizado.");
+              check(outputs.find(o => o.file === "control.mp4")?.digest === report.passes[0].inference.guide,
+                "O sinal da primeira passagem diverge do guia registrado.");
+            }
+            // Completed jobs staged by a previous engine can lack measurements.
+            if(report.continuity){
+              check((j.request.handoffAt?report.final:report.output)===outputs.at(-1)?.digest && report.frames===j.request.frames,
+                "A montagem não corresponde ao registro.");
+              const joins=z.array(z.object({frame:z.number().int().positive(),before:z.number().nonnegative(),after:z.number().nonnegative(),delta:z.number().nonnegative()})).min(1).max(17).parse(report.continuity.joins);
+              check(joins.length===(j.request.handoffAt?1:Math.ceil(j.request.frames/120)-1) &&
+                joins.every((x,n)=>x.frame===(j.request.handoffAt?j.request.handoffAt+1:report.parts[n+1].start)),
+                  "Confira os pontos de montagem.");
+              j.evidence={joins};
+            }
+          }
+          if(j.request.handoffAt){
+            check(outputs.at(-1)?.file==="take.mp4" && outputs.some(v=>v.file==="handoff.json")&&outputs.some(v=>v.file==="exit.png"),"Falta a emenda.");
+          }
+          if(j.engine==="finish"){
+            check(outputs.map(x=>x.file).join(",")==="review.json,take.mp4","Relatório de conferência ou vídeo ausente.");
+            const file=join(stage,"review.json");
+            check(lstatSync(file).isFile(),"Registro de acabamento inválido.");
+            const content=readFileSync(file);
+            check(sha(content)===outputs[0]!.digest,"Registro de acabamento divergente.");
+            const report=JSON.parse(content.toString("utf8"));
+            j.evidence={
+              changed:z.array(z.number().int().nonnegative()).max(2160).optional().parse(report.changed),
+              events:z.array(z.number().int().nonnegative()).max(2160).optional().parse(report.events),
+              protected:report.verifiedProtectedPixels===true,
+              audioPreserved:!!report.audio
+            };
+            check(report.sha256===outputs[1]!.digest && report.operation===j.request.finish?.operation,"Relatório divergente.");
+          }
           if (j.engine === "a2v" || j.request.nativeAudio)
             check(
               outputs.at(-1)?.file === "scene.mp4" && outputs.some((o) => o.file === "take.mp4") &&
@@ -872,13 +1058,15 @@ export class CreationVault {
                 j,
                 {
                   title: j.request.title,
-                  restricted: ["slice", "depth"].includes(j.engine),
+                  restricted: ["slice", "depth"].includes(j.engine) ||
+                    (!!j.request.handoffAt && result.file === "control.mp4"),
                   stage: result.title,
                   name: result.file,
                   engine: j.engine,
                   job: j.id,
                   revisionId: j.revisionId,
                   tags: j.request.tags,
+                  ...(result.file==="take.mp4" && j.evidence?{evidence:j.evidence}:{}),
                   request: j.request,
                   inputs: Object.values(j.request.inputs) as string[],
                 },
@@ -941,6 +1129,40 @@ export class CreationVault {
   }
   async dispatch(scope: string, c: Command, read: () => Buffer | undefined = () => undefined, home?: string) {
     switch (c.action) {
+      case "preferences":
+        return {models:imageVariants.options,create:this.preference(scope,"create")?.model??null,edit:this.preference(scope,"edit")?.model??null};
+      case "prefer":
+        this.db.prepare("INSERT INTO creation_preferences VALUES(?,?,?,1) ON CONFLICT(scope,task) DO UPDATE SET model=excluded.model,version=version+1").run(scope,c.task,c.model);
+        return true;
+      case "read-direction":return this.direction(scope,c.thread);
+      case "direct":return this.db.transaction(()=>{
+        const project=c.scopeOfChoice==="project";
+        check(!c.source||c.plan,"Retire o vínculo ao limpar a direção.");
+        const d=this.direction(scope,c.thread);
+        const version=(project?d.project:d.current)?.revision??0;
+        check(c.expected===version,"A direção mudou. Reabra os controles.");
+        if(c.source){
+          check(c.plan,"Direção ausente.");
+          const i=this.item(scope,c.source);
+          check(i.state==="accepted"&&!i.restricted,"Aceite a referência antes de reutilizar.");
+        }
+        if(c.plan?.controls.some(control=>control.input))check(c.source,"Aceite e selecione a origem dos papéis antes de reutilizar.");
+        check(c.scopeOfChoice!=="shot"||c.plan?.shot||!c.plan,"Escolha o plano.");
+        if(c.plan?.stage==="final" && (c.plan.decision||c.plan.uncertainty||c.plan.concession))throw Error("Valide a escolha antes de finalizar.");
+        if(c.plan?.controls.some(x=>x.input)){
+          check(c.source,"Escolha a versão de origem.");
+          const origin=this.item(scope,c.source);
+          for(const x of c.plan.controls)if(x.input){
+            const input=origin.request?.inputs[x.input];
+            check(input,"Papel sem vínculo na versão de origem.");
+            const item=this.item(scope,input);
+            check(item.state==="accepted"&&!item.restricted,"A referência precisa estar aceita e liberada.");
+          }
+        }
+        const value={revision:version+1,plan:c.plan,scopeOfChoice:c.scopeOfChoice,source:c.source};
+        this.db.prepare("INSERT OR REPLACE INTO creation_direction VALUES(?,?,?)").run(scope,project?"*":"thread:"+c.thread,JSON.stringify(value));
+        return value;
+      })();
       case "list": {
         const page = this.query(scope, c.filter);
         for (const item of page.items)
@@ -1085,6 +1307,7 @@ export class CreationVault {
       case "begin-send": {
         const j = this.getJob(scope, c.id);
         check(j.engine === "openai" && j.status === "approval", "Envio encerrado ou em andamento.");
+        check(this.external(scope,j.request)===j.policyVersion,"Preferência alterada. Prepare um novo pedido.");
         this.checkInputs(scope, j);
         const refs = Object.values(j.request.inputs).map((id) => {
           const i = this.item(scope, id!);
