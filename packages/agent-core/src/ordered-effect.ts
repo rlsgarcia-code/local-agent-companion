@@ -80,27 +80,119 @@ export function orderedPrerequisites(snapshot: OrderedSnapshot, requested: reado
     unknown:snapshot.ids.length - snapshot.index - available - unavailable.length};
 }
 
-type OrderedTransition =
+// Bind a prerequisite read to a single inactive revision. This cannot
+// advance the sequence or turn availability into a completion receipt.
+export async function inspectStoppedOrder(
+  current: OrderedSnapshot, initial: OrderedSnapshot,
+  read: (ids?: string[]) => Promise<unknown>, valid: (id: string) => boolean, signal: AbortSignal,
+) {
+  const progress = orderedProgress(current, initial);
+  if (!progress?.sameSequence || progress.active || initial.completedCount !== 0 ||
+      !initial.playing || initial.index !== 0 || !progress.total || progress.completed === progress.total) return;
+  const ids = [...new Set(current.ids.slice(current.index))].slice(0,100);
+  signal.throwIfAborted();
+  const rows = await read(ids);
+  signal.throwIfAborted();
+  const prerequisites = orderedPrerequisites(current,ids,rows);
+  if (!prerequisites) return;
+  const after = orderedSnapshot(await read(),valid);
+  signal.throwIfAborted();
+  if (!after || after.revision !== current.revision || after.playing || after.index !== current.index ||
+      after.completedCount !== current.completedCount || after.ids.length !== current.ids.length ||
+      !after.ids.every((id,i)=>id === current.ids[i])) return;
+  return prerequisites;
+}
+
+export type OrderedTransition =
   | { kind: "append"; additions: readonly string[] }
   | { kind: "replace"; targets: readonly string[]; active: boolean }
   | { kind: "continue" | "advance"; active: boolean };
+
+function sameOrder(previous: OrderedSnapshot, after: OrderedSnapshot, transition: OrderedTransition) {
+  let targets: readonly string[] = previous.ids;
+  if (transition.kind === "replace") {
+    if (!transition.targets.length) return false;
+    targets = transition.targets;
+  } else if (transition.kind === "append") {
+    if (!transition.additions.length) return false;
+    targets = previous.ids.concat(transition.additions);
+  }
+  return targets.length === after.ids.length && targets.every((id,i) => after.ids[i] === id);
+}
 
 export function confirmsOrderedTransition(
   previous: OrderedSnapshot | undefined, expected: number | undefined,
   after: OrderedSnapshot | undefined, transition: OrderedTransition,
 ): boolean {
   if (!previous || previous.revision !== expected || !after) return false;
-  let targets: readonly string[] = previous.ids;
-  let index = previous.index;
-  if (transition.kind === "replace") {
-    if (!transition.targets.length) return false;
-    targets = transition.targets;
-    index = 0;
-  } else if (transition.kind === "append") {
-    if (!transition.additions.length) return false;
-    targets = previous.ids.concat(transition.additions);
-  } else if (transition.kind === "advance") index++;
+  const index = transition.kind === "replace" ? 0 : previous.index + Number(transition.kind === "advance");
   const playing = transition.kind === "append" ? previous.playing : transition.active;
   return after.playing === playing && after.index === index &&
-    confirmsOrderedChange(expected, targets, after.revision, after.ids);
+    confirmsOrderedChange(expected, undefined, after.revision, after.ids) &&
+    sameOrder(previous, after, transition);
+}
+
+// A failed acknowledgement can follow an externally visible effect. A fresh
+// read describes the destination, but can never be credited as our write.
+// The observer receives no effect function and cannot redispatch a change.
+export async function inspectUnconfirmedChange(
+  before: OrderedSnapshot | undefined,
+  read: () => Promise<unknown>,
+  valid: (id: string) => boolean,
+  signal: AbortSignal,
+  intended?: OrderedTransition,
+) {
+  signal.throwIfAborted();
+  if (!before) return;
+  const snapshot = orderedSnapshot(await read(), valid);
+  signal.throwIfAborted();
+  if (!snapshot || snapshot.revision < before.revision) return;
+  const progress = orderedProgress(snapshot, before)!;
+  return {
+    // Compare the complete intended order, including repeated occurrences.
+    // A read can match the order even after a subsequent command. It never
+    // establishes who initiated the change, nor that the work completed.
+    ...(intended && { sameOrder: sameOrder(before, snapshot, intended) }),
+    sameVersion: progress.revision === before.revision,
+    active: progress.active,
+    total: progress.total,
+    position: progress.position,
+  };
+}
+
+// Invocation-local optimistic concurrency. A revision alone cannot distinguish
+// two independent reads of the same state, especially before a write settles.
+// Consume the observation before dispatch and never restore it on failure.
+export class EffectObservation<T extends { revision: number }> {
+  private generation = 0;
+  private writing = false;
+  private committedRevision = -1;
+  private observed?: T;
+
+  current() { return this.observed; }
+
+  startRead() {
+    if (this.writing) return;
+    const ticket = ++this.generation;
+    return (state: T | undefined) => {
+      if (ticket !== this.generation || this.writing) return false;
+      this.generation++;
+      this.observed = state && state.revision >= this.committedRevision ? state : undefined;
+      return this.observed !== undefined;
+    };
+  }
+
+  dispatch(prior: T | undefined, expected: number | undefined) {
+    if (!prior || this.writing || this.observed !== prior || prior.revision !== expected) return;
+    this.observed = undefined;
+    this.writing = true;
+    this.generation++;
+    let pending = true;
+    return (confirmed?: T) => {
+      if (!pending) return;
+      pending = false;
+      if (confirmed) this.committedRevision = Math.max(this.committedRevision, confirmed.revision);
+      this.writing = false;
+    };
+  }
 }

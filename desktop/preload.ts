@@ -24,6 +24,7 @@ const api = {
   onMediaPermissions:(fn:(data:unknown)=>void)=>{ipcRenderer.on("home:permissions",(_,data)=>fn(data))},
   onHomeTransfer:(fn:(active:boolean)=>void)=>{ipcRenderer.on("home:transfer",(_,active)=>fn(active))},
   onHomeProgress:(fn:(text:string)=>void)=>{ipcRenderer.on("home:progress",(_,text)=>fn(text))},
+  onHomeControlCancelled:(fn:(id:string)=>void)=>{ipcRenderer.on("home:control-cancelled",(_,id)=>fn(id))},
   onHomeControl:(fn:(id:string,q:unknown)=>void)=>{ipcRenderer.on("home:control",(_,id,q)=>fn(id,q))},
   openGameStudio:():Promise<void>=>ipcRenderer.invoke("companion:game-studio-open"),
   snapshot: (): Promise<DesktopSnapshot> => ipcRenderer.invoke("companion:snapshot"),

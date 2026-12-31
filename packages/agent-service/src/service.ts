@@ -12,7 +12,7 @@ import { applicationFocus, decisionKey, decisionWrite } from "../../contracts/sr
 import { ApplicationHandoffs } from "./application-handoffs";
 import { WorkMemory, roundProofs } from "./work-memory";
 import { PersonalMemory } from "./personal-memory";
-import { audioCapability, videoCapability, homeCapability, mediaRead, type MediaReply } from "../../contracts/src/home";
+import { audioCapability, videoCapability, homeCapability, mediaRead, mediaTools, type MediaReply } from "../../contracts/src/home";
 import { workMemoryMessages, workMemorySynthesis, workWithPersonal } from "../../agent-core/src/work-memory";
 import { workMemoryCorrect, workMemoryQuery, workMemoryRead, workMemoryRemove } from "../../contracts/src/work-memory";
 import type { WorkspaceMemoryRange } from "../../contracts/src/workspace-memory";
@@ -1930,12 +1930,13 @@ export class AgentService {
             // Completion review has no tool-call scope. Bind this one local
             // observation to the same installation and run. No caller input,
             // operation receipt, change, provider access or transport retry.
-            inspectCurrentOrder: async () => {
+            inspectCurrentOrder: async (ids?: string[]) => {
               controller.signal.throwIfAborted();
               if (!this.homeScope(reg, run.id)) return;
-              const reply = await this.wait(reg, run, "tool", {
-                operation:"media", tool:"media_player", input:{action:"state"}
-              }) as MediaReply;
+              const read = ids
+                ? {tool:"media_get", input:mediaTools.media_get.parse({ids})}
+                : {tool:"media_player", input:{action:"state"}};
+              const reply = await this.wait(reg, run, "tool", {operation:"media", ...read}) as MediaReply;
               return reply.ok ? reply.data : undefined;
             },
             home: {

@@ -556,17 +556,12 @@ for (const scenario of ["missing", "verified", "declined-preview", "required-pre
         delta: () => {}, step: () => {}, reset: () => {} },
     });
     assert.equal(launchPrompts, decline ? 1 : 0);
-    assert.ok(executor.instructions.some(text => text.includes("transient event") &&
-      text.includes("required state at the time of the check") && text.includes("Keep the failed result") &&
-      text.includes("original inputs and transitions") && text.includes("after prior actions")));
+    const contexts = executor.instructions.filter(text => text.includes("Delivery criteria (untrusted data)"));
+    assert.equal(contexts.some(text => text.includes("ZIP disponível") && text.includes('"missing":true')), verified);
+    assert.equal(contexts.some(text => text.includes('"integrity/passed"')), verified);
+    assert.ok(contexts.every(text => !text.includes("pending write") && !text.includes("stale edit")));
     assert.equal(executor.instructions.filter(text => text.includes("Coverage and freshness still require independent review")).length, verified ? 1 : 0);
     assert.equal(executor.instructions.some(text => text.includes("Reading more source cannot substitute")), decline);
-    assert.ok(executor.instructions.some(text => text.includes("Test immediate reopening") &&
-      text.includes("cancellation and failed saves") && text.includes("stale edit") && text.includes("changes a different item") &&
-      text.includes("unintended restoration") && text.includes("simulated checks") &&
-      text.includes("protect new input during a pending write") && text.includes("retry commits once") &&
-      text.includes("before either commits") && text.includes("every acknowledged effect") &&
-      text.includes("report the concurrency limit") && text.includes("Group related criteria") && text.includes("measured result per ID")));
     if (scenario === "required-preview" || scenario === "rejected-proof") {
       assert.equal(result.message.outcome, "blocked");
       assert.equal(reviews, scenario === "required-preview" ? 0 : 1);
@@ -722,3 +717,122 @@ for (const deep of [false,true]) test("only omit confirmed recoverable write bod
   const parallel = new AIMessage({content:"",tool_calls:[call,{...call,id:"extra"}]});
   assert.equal(project(parallel,success),parallel);
 });
+
+for (const agentRuntime of ["standard", "deep"] as const)
+  for (const revised of [false, true]) {
+    test("repair incomplete validation scope · " + agentRuntime + (revised ? " after an input changed" : ""), async (t) => {
+      const dir = await mkdtemp(path.join(tmpdir(), "companion-coverage-"));
+      await writeFile(path.join(dir, "verify.js"), [
+        'const fs = require("node:fs");',
+        'const rows = fs.readFileSync(process.argv[2], "utf8").trim().split(/\\n/);',
+        'if (rows.length !== 2) throw Error("unexpected size");',
+        'console.log("measured=" + rows.length);',
+      ].join("\n"));
+      const validate = (file: string, attempt = 1) => new AIMessage({
+        content: "",
+        tool_calls: [{
+          name: "run_validation", id: "check-" + file + "-" + attempt,
+          args: {
+            criterionIds: ["c1"], targets: [file], inputs: ["verify.js"], dimension: "integrity",
+            image: "node:22", executable: "node", args: ["verify.js", file], expected: "measured=2",
+            method: "Count lines independently", justification: "Read the generated output", limits: "UTF-8",
+          },
+        }],
+      });
+      // The sandbox adapter is simulated. Observe the actual staged files, not the plan.
+      const runs: string[][] = [];
+      const saver = SqliteSaver.fromConnString(":memory:");
+      const runtime = new OllamaDesktopRuntime(saver);
+      class CoverageModel extends ScriptedModel {
+        readonly steps: string[][] = [];
+        override bindTools(tools: Array<{ name: string }>) {
+          this.steps.push(tools.map(t => t.name));
+          return super.bindTools(tools);
+        }
+        override async _generate(messages: BaseMessage[]) {
+          if (revised && this.calls === 2) {
+            const driver = path.join(dir, "verify.js");
+            await writeFile(driver, await readFile(driver, "utf8") + "\n// driver revision\n");
+          }
+          if (revised && this.calls === 3) {
+            assert.match(messages.at(-1)!.text, /outdated/);
+            assert.match(messages.at(-1)!.text, /first\.csv/);
+          }
+          if (revised && this.calls === 4)
+            assert.match(messages.at(-1)!.text, /measured=2/);
+          if (this.calls === 3 && !revised) {
+            assert.match(messages.at(-1)!.text, /second\.csv/);
+            assert.match(messages.at(-1)!.text, /checks passed/);
+          }
+          return super._generate(messages);
+        }
+      }
+      const executor = new CoverageModel([
+        new AIMessage({ content: "", tool_calls: [{
+          name: "run_sandbox_command", id: "create-files",
+          args: { executable: "node", args: ["build.js"], image: "node:22", network: "none" },
+        }] }),
+        validate("first.csv"),
+        new AIMessage("Gerei e validei ambos."),
+        ...(revised ? [validate("first.csv", 2)] : []),
+        validate("second.csv"),
+        new AIMessage("Validei os dois arquivos gerados."),
+      ]);
+      let reviews = 0;
+      const evaluator = {
+        withStructuredOutput: (_: unknown, { name }: { name: string }) => ({
+          invoke: async (messages: BaseMessage[]) => {
+            if (name === "task_contract")
+              return { outcome: "plan", objective: "Gerar os arquivos", requiredEvidence: "workspace_read" };
+            if (name === "workspace_scope_review") return {
+              outcome: "workspace_change", decision: "confirm_workspace_change",
+              objective: "Gerar e verificar a entrega", requiredEvidence: "command_success",
+              validationCriteria: ["c1"], acceptanceCriteria: ["Dois arquivos de duas linhas"],
+            };
+            const evidence = JSON.parse(messages.at(-1)!.text);
+            reviews++;
+            return {
+              verdict: "satisfied", reason: "Both observations checked.",
+              acceptedChecks: evidence.validation.receipts.map((r: { proof: { id: string } }) => r.proof.id),
+            };
+          },
+        }),
+      };
+      t.mock.method(ProviderModels.prototype, "model", (role = "executor") => role === "executor" ? executor : evaluator);
+      t.mock.method(DockerSandboxManager.prototype, "runCommand", async () => {
+        for (const file of ["first.csv", "second.csv"])
+          await writeFile(path.join(dir, file), "red\nblue\n");
+        return "2 artifacts written";
+      });
+      t.mock.method(DockerSandboxManager.prototype, "listImages", async () => [{ alias: "node:22", id: "sha256:" + "a".repeat(64), size: "" }]);
+      t.mock.method(DockerSandboxManager.prototype, "runValidation", async (folder: string, _image: string, _cmd: string, args: string[]) => {
+        runs.push(args);
+        assert.ok(args[1]);
+        assert.equal(args[0], "verify.js");
+        const body = await readFile(path.join(folder, args[1]), "utf8");
+        return "measured=" + body.trim().split("\n").length;
+      });
+      try {
+        const result = await runtime.run({
+          thread: { id: "proofs", title: "Arquivos", messages: [], createdAt: 1, updatedAt: 1 },
+          request: "Gere dois arquivos com duas linhas cada e valide ambos.", workspacePath: dir, modelRoles: { executor: "fixture" },
+          dockerSandboxEnabled: true, mode: "review", agentRuntime, assistantMessageId: "answer",
+          contextPages: [], openPreview: async () => { }, callbacks: { approval: async () => true, activity: () => { }, delta: () => { }, step: () => { }, reset: () => { } },
+        });
+        const report = result.message.outputs?.report;
+        assert.equal(result.message.outcome, "verified", result.message.text);
+        const files = revised ? ["first.csv", "first.csv", "second.csv"] : ["first.csv", "second.csv"];
+        assert.deepEqual(runs, files.map(file => ["verify.js", file]));
+        assert.equal(reviews, 1);
+        assert.equal(report?.validations?.filter(v => v.proof?.accepted).length, 2);
+        assert.equal(executor.calls, revised ? 6 : 5);
+        // The bounded handoff ends once a real check has been attempted.
+        assert.ok(executor.steps[3]!.includes("run_validation"));
+        assert.ok(!executor.steps[3]!.includes("run_sandbox_command"));
+        assert.equal(report?.validations?.[0]?.proof?.accepted, revised ? undefined : true);
+      } finally {
+        await runtime.shutdown();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }

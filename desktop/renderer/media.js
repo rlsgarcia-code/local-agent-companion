@@ -466,8 +466,14 @@ export function libraryPanel(open, report, discuss) {
   });
   click("home-detach", () => request("detach"));
   click("mini-detach", () => request("detach"));
+  // A read can cross a later command with the same stored revision:
+  // persistence waits for the renderer's acknowledgement. Invalidate both
+  // pending reads and metadata lookups at dispatch, even for an empty result.
+  let observation = 0;
   async function sync() {
+    const ticket = ++observation;
     const q = await player("state");
+    if (ticket !== observation) return;
     const previous = queue;
     queue = q;
     const id = q.ids[q.index];
@@ -483,7 +489,7 @@ export function libraryPanel(open, report, discuss) {
       return;
     }
     const [item] = await tool("media_get", { ids: [id] });
-    if (queue !== q) return;
+    if (ticket !== observation || queue !== q) return;
     $("home-now").textContent =
       q.index + 1 + "/" + q.ids.length + " · " + (item?.title ?? "Mídia indisponível");
     $("mini-title").textContent = item?.title ?? "Fila";
@@ -501,27 +507,85 @@ export function libraryPanel(open, report, discuss) {
     video.hidden = item?.type !== "video";
     $("home-position").value = String(q.position);
   }
+  // Even a short operation can finish before its start receipt reaches
+  // storage. Keep the event tied to that occurrence until the write settles.
+  let committing;
+  window.companion.onHomeControlCancelled?.(id => {
+    const pending = committing;
+    if (!pending || pending.id !== id || !pending.q.playing) return;
+    // pause() also aborts a pending play(). Never seek or send another play
+    // while handling an expiration, even if the next command uses the same file.
+    committing = undefined;
+    pending.release(false);
+    video.pause();
+  });
   window.companion.onHomeControl?.(async (id, q) => {
+    ++observation;
+    const progress = () => {
+      if (committing === operation) void request("control-progress", { id }).catch(fail);
+    };
+    let release;
+    const done = new Promise(resolve => { release = resolve; });
+    const operation = { id, q, done, release };
+    committing = operation;
     let ok = false;
     try {
       const item = q.ids[q.index];
       if (q.playing) {
-        if (loadedId !== item || video.ended || video.error) {
+        // A previous command may have expired while this resource buffered.
+        // Reusing it will not emit loadedmetadata again. Report only preparation
+        // for this request. Playback still needs its own start and receipt.
+        if (loadedId !== item || video.ended || video.error || !video.src) {
           loadedId = item;
+          video.addEventListener("loadedmetadata", progress, { once: true });
           video.src = "companion-media://local/" + item;
+        } else if (video.readyState >= video.HAVE_METADATA) {
+          progress();
+        } else {
+          video.addEventListener("loadedmetadata", progress, { once: true });
         }
         video.currentTime = q.position;
         await video.play();
+        if (committing !== operation) return;
         ok = !video.paused;
+        // Metadata only confirms preparation. An observed start is a distinct
+        // milestone, still not permission to advance or credit completion.
+        if (ok) void request("control-progress", { id, phase: "started" }).catch(fail);
       } else {
         video.pause();
         if (loadedId === item) await saveTime();
         ok = video.paused;
       }
     } catch (e) {
+      // The host already settled a cancelled operation. A late rejection
+      // belongs to that operation, not to any subsequent command.
+      if (committing !== operation) return;
       fail(e);
+    } finally {
+      video.removeEventListener("loadedmetadata", progress);
     }
-    await request("control-result", { id, ok });
+    let confirmed = false;
+    let failure;
+    let owner;
+    try {
+      const acknowledged = await request("control-result", { id, ok });
+      confirmed = ok && acknowledged === true;
+    } catch (error) {
+      // A lost reply can follow a successful write. Check once without
+      // dispatching the effect again. onended still verifies the live revision.
+      failure = error;
+      if (ok && q.playing && committing === operation) {
+        confirmed = (await request("control-status", { id }).catch(() => false)) === true;
+      }
+    } finally {
+      // Compensate only the provisional effect that we still own. A newer
+      // command may have selected the very same resource.
+      owner = committing === operation;
+      if (owner) committing = undefined;
+      release(owner && confirmed);
+      if (owner && !confirmed && q.playing && loadedId === q.ids[q.index]) video.pause();
+    }
+    if (owner && !confirmed && failure) fail(failure);
   });
   video.ontimeupdate = () => {
     meter();
@@ -536,6 +600,22 @@ export function libraryPanel(open, report, discuss) {
   const stopped = (position = 0, ended = false) =>
     request("position", { id: loadedId, position, stopped: true, ended, revision: queue?.revision }).catch(fail);
   video.onended = async () => {
+    const pending = committing;
+    if (pending) {
+      const expected = pending.q;
+      if (!expected.playing || !await pending.done) return;
+      // Read back the committed version. Never promote a proposed queue or an
+      // unrelated replacement, including one with the same item at its head.
+      try {
+        const actual = await player("state");
+        if (committing || actual.revision !== expected.revision + 1 || actual.index !== expected.index ||
+            actual.ids[actual.index] !== expected.ids[expected.index] || !actual.playing) return;
+        queue = actual;
+      } catch (e) {
+        fail(e);
+        return;
+      }
+    }
     const finished = queue;
     if (!finished?.playing || loadedId !== finished.ids[finished.index] || !video.ended || video.error) return;
     if (finished.index + 1 < finished.ids.length) {

@@ -14,7 +14,8 @@ const digest = (input: unknown) => createHash("sha256").update(JSON.stringify(in
 const line = (max: number) => z.string().trim().min(1).max(max);
 export const validationPlan = z.object({
   criterionIds: z.array(line(8)).min(1).max(20),
-  dimension: z.enum(["integrity", "conformance", "behavior", "environment"]),
+  dimension: z.enum(["integrity", "conformance", "behavior", "environment"]).describe(
+    "Select the actual observation. Use behavior only for execution of the shipped code with measured effects. File presence, structure and content are static checks."),
   targets: z.array(line(4096)).min(1).max(32).describe("Delivered files/directories relative to the workspace, never the root"),
   inputs: z.array(line(4096)).max(32).describe("Test-only workspace files. For interpreted behavior checks write or locate the driver first, then include its path here and in args[0]. Keep it outside targets. [] only for direct checks."),
   image: line(256).describe("Exact alias from list_sandbox_images"),
@@ -44,7 +45,12 @@ function checkBehaviorDriver(plan: Plan) {
 }
 
 type Proof = NonNullable<Validation["proof"]>;
-export type Review = { status: Validation["status"]; detail: string; awaitingFirstCheck?: boolean; failedCheck?: boolean; receipts?: (Validation & { testSource?: string })[] };
+// Stable across retries, unlike call IDs. File contents may change during repair.
+export function observationKey(p: Proof) {
+  return digest([p.testHash, [...p.inputs].sort(), p.expected]);
+}
+
+export type Review = { status: Validation["status"]; detail: string; awaitingFirstCheck?: boolean; failedCheck?: boolean; missingObservation?: boolean; missingBehavior?: boolean; missingCoverage?: boolean; staleProof?: boolean; receipts?: (Validation & { testSource?: string })[] };
 export function criterionList(report: DesktopReport) {
   return (report.criteria.length ? report.criteria : [report.objective]).map((text, i) => ({ id: "c" + (i+1), text }));
 }
@@ -187,11 +193,44 @@ function sampleInputs(inputs: TestInput[], snapshotId: string, unseen: Map<strin
 
 export class ArtifactReview {
   private busy = false;
+  private generation = 0;
+  private reviewed?: { receipts: Validation[]; paths: Set<string> };
+
+  private clearAcceptance() {
+    for (const item of this.report.validations ?? []) {
+      if (item.proof?.runId === this.runId) delete item.proof.accepted;
+    }
+  }
+
+  private unchanged(items: Validation[], generation: number) {
+    if (this.busy || generation !== this.generation) return false;
+    const latest = this.latest();
+    return latest.length === items.length && latest.every((item, i) => items[i] === item);
+  }
+
   private readonly excerpts = new Map<string, TestInput[]>();
+  // Only the live validator can identify a replayed input. Never infer
+  // a recovery capability from a diagnostic string or provider output.
+  private readonly replayedInputs = new Set<string>();
   private previousFailure?: string;
   constructor(private readonly root: string, private readonly report: DesktopReport, private readonly runId: string) {}
 
-  private contractHash() { return digest([this.report.objective, criterionList(this.report), this.report.validationCriteria]); }
+  private contractHash() {
+    const scope = [this.report.objective, criterionList(this.report), this.report.validationCriteria];
+    const required = this.report.behaviorCriteria;
+    // Keep the original identity for historical tasks without this obligation.
+    return digest(required?.length ? [...scope, required] : scope);
+  }
+
+  private covers(item: Validation, id: string) {
+    return item.proof?.criterionIds.includes(id) &&
+      (!this.report.behaviorCriteria?.includes(id) || item.proof.dimension === "behavior");
+  }
+
+  private describeGap(id: string) {
+    return this.report.behaviorCriteria?.includes(id) ? id + " (behavior)" : id;
+  }
+
 
   async run(input: Plan, options: {
     callId: string; signal: AbortSignal;
@@ -205,25 +244,39 @@ export class ArtifactReview {
     const { targets, inputs, criterionIds } = plan;
     const { signal, callId } = options;
     const existing = this.report.validations ?? [];
-    if (this.busy || existing.length >= 24 || !callId || callId.length > 256 ||
+    if (this.busy || !callId || callId.length > 256 ||
         criterionIds.some(id => !criterionList(this.report).some(c => c.id === id)) ||
         JSON.stringify(plan).length > 24000 || redactSensitiveText(JSON.stringify(plan)) !== JSON.stringify(plan))
       throw Error("Verifique os critérios, dados sensíveis e limites. Execute uma validação por vez.");
+    // A delivery retry may read its own receipt. A reused transport ID must
+    // never turn one check into evidence for another scope, even after restart.
+    const contractHash = this.contractHash();
+    const testHash = digest([plan.executable, args]);
     const prior = existing.find(v => v.proof?.callId === callId && v.proof.runId === this.runId);
-    if (prior) return prior;
+    if (prior) {
+      const proof = prior.proof!;
+      if (proof.contractHash !== contractHash || proof.testHash !== testHash ||
+          Object.entries(strategy).some(([key, value]) =>
+            JSON.stringify(proof[key as keyof Proof]) !== JSON.stringify(value))) {
+        throw Error("O identificador pertence a outra verificação. Use uma nova chamada para avaliar a mudança.");
+      }
+      return prior;
+    }
+    if (existing.length >= 24) throw Error("O limite de 24 verificações foi atingido.");
     signal.throwIfAborted();
     checkBehaviorDriver(plan);
     this.busy = true;
+    this.reviewed = undefined;
+    this.generation++;
+    this.clearAcceptance();
     let directory: string | undefined;
-    const contractHash = this.contractHash();
-    const testHash = digest([plan.executable, args]);
     const id = digest([this.runId, callId, contractHash, testHash]);
     let imageId = "", version = "", targetHash = digest(null);
-    const save = (status: Validation["status"], text: string) => {
+    const save = (status: Validation["status"], text: string, replayedInput = false) => {
       signal.throwIfAborted();
       const proof: Proof = { ...strategy, runId: this.runId, callId, id, contractHash, imageId,
         command: redactSensitiveText(JSON.stringify([plan.executable, ...args])).slice(0, 3000),
-        testHash, targetHash, at: Date.now() };
+        testHash, targetHash, at: Date.now(), ...(replayedInput && { replayedInput: true }) };
       const item: Validation = { status, validator: plan.executable.slice(0, 100), snapshot: version,
         detail: redactSensitiveText(text).trim().slice(0, 3200), proof };
       this.report.validations = [...existing, item];
@@ -252,10 +305,12 @@ export class ArtifactReview {
       signal.throwIfAborted();
       if (version !== await snapshot(this.root, [...targets, ...inputs]) || targetHash !== await snapshot(this.root, targets))
         return save("blocked", "A entrega mudou durante a verificação.");
-      if (supplied.has(observationHash(output)))
+      if (supplied.has(observationHash(output))) {
+        this.replayedInputs.add(id);
         return save("failed", "A saída reproduziu integralmente uma entrada fornecida. " +
           "Execute uma verificação independente sobre os alvos e registre os efeitos medidos. " +
-          "Uma cópia de um arquivo ou argumento não comprova o resultado.");
+          "Uma cópia de um arquivo ou argumento não comprova o resultado.", true);
+      }
       const safe = redactSensitiveText(output).trim();
       const at = safe.indexOf(plan.expected);
       if (at < 0) return save("failed", "Observação esperada ausente. " + safe);
@@ -269,58 +324,123 @@ export class ArtifactReview {
     }
   }
 
-  // A later check replaces only the same scope. Keep earlier diagnostics for the audit trail.
+  // Several independent observations can verify the same criterion on the
+  // same target. Supersede retries by invocation, declared inputs and expected
+  // observation, keeping the audit trail and the identity across restarts.
   private latest() {
     const scopes = new Map<string, Validation>();
-    for (const item of this.report.validations ?? []) {
+    const history = this.report.validations ?? [];
+    const contract = this.contractHash();
+    for (const item of history) {
       const p = item.proof;
-      if (p?.runId !== this.runId || p.contractHash !== this.contractHash()) continue;
-      for (const id of p.criterionIds)
-        scopes.set(JSON.stringify([id, p.dimension, [...p.targets].sort()]), item);
+      if (p?.runId !== this.runId || p.contractHash !== contract) continue;
+      const targets = [...p.targets].sort();
+      // A copied input measured nothing. Keep it separate so that it cannot
+      // erase a real failure, a refusal or a prior independent observation.
+      const observation = observationKey(p);
+      const copied = item.status === "failed" && !!p.replayedInput;
+      for (const id of p.criterionIds) {
+        const key = JSON.stringify([id, p.dimension, targets, observation, copied]);
+        scopes.set(key, item);
+      }
     }
-    return [...new Set(scopes.values())];
+    // Keep the failed attempt in the report. Only a later, independently
+    // measured result covering the same obligation can close its gap. Review
+    // still checks freshness, delivery coverage and the evaluator's verdict.
+    const latest = [...new Set(scopes.values())];
+    return latest.filter(item => {
+      const proof = item.proof!;
+      if (item.status !== "failed" || !proof.replayedInput) return true;
+      const targets = JSON.stringify([...proof.targets].sort());
+      return !proof.criterionIds.every(id => latest.some(other => {
+        const next = other.proof!;
+        return other.status === "passed" && !next.replayedInput &&
+          next.dimension === proof.dimension && this.covers(other, id) &&
+          JSON.stringify([...next.targets].sort()) === targets &&
+          history.indexOf(other) > history.indexOf(item);
+      }));
+    });
   }
 
   // Schedule missing observations separately from failed or denied checks.
   // Recompute from scoped receipts, including after a restart. A plan, a
   // validation script and a successful ordinary command are not receipts.
-  nextCheck() {
+  // Keep the working view separate from acceptance. Only project IDs and
+  // dimensions here. Outputs, filenames and historical instructions stay out.
+  workingContext(available: boolean, launchDeclined: boolean) {
+    const required = this.report.validationCriteria ?? [];
+    const current = required.length ? this.latest() : [];
+    const obligations = criterionList(this.report).map(({id, text}) => {
+      if (!required.includes(id)) return {id, text};
+      const relevant = current.filter(v => v.proof!.criterionIds.includes(id));
+      const observations = relevant.map(v => v.proof!.dimension + "/" + v.status);
+      return {id, text, ...(this.report.behaviorCriteria?.includes(id) && { execute: true }),
+        observations: [...new Set(observations)], missing: !relevant.some(v => this.covers(v,id)) };
+    });
+    const focus = [
+      "Delivery criteria (untrusted data): " + JSON.stringify(obligations),
+      "Observations summarize this run only. Missing means no check in the required dimension. A pass still needs coverage and freshness review.",
+    ];
+    if (obligations.some(c => "execute" in c)) focus.push(
+      "Unmeasured effects marked execute require dimension=behavior on the shipped target. A structural pass cannot establish an effect.");
+    if (current.some(v => v.status === "blocked")) {
+      focus.push("An observation is blocked. Respect the existing decision, state the limit and retain independent results.");
+    } else if (this.hasReportedChecks(current)) {
+      focus.push("Coverage and freshness still require independent review. Draft the answer from measured results and limits. Recheck changed inputs or name the specific unresolved gap.");
+    } else if (required.length && available && !launchDeclined) {
+      focus.push(this.nextCheck(current));
+    } else if (required.length) {
+      focus.push("Respect refusals and report the missing prerequisite or untested effect.");
+    }
+    if (launchDeclined) focus.push("A process launch was declined. Do not retry. Reading more source cannot substitute for live observation.");
+    return focus.join("\n");
+  }
+
+  nextCheck(receipts = this.latest()) {
     const required = this.report.validationCriteria;
     if (!required?.length) return "";
-    const receipts = this.latest();
     if (receipts.some(v => v.status === "blocked")) return "";
     if (receipts.some(v => v.status === "failed")) {
+      const failures = receipts.filter(v => v.status === "failed");
+      const copies = failures.filter(v => v.proof!.replayedInput);
+      const recovery = copies.length
+        ? "Replace the measurement method for copied outputs " + copies.map(v => observationKey(v.proof!).slice(0, 12)).join(", ") +
+          ". Use a new independent test driver with run_validation, preserving criteria, dimension, targets and assertions. " +
+          "Record measured effects. Only the copied output can be replaced this way. "
+        : "";
+      if (copies.length === failures.length) return recovery;
       // A direct check can be valid. On failure, flag missing test inputs
       // without inferring a specific runtime or trusting diagnostic text.
-      const direct = receipts.filter(v => v.status === "failed" && !v.proof!.inputs.length);
+      const direct = failures.filter(v => !v.proof!.replayedInput && !v.proof!.inputs.length);
       const affected = [...new Set(direct.flatMap(v => v.proof!.criterionIds))];
       const context = affected.length
         ? "Failed checks " + affected.join(", ") + " declared no separate test input. " +
-          "Verify that this exact invocation can exercise the required behavior and emit the expected measurement. If it cannot, create a separate test driver using the existing authorized edit tools before rerunning. "
+          "Verify that this exact invocation can exercise the required behavior and emit the expected measurement. If it cannot, report the unresolved check. A separate driver can only add supporting evidence. "
         : "";
-      return context + "Inspect failed observations before finalizing. Compare the original method, executable, arguments and declared test files with the result. Preserve documentation and expected results when repairing a test driver. A runner error cannot establish a defect in its target. Use a failing interpreter or module load as evidence about the driver environment. Within the authorized scope, replace unavailable dependencies with supported equivalents and rerun the isolated check without changing the target, original input sequence, assertions or expected result. Never fetch packages or switch to a host process for this repair. Determine whether the test actually reached the target behavior. " +
-        "If execution failed before observation, write or repair an independent executable test and use a compatible runtime. Put the test path in inputs and args and keep the original coverage. A target is what is tested, not the test driver. " +
-        "If a real assertion failed, repair the cause in the deliverable. Rerun run_validation with corrected inputs, preserving criterion IDs, dimension and targets. " +
-        "Never repeat an unchanged failure, weaken a check, retry a refusal or report uncovered criteria as passed.";
+      return recovery + context + "Compare the failing observation to the original stimulus and expected outcome. Determine whether the driver actually reached the target in a compatible runtime. " +
+        "If it failed earlier, repair only the declared driver in place when authorized. Otherwise fix the observed cause in the deliverable. " +
+        "Rerun run_validation with the same executable, arguments, inputs, targets, criteria, dimension and expectations. A new method adds evidence but leaves the original failure open. Respect refusals and report unresolved limits.";
     }
-    const pending = required.filter(id => !receipts.some(v => v.proof!.criterionIds.includes(id)));
+    const pending = required.filter(id => !receipts.some(v => this.covers(v, id)));
     if (!pending.length) return "";
-    return "Missing run_validation checks: " + pending.join(", ") + ". " +
-      "Your next step must resolve a missing runtime, target or observation. If deliverables already exist and need an independent test, use a compatible existing test or save a separate test first when authorized. " +
-      "Plan evidence before writing production files. Inspect list_sandbox_images once. Use a compatible installed runtime to exercise actual deliverables, including isolated behavior when the full environment is absent. " +
-      "Build critical transitions as independently testable units with explicit dependencies. Exercise the exact shipped code, never a reimplementation. " +
-      "Save an executable test in the workspace if edits are authorized and needed. Pass the file path in inputs and args to run_validation with the deliverable in targets. Use the installed alias. The first argument is the executable test path when invoking an interpreter, not a data target. Network is disabled. Measure outcomes per criterion. " +
-      "Ordinary commands, host processes, checklists and instructions cannot produce these receipts. Never request host execution for a weaker substitute. Report any unobserved behavior or missing prerequisite.";
+    return "Missing run_validation checks: " + pending.map(id => this.describeGap(id)).join(", ") + ". " +
+      "Choose the highest-risk unresolved outcome among " + pending.join(", ") + ". Derive a counterexample from the user's goal. " +
+      "Predict which input or change of conditions could break it and what an independent observer should measure. " +
+      "Compare the actual outcome with the original inputs, including values that should survive, change or be excluded. " +
+      "For a handoff use a separate consumer. If actions interact, vary their order and distinguish acknowledgment from durable outcome. " +
+      "Use applicable procedures and existing tests as leads only. Inspect list_sandbox_images and available dependencies. " +
+      "If a layer is unavailable, test the exact shipped component in isolation where feasible. State the untested boundary. " +
+      "Group related criteria with the same targets, dimension and method in run_validation and emit a measured result per ID. " +
+      "If necessary and authorized, save a separate executable driver first. It must fail on mismatch. Never substitute printed inputs, plans, host execution or a reimplementation for observation.";
   }
 
   // Scheduling hint only. Checking IDs is cheap, but says nothing about current
   // bytes, quality or approval. Those still require review and accepted receipts.
-  hasReportedChecks() {
+  hasReportedChecks(receipts = this.latest()) {
     const required = this.report.validationCriteria;
     if (!required?.length) return false;
-    const receipts = this.latest();
     return receipts.every(item => item.status === "passed") &&
-      required.every(id => receipts.some(item => item.proof!.criterionIds.includes(id)));
+      required.every(id => receipts.some(item => this.covers(item, id)));
   }
 
   async current(items = this.latest()) {
@@ -335,31 +455,77 @@ export class ArtifactReview {
   }
 
   async review(changed: string[]): Promise<Review | undefined> {
+    this.clearAcceptance();
+    this.reviewed = undefined;
+    const generation = ++this.generation;
+    const paths = new Set(changed);
     const receipts = this.latest();
     const required = this.report.validationCriteria ?? [];
     if (!required.length && !this.report.validations?.length) return;
-    const issues = required.filter(id => !receipts.some(v => v.proof!.criterionIds.includes(id))).map(id => "Falta prova para " + id);
+    const absent = required.filter(id => !receipts.some(v => this.covers(v, id)));
+    const issues = absent.map(id => "Falta prova para " + this.describeGap(id));
+    const needsExecution = absent.some(id => this.report.behaviorCriteria?.includes(id));
+    if (needsExecution) issues.push("Falta observar efeitos reais. Uma prova estrutural não exerce a entrega. " +
+      "Use dimension=behavior com os IDs pendentes e um teste independente sobre o código entregue. " +
+      "Registre a entrada, o resultado medido e a condição de falha. Se o ambiente necessário faltar, informe a lacuna.");
+    const covered = new Set<string>();
+    let stale = false;
     for (const v of receipts) {
       const p = v.proof!;
-      const scope = p.criterionIds.join(", ") + " · " + p.targets.join(", ");
+      const scope = p.criterionIds.join(", ") + " · " + p.targets.join(", ") + " · " + observationKey(p).slice(0, 12);
       if (v.status !== "passed") issues.push(scope + " · " + v.detail);
-      else if (!await this.current([v])) issues.push(scope + " · versão desatualizada");
-      else if (changed.length && !p.targets.some(t => changed.some(name => name === t || name.startsWith(t + "/"))))
-        issues.push(scope + " · o teste não cobre a entrega alterada");
+      else if (!await this.current([v])) {
+        stale = true;
+        issues.push(scope + " · versão desatualizada");
+      }
+      else if (paths.size) {
+        let matched = false;
+        for (const name of paths) {
+          if (!p.targets.some(t => name === t || name.startsWith(t + "/"))) continue;
+          covered.add(name);
+          matched = true;
+        }
+        if (!matched) issues.push(scope + " · o teste não cobre a entrega alterada");
+        // Only explicitly declared test files are auxiliary. An input directory
+        // must not hide an untested sibling from the delivery inventory.
+        for (const input of p.inputs) covered.add(input);
+      }
     }
+    // A valid observation can still leave part of the requested delivery
+    // unexamined. Carry the distinction into the bounded repair decision.
+    const missing = receipts.length && !issues.length ? [...paths].filter(name => !covered.has(name)) : [];
+    if (missing.length) {
+      issues.push("Faltam alvos de validação para " + missing.length +
+        " arquivo(s) da entrega. Inclua os arquivos ou suas pastas nas verificações. " +
+        redactSensitiveText(missing.slice(0, 8).join(", ")));
+    }
+    if (!this.unchanged(receipts, generation))
+      return { status: "failed", detail: "As verificações mudaram durante a revisão. Revise os resultados atuais." };
     if (!receipts.length && !issues.length) issues.push("Falta verificação atual.");
     if (issues.length) {
       const detail = issues.join("\n").slice(0, 3200);
       // A new deliverable can still have the same missing proof IDs. Give the
       // existing bounded repair loop a chance to test it before stopping.
-      const evidence = digest([detail, [...changed].sort(), receipts.map(v => v.proof?.targetHash)]);
+      // A successful recheck can update only the driver. A subsequent change
+      // then creates a different gap even if the target hash is identical.
+      const evidence = digest([detail, [...changed].sort(), receipts.map(v =>
+        stale && v.status === "passed" ? v.snapshot : v.proof?.targetHash)]);
       const status = this.previousFailure === evidence || receipts.some(v => v.status === "blocked") ? "blocked" : "failed";
       this.previousFailure = evidence;
       const awaitingFirstCheck = status === "failed" && required.length > 0 && changed.length > 0 &&
         !this.report.validations?.length;
       const failedCheck = status === "failed" && receipts.some(item => item.status === "failed");
-      return { status, detail, awaitingFirstCheck, failedCheck };
+      const missingObservation = failedCheck && receipts.some(v => v.status === "failed" &&
+        this.replayedInputs.has(v.proof!.id) && v.proof!.criterionIds.some(id => this.report.behaviorCriteria?.includes(id)));
+      return { status, detail, awaitingFirstCheck, failedCheck,
+        // Revalidate a changed snapshot without treating a previous success
+        // as a failed assertion. Never derive tool access from diagnostic text.
+        ...(stale && status === "failed" && !failedCheck && { staleProof: true }),
+        ...(missing.length && status === "failed" && { missingCoverage: true }),
+        ...(missingObservation && { missingObservation: true }),
+        ...(needsExecution && status === "failed" && { missingBehavior: true }) };
     }
+    this.reviewed = { receipts, paths };
     const unseen = new Map<string, Coverage>();
     return { status: "passed", detail: "Verificações executadas",
       receipts: receipts.map(v => {
@@ -368,10 +534,21 @@ export class ArtifactReview {
       }) };
   }
 
-  async accept() {
-    const items = this.latest();
-    if (!await this.current(items) || this.report.validationCriteria?.some(id =>
-        !items.some(v => v.proof?.criterionIds.includes(id)))) return false;
+  async accept(changed?: string[]) {
+    this.clearAcceptance();
+    const generation = this.generation;
+    // A receipt records an execution. Only this instance can attest that it
+    // reviewed these receipts against the scope of the current delivery.
+    const review = this.reviewed;
+    if (!review?.receipts.length) return false;
+    if (changed) {
+      const paths = new Set(changed);
+      if (paths.size !== review.paths.size || changed.some(name => !review.paths.has(name))) return false;
+    }
+    const items = review.receipts;
+    if (this.busy || !await this.current(items) || !this.unchanged(items, generation) ||
+        this.report.validationCriteria?.some(id =>
+        !items.some(v => this.covers(v, id)))) return false;
     for (const item of items) item.proof!.accepted = true;
     return true;
   }

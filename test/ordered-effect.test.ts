@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { confirmsOrderedChange, confirmsOrderedTransition, orderedProgress, orderedPrerequisites, orderedSnapshot } from "../packages/agent-core/src/ordered-effect";
+import { EffectObservation, inspectUnconfirmedChange, inspectStoppedOrder, confirmsOrderedChange, confirmsOrderedTransition, orderedProgress, orderedPrerequisites, orderedSnapshot } from "../packages/agent-core/src/ordered-effect";
 
 test("ordered changes require the next version and every intended occurrence", () => {
   const requested = ["a","b","a"];
@@ -101,4 +101,107 @@ test("terminal observations require continuity across repeated targets and every
   assert.equal(observe({ids:["a","a","b"]})?.completed,undefined);
   assert.equal(observe({revision:9})?.completed,undefined);
   assert.equal(observe({completedCount:undefined})?.completed,undefined);
+});
+
+test("a stopped batch checks each remaining dependency once and rejects mixed versions", async () => {
+  const initial={revision:8,playing:true,ids:["a","b","c","c"],index:0,completedCount:0};
+  const stop={revision:10,playing:false,ids:initial.ids,index:1};
+  const expected={available:1, unavailable:[3,4],unavailableCount:2,unknown:0};
+  const rows=[{id:"c",available:false},{id:"b",available:true}];
+  for (const next of [stop,{...stop,revision:11},{...stop,index:2},{...stop,playing:true},
+    {...stop,ids:["a","c","c","b"]},undefined]) {
+    const calls:(string[]|undefined)[]=[];
+    const check=await inspectStoppedOrder(stop,initial,async ids=>{
+      calls.push(ids);
+      return ids ? rows : next;
+    },()=>true,new AbortController().signal);
+    assert.deepEqual(calls,[["b","c"],undefined]);
+    assert.deepEqual(check,next===stop ? expected : undefined);
+  }
+  for (const skipped of [initial,{...stop,ids:["a","c","b","c"]},
+    {...stop,revision:12,index:3,completedCount:4}]) {
+    assert.equal(await inspectStoppedOrder(skipped,initial,async()=>assert.fail("inspection outside scope"),
+      ()=>true,new AbortController().signal),undefined);
+  }
+  const cancel = new AbortController();
+  await assert.rejects(inspectStoppedOrder(stop,initial,async ids=>{
+    assert.ok(ids);
+    cancel.abort();
+    return rows;
+  },()=>true,cancel.signal),{name:"AbortError"});
+});
+
+test("a lost acknowledgement permits one observation, never an inferred mutation or completion", async () => {
+  const before={revision:1,ids:["a","a"],index:0,playing:false};
+  const valid=(id:string)=>id==="a";
+  const ctl=new AbortController();
+  let reads=0;
+  const inspect=(data:unknown)=>inspectUnconfirmedChange(before,async()=>{reads++;return data},valid,ctl.signal);
+  assert.deepEqual(await inspect({...before,revision:2,index:1,playing:true}),
+    {sameVersion:false,active:true,total:2,position:2});
+  assert.deepEqual(await inspect({...before,ids:[]}),{sameVersion:true,active:false,total:0,position:0});
+  assert.equal(await inspect({...before,revision:0}),undefined);
+  assert.equal(await inspect({...before,ids:["other"]}),undefined);
+  assert.equal(await inspect(undefined),undefined);
+  assert.equal(reads,5);
+  await assert.rejects(inspectUnconfirmedChange(before,async()=>{ctl.abort();return before},valid,ctl.signal),{name:"AbortError"});
+  await assert.rejects(inspectUnconfirmedChange(before,async()=>assert.fail("late read"),valid,ctl.signal),{name:"AbortError"});
+});
+
+test("a command consumes its observation even before the revision changes", () => {
+  const scope = new EffectObservation<{revision:number; data:string}>();
+  const start = {revision:2, data:"original"};
+  assert.ok(scope.startRead()!(start));
+  const late = scope.startRead()!;
+  const finish = scope.dispatch(start,2)!;
+  assert.equal(scope.current(),undefined);
+  assert.equal(late(start),false);
+  assert.equal(scope.current(),undefined);
+  assert.equal(scope.startRead(),undefined);
+  assert.equal(scope.dispatch(start,2),undefined);
+  finish({revision:3,data:"saved"});
+  assert.equal(scope.startRead()!(start),false);
+  const newer = {revision:3,data:"saved"};
+  assert.equal(scope.startRead()!(newer),true);
+  const next = scope.dispatch(newer,3)!;
+  finish();
+  assert.equal(scope.startRead(),undefined);
+  next();
+  assert.equal(scope.current(),undefined);
+  assert.equal(scope.startRead()!(newer),true);
+});
+
+test("an intervening observation supersedes pending approvals, even at the same revision", () => {
+  const scope = new EffectObservation<{revision:number}>();
+  const old = scope.startRead()!;
+  const current = {revision:6};
+  assert.equal(scope.startRead()!(current),true);
+  assert.equal(old({revision:5}),false);
+  assert.equal(scope.current(),current);
+  const refreshed = {...current};
+  assert.equal(scope.startRead()!(refreshed),true);
+  assert.equal(scope.dispatch(current,6),undefined);
+  assert.equal(scope.dispatch(refreshed,5),undefined);
+  assert.equal(scope.current(),refreshed);
+  assert.equal(scope.startRead()!(undefined),false);
+  assert.equal(scope.dispatch(refreshed,6),undefined);
+});
+
+test("a new version with matching cursor and size cannot prove the requested sequence or its author", async () => {
+  const prior = {revision:4,ids:["a","b"],index:1,playing:false};
+  const valid = (id: string) => id==="a" || id==="b";
+  const signal = new AbortController().signal;
+  const observed = {revision:6, ids:["a","a","b"],index:0,playing:true};
+  const read = async () => observed;
+  const change = {kind:"replace" as const,targets:["a","b","a"],active:true};
+  const result = await inspectUnconfirmedChange(prior, read, valid, signal, change);
+  assert.deepEqual(result,{sameVersion:false,active:true,total:3,position:1,sameOrder:false});
+  assert.ok(!JSON.stringify(result).includes('"a"'));
+  assert.equal((await inspectUnconfirmedChange(prior, read, valid, signal,
+    {...change,targets:observed.ids}))?.sameOrder,true);
+  assert.equal((await inspectUnconfirmedChange(prior,read,valid,signal,
+    {kind:"append",additions:["a"]}))?.sameOrder,false);
+  assert.equal((await inspectUnconfirmedChange(prior,async()=>prior,valid,signal,
+    {kind:"continue",active:true}))?.sameOrder,true);
+  assert.equal(confirmsOrderedTransition(prior,4,observed,{...change,targets:observed.ids}),false);
 });

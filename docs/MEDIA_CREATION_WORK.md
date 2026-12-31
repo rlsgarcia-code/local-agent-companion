@@ -40,3 +40,9 @@ O catálogo informa entradas, parâmetros, revisão, estado, espaço em disco e 
 - Duas tomadas LTX de 120 quadros com e sem guia tiveram diferença média de 38,321 em escala de cinza de 0 a 255. Correlação exploratória de variação temporal com o guia de 0,060 contra 0,159 no controle. A prova demonstra mudança de saída. A aderência do gesto continua pendente. A origem do ensaio foi sintética local. O percurso de referência autorizada do YouTube pela biblioteca até o vídeo final precisa de validação integrada.
 - Faltam testes reais pagos da OpenAI, dos serviços HTTP opcionais Prisma e Órbita e da automação completa de revisão de cenas e reuso entre conversas. A pré-catalogação local inclui indícios visuais e metadados. A cobertura de busca semântica ainda exige avaliação. As funções de retomada e isolamento têm cobertura por testes de integração e precisam do ensaio de desligamento físico.
 - Para reverter a avaliação, encerre a janela e abra o Companion habitual. Esta árvore não participa do processo de publicação. A adoção exige revisão do Mac de teste, pacote assinado e autorização de implantação.
+
+## Candidata local para o aplicativo principal
+
+- Alvo aprovado pelo usuário, bloco companion-macos, branch dev/mac-0.13.23-creation-quality sobre b13ac4a. Base do Mac 0.13.22 em 0ccf0cd. Motor e SDKs 1.1.23 com protocolo 1.0 e versão mínima de app-media-v1 mantida em 1.1.22.
+- Integrar a rodada B126 da árvore test/environment-product-quality sobre 36b1cdb. Arquivos do motor, validação, fluxo de mídia local, cliente Mac, testes e recibos históricos em docs/quality. Reconciliar contexto e seleção de ferramentas, critérios de evidência e testes de conclusão. Manter Game Design em espera.
+- Verificar tipagem, build, testes incluindo retomada, isolamento, assinatura do motor, assinatura do pacote, ativação em estado ocioso, dados existentes, modelos e caminho de retorno antes de considerar instalado. Preservar a árvore de origem e o LAC Test.

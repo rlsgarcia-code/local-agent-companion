@@ -1,4 +1,5 @@
-import { reconcileProgress, missingEffects, reviewExcerpt, progressGuidance, type TaskExecutionEvidence } from "../packages/agent-core/src/task-completion";
+import { conversationInputs } from "../packages/agent-core/src/desktop-runtime";
+import { recoveryCheck, reconcileObservationScope, reconcileProgress, missingEffects, reviewExcerpt, progressGuidance, type TaskExecutionEvidence } from "../packages/agent-core/src/task-completion";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -922,7 +923,7 @@ test("two written scopes preserve independent inspection and cannot invent a boo
 });
 
 test("empty delivery review cannot silently verify behavior or reuse unrelated criterion positions", async () => {
-  for (const sample of ["missing","inconsistent","direct","independent","without_runner","rewrite","external","inspection"]) {
+  for (const sample of ["missing","inconsistent","direct","independent","without_runner","rewrite","external","inspection","observed"]) {
     let called = 0;
     let observed: string[] | undefined;
     const request = "Prepare the requested deliverable";
@@ -931,7 +932,8 @@ test("empty delivery review cannot silently verify behavior or reuse unrelated c
       return {text:JSON.stringify(call>2 ? {verdict:"satisfied",reason:"files found"} : {
         outcome:"workspace_change", decision:"confirm_workspace_change", objective:"Update the project",
         acceptanceCriteria:call===1?["old A","old B"]:sample==="rewrite"?[]:["show results","retain evidence","restore"],
-        directEdit:sample==="direct"||sample==="inconsistent",
+        directEdit:sample==="direct"||sample==="inconsistent"||sample==="observed",
+        behaviorCriteria:sample==="observed"&&call===2?["c3"]:[],
         requiredEvidence:sample==="external"||sample==="inconsistent"&&call===1?"command_success":
           sample==="inspection"?"workspace_read":"none",
         validationCriteria:call===1&&["rewrite","inconsistent"].includes(sample)?["c2"]:
@@ -947,7 +949,7 @@ test("empty delivery review cannot silently verify behavior or reuse unrelated c
     });
     await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[gate]})
       .invoke({messages:[{role:"user",content:request}]});
-    assert.deepEqual(observed,["direct","without_runner","external"].includes(sample)?[]:
+    assert.deepEqual(observed,["direct","without_runner"].includes(sample)?[]:
       sample==="independent"||sample==="rewrite"?["c2"]:["c1","c2","c3"],sample);
   }
 });
@@ -970,7 +972,7 @@ test("reported progress distinguishes scheduling from finishing, including the f
 });
 
 test("assembly leaves at most one opportunity for a first check without replenishing repairs", async () => {
-  for (const sample of ["new", "early", "manual", "saved driver", "denied", "no runner", "attempted", "blocked", "empty", "repair"]) {
+  for (const sample of ["new", "early", "manual", "saved driver", "denied", "no runner", "attempted", "blocked", "empty", "repair", "copied", "copy denied"]) {
     const request = "Build and verify the deliverable";
     const model = {invoke: async () => ({text: JSON.stringify({
       outcome: "workspace_change", objective: request, decision: "confirm_workspace_change",
@@ -983,10 +985,11 @@ test("assembly leaves at most one opportunity for a first check without replenis
       deliveryContext: {request, effects: []}, conversation: [{role: "user", content: request}],
       supportsRequiredToolChoice: true, availableTools: sample === "no runner" ? [] : ["run_validation"],
       validationContext: () => "test c1", signal: new AbortController().signal,
-      launchDeclined: () => sample === "denied" && reviews >= 2,
+      launchDeclined: () => (sample === "denied" && reviews >= 2) || sample==="copy denied",
       reviewArtifacts: async () => ({
         status: ++reviews === 3 && sample === "blocked" ? "blocked" : "failed",
-        detail: "missing c1", failedCheck: sample === "repair", awaitingFirstCheck: sample === "early" || (reviews >= 3 && sample !== "attempted" && sample !== "repair"),
+        detail: "missing c1", failedCheck: ["repair","copied","copy denied"].includes(sample),
+        missingObservation:sample==="copied"||sample==="copy denied", awaitingFirstCheck: sample === "early" || (reviews >= 3 && !["attempted","repair","copied","copy denied"].includes(sample)),
       }),
       onRetry: async (attempt, reason) => { retries.push(reason ?? String(attempt)); },
     });
@@ -1000,16 +1003,19 @@ test("assembly leaves at most one opportunity for a first check without replenis
       if (request.toolChoice === "required") required.push(request.tools.map(t => "name" in t ? String(t.name) : ""));
       return handler(request);
     }});
-    const tools = ["write_file","delete_file","start_local_process","run_sandbox_command","run_validation"].map(name =>
+    const tools = ["write_file","delete_file","start_local_process","run_sandbox_command","run_validation","read_file","list_sandbox_images"].map(name =>
       tool(async()=>"unused",{name,description:name,schema:z.object({})}));
-    const toolCalls = sample === "saved driver" ? [[], [], [], [{name:"write_file",args:{},id:"make-driver"}], []] : [];
+    const toolCalls = sample==="copied" ? [[], [{name:"write_file",args:{},id:"save-test"}], [], []] :
+      sample === "saved driver" ? [[], [], [], [{name:"write_file",args:{},id:"make-driver"}], []] : [];
     const result = await createAgent({model: new FakeToolCallingModel({toolCalls}), tools, middleware: [middleware,observer]})
       .invoke({messages: [{role: "user", content: request}]});
-    assert.deepEqual(required, sample === "repair" ? [["run_validation","write_file"],["run_validation","write_file"]] :
+    assert.deepEqual(required, sample === "copied" ? [["run_validation","write_file","read_file","list_sandbox_images"],["run_validation"],["run_validation","write_file","read_file","list_sandbox_images"]] :
+      sample === "repair" ? [["run_validation","write_file"],["run_validation","write_file"]] :
       sample === "saved driver" ? [["run_validation","write_file"],["run_validation"]] :
       retries.includes("initial_check") ? [["run_validation","write_file"]] : [],sample);
-    assert.deepEqual(retries, sample === "new" || sample === "manual" || sample==="saved driver" ? ["1", "2", "initial_check"] :
+    assert.deepEqual(retries, sample==="copy denied" ? [] : sample === "new" || sample === "manual" || sample==="saved driver" ? ["1", "2", "initial_check"] :
       sample === "early" ? ["initial_check", "1", "2"] : ["1", "2"], sample);
+    if (sample==="copied") assert.match(JSON.stringify(result.messages),/Replace the measurement method/);
     assert.equal(completionGateResult(result).completionOutcome, "incomplete");
   }
 });
@@ -1057,7 +1063,7 @@ test("scope review separates a host prerequisite from a missing object and keeps
 });
 
 test("ongoing work cannot validate a claim beyond the last observed stage or replay a verified change", async () => {
-  for (const sample of ["accurate","premature","terminal","interrupted","changed","finish requested","prior finish","no progress","absent","unrelated","blocked","refresh","stale read"]) {
+  for (const sample of ["accurate","premature","terminal","interrupted","inspected","already stopped","changed","finish requested","prior finish","no progress","absent","unrelated","blocked","refresh","stale read"]) {
     const request = "Inicie o lote e informe seu estado.";
     const detail = "O lote começou. A primeira etapa estava em andamento na última consulta.";
     const op = "batch.start";
@@ -1088,7 +1094,10 @@ test("ongoing work cannot validate a claim beyond the last observed stage or rep
       deliveryContext:{request,effects:[{name:op,description:"Start a batch",evidence:"command_success"}]},
       conversation:[{role:"user",content:request}], signal:new AbortController().signal,
       onRetry:async()=>assert.fail("reporting cannot dispatch work again"),
-      observeProgress:async()=>sample==="interrupted"||sample==="changed"
+      observeProgress:async()=>sample==="inspected"||sample==="already stopped"
+        ? {revision:4,position:1,total:2,active:false,remaining:1,sameSequence:true,
+          prerequisites:{available:1,unavailable:[2],unavailableCount:1,unknown:0}}
+        : sample==="interrupted"||sample==="changed"
         ? {revision:5,position:2,total:2,active:false,remaining:0,sameSequence:sample!=="changed",
           ...(sample==="changed" && {completed:2})}
         : sample==="terminal"
@@ -1098,10 +1107,18 @@ test("ongoing work cannot validate a claim beyond the last observed stage or rep
         : undefined,
       executionEvidence:()=>[{kind:"command_success",effect:op,detail:"accepted",progress:{
         revision:3,position:1,total:2,active:true,remaining:1,sameSequence:sample!=="unrelated",...(sample!=="unrelated"&&{completed:0})
-      }}],
+      }},...(sample==="already stopped" ? [{kind:"command_success" as const,detail:"stop",progress:{
+        revision:4,position:1,total:2,active:false,remaining:1,sameSequence:true
+      }}] : [])],
     });
     const result = await createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[middleware]})
       .invoke({messages:[{role:"user",content:request}]});
+    if (sample==="inspected" || sample==="already stopped") {
+      assert.equal(reviews,0);
+      assert.equal(completionGateResult(result).completionOutcome,"incomplete");
+      assert.match(completionGateResult(result).completionReason!,/posições: 2\./);
+      continue;
+    }
     if (sample==="interrupted" || sample==="changed") {
       assert.equal(reviews,0,sample);
       assert.equal(completionGateResult(result).completionOutcome,"incomplete",sample);
@@ -1209,4 +1226,93 @@ test("contradictory delivery review must resolve the registered destination befo
   ]}).invoke({messages:[{role:"user",content:request}]});
   assert.equal(receipt,true);
   assert.equal(completionGateResult(result).completionOutcome,"complete");
+});
+
+test("behavior obligations follow explicit criterion identity and cannot leak to unrelated positions", () => {
+  const base = parseTaskContract(JSON.stringify({
+    outcome: "workspace_change", objective: "build an artifact", requiredEvidence: "none",
+    acceptanceCriteria: ["signature", "observed effect"], validationCriteria: ["c1"], behaviorCriteria: ["c2"],
+  }));
+  const moved = parseTaskContract(JSON.stringify({
+    outcome: "workspace_change", objective: "same deliverable", requiredEvidence: "none",
+    acceptanceCriteria: ["observed effect", "signature", "another action"],
+    validationCriteria: ["c2"], behaviorCriteria: ["c3"],
+  }));
+  const linked = reconcileObservationScope(base, moved);
+  assert.deepEqual(linked.behaviorCriteria, ["c3", "c1"]);
+  assert.deepEqual(linked.validationCriteria, ["c2", "c3", "c1"]);
+  assert.deepEqual(reconcileObservationScope(base,{...moved,behaviorCriteria:[],
+    acceptanceCriteria:["other","unrelated"]}).behaviorCriteria,[]);
+  assert.deepEqual(reconcileObservationScope(base,{...moved,behaviorCriteria:[],
+    acceptanceCriteria:["observed effect","observed effect"]}).behaviorCriteria,[]);
+  assert.deepEqual(reconcileObservationScope(base,{...moved,outcome:"execution",
+    behaviorCriteria:[]}).behaviorCriteria,[]);
+  assert.deepEqual(parseTaskContract(JSON.stringify({
+    outcome:"answer",objective:"Read only",requiredEvidence:"none"
+  })).behaviorCriteria, []);
+});
+
+test("recovery checks distinguish repeated positions, unknown resources and a changed order", () => {
+  const state={revision:9,position:3,total:6,active:false,remaining:3,sameSequence:true,
+    prerequisites:{available:1,unavailable:[4,6],unavailableCount:2,unknown:1}};
+  assert.match(recoveryCheck(state,false),/4 e 6.*verificação: 1.*retome/);
+  assert.match(recoveryCheck(state,true),/4 and 6.*Unverified positions: 1.*resume/);
+  assert.equal(recoveryCheck({...state,sameSequence:false},false),"");
+  assert.equal(recoveryCheck({...state,active:true},true),"");
+  assert.doesNotMatch(recoveryCheck({...state,prerequisites:undefined},false),/indispon/i);
+});
+
+test("partial results from this conversation survive a blocked goal as lookup hints only", () => {
+  const ref = {operation:"record.create", id:"a".repeat(32)};
+  const turn = {role:"assistant", status:"failed", outcome:"blocked", environment:"assistant",
+    outputs:{report:{environment:"assistant",references:[ref]}}} as const;
+  assert.deepEqual(conversationInputs([turn],"assistant"),[{...ref,partial:true}]);
+  assert.deepEqual(conversationInputs([turn],"media"),[]);
+  assert.deepEqual(conversationInputs([turn]),[]);
+  assert.deepEqual(conversationInputs([{...turn, role:"user"},{...turn, outcome:"failed"},
+    {...turn,status:"streaming"},{...turn,environment:"media"},
+    {...turn,outputs:{report:{references:[ref]}}},
+    {...turn,outputs:{report:{environment:"assistant",references:[{...ref,id:"invalid"}]}}}],"assistant"),[]);
+  assert.deepEqual(conversationInputs([{...turn,status:"complete",outcome:"verified",environment:undefined,
+    outputs:{report:{references:[ref]}}}],"assistant"),[ref]);
+  const other = {...turn, role:"user" as const};
+  assert.deepEqual(conversationInputs([turn,...Array(8).fill(other)],"assistant"),[]);
+  assert.equal(conversationInputs(Array(8).fill({...turn,outputs:{report:{...turn.outputs.report,
+    references:[ref,ref]}}}),"assistant").length,12);
+});
+
+test("partial history reaches planning and execution without satisfying a new request", async () => {
+  const request = "Use o registro que foi salvo.";
+  const ref = {operation:"record.create", id:"a".repeat(32), partial:true as const};
+  const op = "record.use";
+  const prompts: string[] = [];
+  let reviewed = false;
+  const model = {invoke:async (messages:BaseMessage[]) => {
+    const input = JSON.parse(messages.at(-1)!.text);
+    if (typeof input.currentRequest === "string") {
+      assert.deepEqual(JSON.parse(messages.at(-2)!.text).previousResults,[ref]);
+      reviewed = true;
+      return {text:JSON.stringify({goal:request,primary:op,inputs:[],additional:[],lookup:"none"})};
+    }
+    if ("draftAnswer" in input) return {text:JSON.stringify({verdict:"satisfied",reason:"fixture"})};
+    return {text:JSON.stringify({outcome:"execution", objective:request,
+      requiredEffects:[op], requiredEvidence:"command_success"})};
+  }} as unknown as BaseChatModel;
+  const middleware = createTaskCompletionMiddleware({
+    model, mode:"execute", availableTools:["record"], conversation:[{role:"user",content:request}],
+    deliveryContext:{request,references:[ref,{operation:"hidden.write",id:"b".repeat(32)}],
+      effects:[ref.operation,op,"hidden.write"].map(name =>
+        ({name,description:name,evidence:"command_success" as const}))},
+    signal:new AbortController().signal, beforeReview:async()=>{}, onRetry:async()=>{},
+  });
+  const inspect = createMiddleware({name:"InspectContinuation", wrapModelCall(request, handler) {
+    prompts.push(request.systemMessage.text);
+    return handler(request);
+  }});
+  const agent = createAgent({model:new FakeToolCallingModel(),tools:[],middleware:[middleware,inspect]});
+  const result = await agent.invoke({messages:[{role:"user",content:request}]});
+  assert.ok(reviewed);
+  assert.ok(prompts.some(t => t.includes('"priorReferences":'+JSON.stringify([ref])) &&
+    t.includes('"confirmed":[]') && t.includes('"outstanding":["record.use"]') && !t.includes("hidden.write")));
+  assert.equal(completionGateResult(result).completionOutcome,"incomplete");
 });

@@ -614,6 +614,7 @@ export class MediaLibrary {
         action === "stop",
       );
       this.persist(result.data as Queue);
+      this.recordCommit(result.data as Queue);
     });
     this.tail = work.catch(() => {});
     return work;
@@ -796,6 +797,28 @@ export class MediaLibrary {
   }
 
   private tail = Promise.resolve();
+  // Bind a renderer acknowledgement to the exact in-flight proposal. A later
+  // write may have identical contents and the same predicted revision.
+  private readonly controlIds = new WeakMap<Queue, string>();
+  private committedControl?: { id: string; revision: number; playing: boolean };
+
+  identifyControl(proposal: Queue, id: string) {
+    this.controlIds.set(proposal, id);
+  }
+
+  private recordCommit(proposal: Queue) {
+    const id = this.controlIds.get(proposal);
+    this.committedControl = id ? { id, revision: proposal.revision, playing: proposal.playing } : undefined;
+  }
+
+  async confirmsControl(id: string) {
+    await this.tail;
+    const receipt = this.committedControl;
+    if (!receipt || receipt.id !== id) return false;
+    const current = this.queue();
+    return current.playing === receipt.playing && current.revision === receipt.revision;
+  }
+
   async invoke(
     name: MediaTool,
     input: unknown,
@@ -909,6 +932,7 @@ export class MediaLibrary {
               : reply;
           this.db.prepare("INSERT INTO operations VALUES(?,?)").run(operation, JSON.stringify(receipt));
           this.db.exec("COMMIT");
+          if (player) this.recordCommit(player.data as Queue);
         }
         return reply;
       } catch (error) {

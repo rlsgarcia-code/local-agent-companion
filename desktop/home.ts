@@ -10,6 +10,7 @@ import { BrowserBusyError, TransientReadError, MediaBrowser } from "./media-brow
 import { checkHomebrew, inspectAudio, releaseNumber } from "./media-diagnostics";
 import { mediaButtons, RunMediaConsent } from "./media-consent";
 import { playerWindow } from "./player-window";
+import { AcknowledgementWindow } from "./acknowledgement-window";
 import type { DesktopStateStore } from "./state-store";
 import type { OllamaDesktopRuntime } from "./runtime-client";
 
@@ -139,20 +140,27 @@ export async function initHome(
       }, consent);
     },
   });
-  const pending = new Map<string, (ok: boolean) => void>();
+  const pending = new Map<string, AcknowledgementWindow>();
   const send = (q: Queue) =>
     new Promise<boolean>((resolve) => {
       const id = randomUUID();
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        resolve(false);
-      }, 12000);
-      pending.set(id, (ok) => {
-        clearTimeout(timer);
+      const owner = window();
+      if (!owner || owner.isDestroyed()) return resolve(false);
+      const target = owner.webContents;
+      const request = new AcknowledgementWindow(q.playing, (ok) => {
         pending.delete(id);
         resolve(ok);
+        // A start may still be buffering after the writer has given up.
+        // Notify only the original recipient, before dispatching its successor.
+        if (!ok && q.playing && !target.isDestroyed()) {
+          try { target.send("home:control-cancelled", id); }
+          catch { /* The original frame may have closed during the timeout. */ }
+        }
       });
-      window()?.webContents.send("home:control", id, q);
+      library.identifyControl(q, id);
+      pending.set(id, request);
+      try { target.send("home:control", id, q); }
+      catch { request.finish(false); }
     });
   function changed() {
     window()?.webContents.send("home:changed");
@@ -308,9 +316,18 @@ export async function initHome(
       }
       case "detach":
         return deck.open();
-      case "control-result":
-        pending.get(id)?.(args.ok === true);
+      case "control-progress":
+        pending.get(id)?.progress(args.phase);
         return;
+      case "control-status":
+        return library.confirmsControl(id);
+      case "control-result": {
+        // Unblock the writer before waiting for its commit. The renderer may
+        // have started an effect that must stop if the transaction rolls back.
+        const control = pending.get(id);
+        if (!control?.finish(args.ok === true)) return false;
+        return library.confirmsControl(id);
+      }
       case "position": {
         if (library.recordPosition(id, args.position, args.revision, args.stopped === true, args.ended === true, args.seek === true))
           changed();
@@ -450,7 +467,7 @@ export async function initHome(
       deck.close();
       const q = library.queue();
       if (q.playing) library.persist({ ...q, playing: false, revision: q.revision + 1 });
-      for (const resolve of pending.values()) resolve(false);
+      for (const request of pending.values()) request.finish(false);
     },
   };
 }

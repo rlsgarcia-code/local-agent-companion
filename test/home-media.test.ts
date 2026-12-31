@@ -373,7 +373,7 @@ test("public browser confines requests and returns unique canonical video IDs", 
 });
 
 for (const agentRuntime of ["standard", "deep"])
-  for (const action of ["observed-gap", "observed-recheck", "observed-redirected", "observed-stop", "observed-progress", "observed-end", "wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
+  for (const action of ["consumed-observation", "unacknowledged", "unobserved-change", "unclassified-error", "observed-gap", "observed-recheck", "observed-redirected", "observed-stop", "observed-progress", "observed-end", "wrong-source", "wrong-active", "resume-other", "resume-jump", "resume-valid", "resume-missing", "changed-order", "stale-receipt", "repeated-targets", "video", "wrong-format", "partial-video", "partial-play", "partial-denied", "partial-mismatch", "partial-copies", "only-copies", "restricted-copies", "redirect-copies", "extra-operation", "decline-play", "invalid-arguments", "choice", "continuation", "lookup-only", "batch", "search", "discovery", "regression", "blocked", "create", "decline", "audio", "cancel-download", "transfer-error", "plan-read", "ranked-page"])
     test(agentRuntime + " Home " + action + " via service and host", async (t) => {
       const transferError = action === "transfer-error";
       const cancelled = action === "cancel-download" || transferError;
@@ -392,7 +392,8 @@ for (const agentRuntime of ["standard", "deep"])
       const wrongFormat = action === "wrong-format";
       const wrongSource = action === "wrong-source";
       const resume = action.startsWith("resume-");
-      const badPlayback = (resume && action !== "resume-valid") || action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
+      const ambiguous = action === "unclassified-error" || action === "unacknowledged" || action === "unobserved-change";
+      const badPlayback = ambiguous || (resume && action !== "resume-valid") || action === "changed-order" || action === "stale-receipt" || action === "wrong-active";
       const observations: Record<string,{revision:number;index:number;playing:boolean}> = {
         "observed-gap": {revision:7,index:0,playing:false},
         "observed-recheck": {revision:7,index:0,playing:false},
@@ -405,10 +406,11 @@ for (const agentRuntime of ["standard", "deep"])
       const recheck = action==="observed-recheck", redirected = action==="observed-redirected";
       const inspect = gap || recheck || redirected;
       const observed = observations[action];
+      const consumed = action === "consumed-observation";
       const repeated = action === "repeated-targets";
       const video = videoBatch || !!observed || action === "video" || wrongFormat;
       const selectedFormat = videoBatch ? { format:"video" } : {};
-      const audio = wrongSource || repeated || resume || badPlayback || copies || video || action === "audio" || ranked || refusedPlay || cancelled;
+      const audio = consumed || wrongSource || repeated || resume || badPlayback || copies || video || action === "audio" || ranked || refusedPlay || cancelled;
       const sourceId = "yt-0123456789a";
       const itemId = "e".repeat(64);
       const steps: {name:string;args:Record<string,unknown>;data:Record<string,unknown>}[] = [
@@ -433,6 +435,10 @@ for (const agentRuntime of ["standard", "deep"])
         if (recheck) steps.push({name:"media_get",args:{ids:[other]},data:{items:[{id:other,available:true}]}});
       }
       if (wrongSource) steps[1]!.data.sourceId = "yt-0123456789b";
+      // The original read must not authorize a second command, even if the
+      // executor can predict the next version from the first change.
+      if (consumed) steps.push({name:"media_player",args:{action:"pause",expectedRevision:4},
+        data:{revision:5,ids:[itemId],index:0,playing:false}});
       if (badPlayback || repeated) {
         const other = "a".repeat(64);
         steps[3]!.args.itemIds = [itemId, other, itemId];
@@ -917,16 +923,33 @@ for (const agentRuntime of ["standard", "deep"])
               continue;
             }
             if (audio) {
-              // An independent review may make one read after the last
-              // acknowledged change. Count writes and host approvals separately.
+              // A stopped operation may inspect prerequisites between two
+              // observations. None of these reads can dispatch a change.
+              if ((action==="observed-stop" || action==="observed-end") && hosts===steps.length && w.payload.tool==="media_get") {
+                assert.equal(observations,1);
+                const other = "a".repeat(64);
+                assert.deepEqual(w.payload.input,{ids:action==="observed-end" ? [itemId] : [itemId,other]});
+                await api("host.respond",{id:w.id,value:{ok:true,data:[
+                  ...(action==="observed-stop" ? [{id:other,available:false}] : []),{id:itemId,available:true}
+                ],detail:"inspected"}});
+                continue;
+              }
+              if (badPlayback && hosts===4) {
+                assert.equal(w.payload.tool,"media_player");
+                assert.deepEqual(w.payload.input,{action:"state"});
+                assert.equal(++observations,1);
+                const data = action==="unobserved-change" ? {...steps[3]!.data} : steps[2]!.data;
+                await api("host.respond",{id:w.id,value:{ok:true,data,detail:"observed"}});
+                continue;
+              }
               if (w.payload.tool === "media_player" &&
                   (w.payload.input as {action?:string}).action === "state" &&
-                  (hosts === steps.length && steps.at(-1)?.args.action === "play" ||
-                   observed?.playing && hosts === steps.length ||
-                   playAvailable && hosts === 6 && !mismatch)) {
+                  (consumed && hosts === 4 || hosts === steps.length && steps.at(-1)?.args.action === "play" ||
+                   (observed?.playing || action==="observed-stop" || action==="observed-end") && hosts === steps.length ||
+                   playAvailable && hosts === 6)) {
                 assert.deepEqual(w.payload.input, {action:"state"});
-                assert.equal(++observations,1);
-                const data = playAvailable ? lib!.queue() : steps.at(-1)!.data;
+                assert.ok(++observations <= (action==="observed-stop" || action==="observed-end" ? 2 : 1));
+                const data = consumed ? steps[3]!.data : playAvailable ? lib!.queue() : steps.at(-1)!.data;
                 await api("host.respond",{id:w.id,value:{ok:true,data,detail:"inspected"}});
                 continue;
               }
@@ -943,6 +966,7 @@ for (const agentRuntime of ["standard", "deep"])
                 await api("host.respond",{id:w.id,value:reply});
                 continue;
               }
+              if (consumed) assert.ok(hosts < 4, "second command without an intervening observation");
               if (action === "resume-missing") assert.ok(hosts < 3, "Unobserved change dispatched");
               const step = steps[hosts++];
               assert.ok(step, "Unexpected media operation");
@@ -957,7 +981,11 @@ for (const agentRuntime of ["standard", "deep"])
                 await api("host.respond",{id:w.id,value});
                 continue;
               }
-              const value = restricted && hosts===3
+              const value = action==="unclassified-error" && hosts===4
+                ? {ok:false,code:"unknown",error:"diagnostic should not leak"}
+                : ambiguous && hosts===4
+                ? {ok:false,error:"diagnostic should not leak"}
+                : restricted && hosts===3
                 ? {ok:false,code:"restricted",recovery:"skip_target",error:"Falha de teste"}
                 : cancelled && step.name === "media_acquire"
                 ? transferError ? {ok:false, code:"transport", recovery:"inspect_only", error:"Conexão interrompida"}
@@ -1018,7 +1046,7 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(queries[0],queries[1]);
           assert.equal(new Set(queries).size,10);
         }
-        assert.equal(hosts,action==="resume-missing" ? 3 :  playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat || wrongSource ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
+        assert.equal(hosts,consumed ? 4 : action==="resume-missing" ? 3 :  playAvailable ? (playApproved || mismatch ? 6 : 5) : copies ? partial ? 4 : redirect ? 2 : 3 : batch ? 11 : lookupOnly || cancelled || wrongFormat || wrongSource ? 2 : refusedPlay ? 3 : audio ? steps.length : action === "decline" ? 0 : 1);
         const final = store.run(reg, run.id);
         const message = (final.result as {message:import("../packages/contracts/src/desktop").DesktopMessage}).message;
         // One activity per host call, even when the stream says "finished"
@@ -1065,7 +1093,11 @@ for (const agentRuntime of ["standard", "deep"])
             assert.match(message.text,/Reprodução iniciada/);
           } else assert.doesNotMatch(message.text,/Reprodução iniciada/);
           assert.deepEqual(message.outputs?.report?.references, expected);
-          if (mismatch) assert.match(message.text,/não confirmou a fila/);
+          if (mismatch) {
+            assert.match(message.text,/não confirmou a fila/);
+            assert.equal(observations,1);
+            assert.match(message.text,/antes de repetir/);
+          }
           if (playAvailable) assert.deepEqual(lib!.queue().ids,playApproved || mismatch ? acquisitionIds : []);
           else assert.equal(calls,onlyCopies ? 3 : 4);
           return;
@@ -1084,15 +1116,25 @@ for (const agentRuntime of ["standard", "deep"])
           assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
           return;
         }
+        if (consumed) {
+          assert.equal(approvals,2);
+          assert.equal(hosts,4);
+          assert.equal(steps.length,5);
+          assert.ok(calls >= 5);
+          assert.deepEqual(message.outputs?.report?.references,[
+            {operation:"media_acquire",id:itemId},{operation:"media_player.play",id:itemId}
+          ]);
+          return;
+        }
         if (observed) {
           assert.equal(hosts,steps.length);
-          assert.equal(observations,action==="observed-progress"?1:0);
+          assert.equal(observations,action==="observed-progress"?1:action==="observed-stop" || action==="observed-end" ? 2 : 0);
           assert.equal(approvals,2);
           assert.deepEqual(message.outputs?.report?.references,[
             {operation:"media_acquire",id:itemId},{operation:"media_player.play",id:itemId}
           ]);
           if (action==="observed-stop" || inspect) {
-            if (gap) assert.match(message.text,/2 e 3/);
+            if (gap || action==="observed-stop") assert.match(message.text,/2 e 3/);
             assert.equal(message.outcome,"blocked");
             assert.match(message.text,/1 de 4/);
             assert.doesNotMatch(message.text,/A sequência segue em reprodução/);
@@ -1106,7 +1148,16 @@ for (const agentRuntime of ["standard", "deep"])
           assert.equal(final.state,"failed");
           assert.equal(message.outcome,"blocked");
           assert.deepEqual(message.outputs?.report?.references,[{operation:"media_acquire",id:itemId}]);
-          assert.match(message.text,/não confirmou a fila/);
+          assert.match(message.text,ambiguous ? /não confirmou a operação/ : /não confirmou a fila/);
+          assert.equal(observations,1);
+          assert.doesNotMatch(message.text,/Nenhuma operação ficou|diagnostic should not leak|Aula salva e em reprodução/);
+          assert.match(message.text,/antes de repetir/);
+          if (action==="unacknowledged" || action==="unclassified-error") assert.match(message.text,/registrada está vazia/);
+          if (action==="unobserved-change") {
+            assert.match(message.text,/ativa.*revisão mudou/i);
+            assert.match(message.text,/ordem registrada coincide/i);
+          }
+          if (action==="unacknowledged" || action==="unclassified-error") assert.match(message.text,/ordem registrada difere/i);
           assert.equal(events.filter(e=>e.id==="audio4").at(-1)?.status,"failed");
           return;
         }
@@ -1582,4 +1633,46 @@ test("planner and executor see the same effects for every state-changing player 
   assert.equal(new Set(Object.values(effects)).size, changes.length);
   assert.match(effects.next!,/one position/);
   assert.match(effects.play!,/CURRENT position/);
+});
+
+test("lost replies reconcile only the original committed control, including detached playback", async t => {
+  const dir = await fixture(t);
+  const root = path.join(dir, "catalog");
+  await mkdir(root);
+  const lib = new MediaLibrary(root, { allowed: () => false, search: async () => assert.fail("unexpected browser") });
+  t.after(() => lib.close());
+  const file = path.join(dir, "test.mp4");
+  await writeFile(file, "0000ftyp synthetic storage test");
+  const { item } = await lib.importLocal(file, "link");
+  const input = { action: "play", expectedRevision: 0, itemIds: [item.id] };
+  const control = (id: string, ok = true) => async (q: import("../desktop/media-library").Queue) => {
+    lib.identifyControl(q, id);
+    return ok;
+  };
+  await assert.rejects(lib.invoke("media_player", input, "rejected", false, control("first", false)));
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(root, "catalog.sqlite"));
+  try {
+    db.exec("CREATE TRIGGER refuse BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT, 'receipt failure'); END");
+    await assert.rejects(lib.invoke("media_player", input, "rollback", false, control("rolled-back")), /receipt failure/);
+    assert.equal(lib.queue().revision, 0);
+    assert.equal(await lib.confirmsControl("rolled-back"), false);
+    db.exec("DROP TRIGGER refuse");
+  } finally {
+    db.close();
+  }
+  await lib.invoke("media_player", input, "accepted", false, control("second"));
+  assert.equal(await lib.confirmsControl("rolled-back"), false);
+  assert.equal(await lib.confirmsControl("first"), false);
+  assert.equal(await lib.confirmsControl("second"), true);
+  await lib.invoke("media_player", input, "accepted", false, control("replay"));
+  assert.equal(await lib.confirmsControl("replay"), false);
+  await lib.transport("select", 1, 0, control("third"));
+  assert.equal(await lib.confirmsControl("second"), false);
+  assert.equal(await lib.confirmsControl("third"), true);
+  await lib.transport("pause", 2, undefined, control("pause"));
+  assert.equal(await lib.confirmsControl("third"), false);
+  assert.equal(await lib.confirmsControl("pause"), true);
+  lib.persist({ ...lib.queue(), playing: true, revision: 4 });
+  assert.equal(await lib.confirmsControl("pause"), false);
 });

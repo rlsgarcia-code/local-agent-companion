@@ -127,6 +127,9 @@ export const validationProof = z.object({
   targets: z.array(z.string().max(4096)).max(32), inputs: z.array(z.string().max(4096)).max(32),
   command: z.string().max(3000), targetHash: digest, testHash: digest, contractHash: digest,
   image: z.string().max(256), imageId: z.string().max(80), executable: z.string().max(128),
+  // Set only by the host after comparing the full output to the authorized snapshot.
+  // Historical reports without this marker keep their failed observations.
+  replayedInput: z.literal(true).optional(),
   method: z.string().max(800), expected: z.string().max(300), limits: z.string().max(500),
   justification: z.string().max(500), accepted: z.boolean().optional(),
 });
@@ -157,6 +160,8 @@ export const desktopReport = z.object({
     origin: z.enum(["docker", "edit"]), command: z.number().optional(),
   })).max(100),
   validationCriteria: criterionIds.optional(),
+  // Optional for existing reports. IDs refer to criteria in the same snapshot.
+  behaviorCriteria: criterionIds.optional(),
   research: z.object({ hosted: z.number(), local: z.number(), repeated: z.number() }).optional(),
   validations: z.array(z.object({
     validator: z.string().max(100), snapshot: z.string().max(64),
