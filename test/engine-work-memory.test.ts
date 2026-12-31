@@ -164,6 +164,7 @@ test("Mac captures chat-only work outside the response path and injects it into 
   const evaluator = { withStructuredOutput: (_schema: unknown, { name }: { name: string }) => ({
     invoke: async (messages: BaseMessage[]) => {
       if (name === "task_contract") initial.push(messages.map(item => item.text).join("\n"));
+      if (name === "completion_verdict") return { verdict: "satisfied", reason: "The response acknowledged the user's choice." };
       if (name !== "workspace_work_synthesis") return { outcome: "answer", objective: "Retomar captura contínua", requiredEvidence: "none" };
       calls++;
       if (calls === 1) { synthesisStarted(); await gate; }

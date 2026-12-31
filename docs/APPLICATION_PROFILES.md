@@ -48,7 +48,7 @@ Negocie cada extensão com `engineInfo()` antes de abrir dados. Mantenha os arte
 
 | Entrega | Motor e SDK mínimos para reproduzir o exemplo | Capacidades exigidas | Se ausentes |
 | --- | --- | --- | --- |
-| Mídia local no Mac (TypeScript) | 1.1.23 | `app-media-v1` e desktop compatível | Desabilitar a integração de mídia se faltar o desktop ou a capacidade |
+| Mídia local no Mac (TypeScript) | 1.1.22 | `app-media-v1` e desktop compatível | Desabilitar a integração de mídia se faltar o desktop ou a capacidade |
 | Perfil e decisões | 1.1.21 | `app-catalog-v1`, `app-decisions-v1` | Desabilitar o agente especializado. O CRUD genérico por chave não implementa herança |
 | Plano e efeito | 1.1.21 para o exemplo completo | `goals`, `durable-approvals`, `bound-tool-receipts`, `public-session-snapshots`, `human-input-v1` mais o perfil da primeira entrega | Clientes anteriores podem usar sessões e objetivos conforme o handshake. Efeitos desconhecidos permanecem pendentes |
 | Passagem entre aplicativos | 1.1.21 | `app-handoff-v1` nos dois registros, na mesma instalação e projeto | Deixar a solicitação na origem e explicar qual atualização falta |

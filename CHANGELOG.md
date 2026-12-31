@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.23
+
+### Mac candidate with engine and SDK 1.1.23
+- Add Media Creation and project Artifacts with in-chat review, local models and optional individual consent for external image requests.
+- Bring B126 validation evidence, scoped conversation references and ordered action recovery into the Mac client. Preserve the app-media-v1 minimum of 1.1.22 and protocol 1.0.
+
 ## 0.13.21
 
 ### Engine and SDK 1.1.21 candidate
