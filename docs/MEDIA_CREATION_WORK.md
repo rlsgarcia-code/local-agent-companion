@@ -93,3 +93,9 @@ montagem até 90 s. `test/creation.test.ts` cobre permissões, limites,
 recuperação do recibo e idempotência. Testes com pesos locais no Mac usam
 um perfil isolado e referências sintéticas. Assinatura, instalação e avaliação
 visual de uma cena do usuário têm aceite separado.
+
+## Direção e pós LTX no Apple Silicon · revisão local
+
+Objetivo e aceite. Dar ao agente as escolhas de direção e correção por plano, restritas ao que o adaptador executa. Conferir com catálogo, pedidos inválidos, duas imagens, guia, preservação de quadros, som, falha e retomada. Ver [manual, limites e evidências](LTX_DIRECAO_E_POS.md) e [leituras aplicadas](LTX_LEITURAS.md).
+
+Bloco Engine · coordenação única nesta árvore `worktrees/companion/engine-creation`, ramo `dev/mac-0.13.24-creation-sequence`, sobre a base indicada no manual. Contrato opcional de criação em `packages/contracts/src/creation.ts`, direção em agent-core, autorização e executor em agent-service, worker Python e testes em test/. Consumidores consultam o catálogo do motor que está executando. Preservar histórico, escopos, revisão, guias e consentimentos. Órbita serve de referência externa, sem imports ou alteração de produto. Esta etapa entrega fonte e provas locais. Assinatura, instalação, integração no aplicativo principal e aceite do autor exigem evidências próprias.

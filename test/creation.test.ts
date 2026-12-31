@@ -407,6 +407,63 @@ test("artefatos · LTX exige duas imagens selecionadas e distingue o vídeo guia
 });
 
 
+test("vídeo · direção temporal por modelo e planejamento por passagem", async (t) => {
+  const { vault, owner } = project(t);
+  const catalog = await vault.invoke("a", owner, "creation_catalog", {}, randomUUID(), new AbortController().signal);
+  const data = JSON.parse(catalog.detail);
+  const focused = await vault.invoke("a", owner, "creation_catalog", { engine: "ltx" }, randomUUID(), new AbortController().signal);
+  const [profile] = JSON.parse(focused.detail);
+  assert.ok(profile.operations.controls.some((op: { fields: string[] }) => op.fields?.includes("keyframeAt")));
+  assert.match(data.videoDirection, /segmentPrompts/);
+  assert.match(data.available.find((p: { engine: string }) => p.engine === "ltx").guide, /beats/);
+  const request = (args: Record<string, unknown>) =>
+    normalize(creationRequest.parse({ engine: "ltx", title: "Tomada", prompt: "Stable camera.", frames: 97, ...args }));
+  const beats = ["A figure stands up.", "The figure walks away."];
+  const segmentPrompts = [...beats, "Empty room."];
+  assert.deepEqual(request({ beats }).beats, beats);
+  assert.throws(() => request({ beats: ["  ", "motion"] }));
+  assert.throws(() => request({ beats, engine: "wan" }));
+  assert.throws(() => request({ beats, frames: 121 }));
+  assert.throws(() => request({ beats, frames: 48 }));
+  assert.throws(() => request({ beats, inputs: { guide: randomUUID(), base: randomUUID() } }));
+  assert.throws(() => request({ beats, prompt: "x".repeat(1800) }));
+  assert.throws(() => request({ segmentPrompts, frames: 120 }));
+  assert.throws(() => request({ engine: "depth", frames: 360, segmentPrompts }));
+  assert.throws(() => request({ frames: 168, segmentPrompts }), /2 instruções/);
+  for (const engine of ["ltx", "wan"]) {
+    const planned = request({ engine, frames: 264, segmentPrompts });
+    assert.deepEqual(planned.segmentPrompts, segmentPrompts);
+    assert.equal(planned.steps, engine === "ltx" ? 8 : 12);
+  }
+});
+
+test("vídeo · separar som, guia, pose e edição e rejeitar controles ignorados", () => {
+  const shot = (options: Record<string, unknown>) =>
+    normalize(creationRequest.parse({ engine: "ltx", title: "Versão", prompt: "A hand opens a door.", ...options }));
+  const base = randomUUID(), guide = randomUUID(), keyframe = randomUUID(), clip = randomUUID();
+  const controlled = { inputs: { base, guide }, cameraSource: "fixed", roles: "one figure at left" };
+  assert.equal(shot({ ...controlled, controlStrength: 0.85 }).controlStrength, 0.85);
+  assert.equal(shot({ inputs: { base, keyframe }, keyframeAt: 20 }).keyframeAt, 20);
+  for (const motion of ["relative", "canny", "luminance"])
+    assert.equal(shot({ engine: "depth", inputs: { clip }, motion }).motion, motion);
+  assert.equal(shot({ nativeAudio: true, frames: 113 }).nativeAudio, true);
+  assert.equal(shot({ engine: "a2v", inputs: { audio: randomUUID(), base }, start: 2, frames: 25 }).steps, 8);
+  assert.equal(shot({ engine: "retake", inputs: { clip }, start: 8, frames: 32 }).start, 8);
+  assert.equal(shot({ engine: "extend", inputs: { clip }, frames: 96 }).frames, 96);
+  for (const invalid of [
+    { nativeAudio: true, frames: 120 }, { ...controlled, nativeAudio: true },
+    { ...controlled, roles: "  " }, { ...controlled, beats: ["start", "stop"] },
+    { ...controlled, inputs: { base, guide, keyframe }, keyframeAt: 12 },
+    { controlStrength: 0.4 }, { cameraSource: "fixed" }, { motion: "canny" },
+    { inputs: { keyframe }, keyframeAt: 48 }, { keyframeStrength: 0.5 },
+    { engine: "retake", inputs: { clip }, frames: 97 },
+    { engine: "extend", inputs: { clip }, start: 1, frames: 32 },
+    { engine: "extend", inputs: { clip }, frames: 49 },
+    { engine: "a2v", inputs: {} }, { engine: "a2v", inputs: { audio: randomUUID() }, frames: 104 },
+    { steps: 7 }, { guidance: 5 }, { negative: "blur" }, { strength: 0.1 },
+  ]) assert.throws(() => shot(invalid), JSON.stringify(invalid));
+});
+
 test("vídeo · duração exata a 24 fps e limites de cada perfil", () => {
   const shot = (engine: string, frames: number) =>
     normalize(creationRequest.parse({ title: "Cena", engine, frames, prompt: "motion" }));

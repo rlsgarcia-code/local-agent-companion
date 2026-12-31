@@ -165,6 +165,12 @@ def motion():
     import video_local
 
     if engine == "depth":
+        if request.get("motion") == "canny":
+            import video_local
+
+            video_local.edges(source["clip"], "guide.mp4", frames, ffmpeg, w, h)
+            output("Bordas Canny", "guide.mp4")
+            return
         if request.get("motion") == "luminance":
             ff(
                 "-i",
@@ -195,6 +201,7 @@ def motion():
     end_frame = source.get("endFrame")
     for ref, name, label in (
         (base, "initial.png", "Imagem inicial"),
+        (source.get("keyframe"), "pose.png", "Pose intermediária"),
         (end_frame, "final.png", "Imagem final"),
     ):
         if ref:
@@ -207,6 +214,11 @@ def motion():
     config = dict(
         family=engine,
         instrucao=prompt,
+        beats=request.get("beats"),
+        som=request.get("nativeAudio", False),
+        audio="conditioning.wav" if engine == "a2v" else None,
+        pose=(request["keyframeAt"], request.get("keyframeStrength", 0.8))
+        if source.get("keyframe") else None,
         largura=w,
         altura=h,
         seed=seed,
@@ -221,6 +233,10 @@ def motion():
         guia=request.get("guidance", 5),
     )
     if guide:
+        config.update(controle=request.get("controlStrength", 1.0),
+                      revision=request.get("profileRevision"),
+                      digest=request.get("controlDigest"), camera=request["cameraSource"],
+                      papeis=request["roles"])
         camera = {
             "fixed": "Locked camera, static framing.",
             "directed": "Follow the camera direction in the description.",
@@ -229,6 +245,16 @@ def motion():
         config["instrucao"] += (
             " " + request["roles"] + " " + camera[request["cameraSource"]]
         )
+    if engine == "a2v":
+        # The encoder needs 8n+1 frames, including the optional trim guard.
+        ff("-i", source["audio"], "-map", "0:a:0", "-af",
+           f"aresample=48000,atrim=start_sample={request['start'] * 2000}:end_sample={(request['start'] + frames) * 2000},asetpts=N/SR/TB",
+           "-ac", 2, "-c:a", "pcm_s16le", "source.wav")
+        if int(info("source.wav")["streams"][0]["duration_ts"]) != frames * 2000:
+            raise ValueError("A gravação autorizada é mais curta que o intervalo solicitado.")
+        output("Áudio de referência", "source.wav")
+        ff("-i", "source.wav", "-af", f"apad=whole_len={(n + 1) * 2000}", "conditioning.wav")
+
     video_local.render(
         config,
         str(out / "initial.png") if base else None,
@@ -237,6 +263,8 @@ def motion():
         guide,
         str(out / "final.png") if end_frame else None,
     )
+    if guide:
+        output("Condições da tomada", "control.json")
     output("Saída do modelo", "model.mp4")
     # The LTX guide shapes the motion. Pin the requested stills in the delivered
     # clip too, including when an extra padding frame is trimmed for 8n shots.
@@ -277,6 +305,22 @@ def motion():
     ) != (w, h):
         raise ValueError("Confira a geometria e os quadros da tomada.")
     output("Tomada muda", "take.mp4")
+    if engine == "a2v" or request.get("nativeAudio"):
+        if engine == "a2v":
+            track = "source.wav"
+        else:
+            track = "sound.wav"
+            ff("-i", "model.mp4", "-map", "0:a:0", "-ar", 48000, "-t", frames / 24,
+               "-c:a", "pcm_s24le", track)
+            output("Som nativo da tomada", track)
+        ff("-i", "take.mp4", "-i", track, "-map", "0:v:0", "-map", "1:a:0",
+           "-c:v", "copy", "-c:a", "aac", "-af", "apad", "-t", frames / 24, "scene.mp4")
+        streams = info("scene.mp4")["streams"]
+        if not any(s["codec_type"] == "audio" for s in streams) or not any(
+            s["codec_type"] == "video" and int(s["nb_read_frames"]) == frames for s in streams
+        ):
+            raise ValueError("Confira a duração do vídeo e o som da cena.")
+        output("Tomada com áudio", "scene.mp4")
 
 
 def audio():
@@ -529,7 +573,11 @@ def timeline():
 def main():
     if engine in ("flux", "qwen", "study", "sd"):
         image()
-    elif engine in ("ltx", "wan", "depth"):
+    elif engine in ("retake", "extend"):
+        import video_edit
+
+        video_edit.render(request, weights, ffmpeg, ff, info, output)
+    elif engine in ("ltx", "a2v", "wan", "depth"):
         motion()
     elif engine in ("camera", "mix", "slice", "compose"):
         timeline()

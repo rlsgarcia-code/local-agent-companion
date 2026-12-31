@@ -35,7 +35,8 @@ if kind in ("video", "audio"):
     if kind == "video":
         stream = next(s for s in info["streams"] if s["codec_type"] == "video")
         meta.update(
-            width=stream["width"], height=stream["height"], fps=stream["avg_frame_rate"]
+            width=stream["width"], height=stream["height"], fps=stream["avg_frame_rate"],
+            **({"frames": int(stream["nb_frames"])} if stream.get("nb_frames", "").isdigit() else {}),
         )
         labels.append("vídeo " + stream["codec_name"])
     else:

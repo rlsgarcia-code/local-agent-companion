@@ -44,12 +44,22 @@ def verify(path, frames, request, info):
 def render(request, root, ff, info, output):
     home = Path.cwd()
     files = request["files"]
+    if any(Path(p).resolve().is_relative_to(home.resolve()) for p in files.values()):
+        raise ValueError("A referência deve ficar fora da área privada de saída.")
     block = 4 if request["engine"] == "wan" else 8
     total = request["frames"]
     parts = list(windows(total, block))
+    prompts = request.get("segmentPrompts")
+    if prompts is not None and len(prompts) != len(parts):
+        raise ValueError("Informe uma instrução por trecho.")
     guide = files.get("guide")
     if guide:
         verify(Path(guide), total + 1, request, info)
+    sources = {role: digest(Path(name)) for role, name in files.items()}
+    recipe = {k: v for k, v in request.items() if k not in ("files", "segmentPrompts", "prompt")}
+    signature = hashlib.sha256(json.dumps(
+        dict(options=recipe, sources=sources), sort_keys=True
+    ).encode()).hexdigest()
     # The broker revalidates the source hashes, grants and model revision on restart.
     # Reuse only an intact prefix from this private job.
     reuse = True
@@ -62,13 +72,29 @@ def render(request, root, ff, info, output):
         part = Path(f"part-{i+1:02}.mp4")
         guard = Path(f"guard-{i+1:02}.png")
         marker = Path(f"part-{i+1:02}.json")
-        plan = dict(start=start, stop=stop, seed=seed)
+        prompt = prompts[i] if prompts else request.get("prompt", "")
+        plan = dict(start=start, stop=stop, seed=seed, prompt=prompt, recipe=signature)
+        if base:
+            plan["initial"] = digest(Path(base))
+        if guide:
+            plan.update(guide=sources["guide"], controlStart=start, controlStop=stop+1)
+        if stop == total and "endFrame" in sources:
+            plan["final"] = sources["endFrame"]
         if reuse and all(
             p.is_file() and not p.is_symlink() for p in (marker, part, guard)
         ):
-            saved = dict(**plan, video=digest(part), transition=digest(guard))
             try:
-                reuse = json.loads(marker.read_text()) == saved
+                previous = json.loads(marker.read_text())
+                saved = dict(**plan, video=digest(part), transition=digest(guard))
+                if guide:
+                    if isinstance(previous, dict):
+                        saved["control"] = previous.get("control")
+                        saved["inference"] = previous.get("inference")
+                reuse = previous == saved and (not guide or (
+                    isinstance(saved.get("control"), str) and len(saved["control"]) == 64
+                    and isinstance(saved.get("inference"), dict)
+                    and saved["inference"].get("guide") == saved["control"]
+                ))
             except (UnicodeError, json.JSONDecodeError):
                 reuse = False
         else:
@@ -90,8 +116,8 @@ def render(request, root, ff, info, output):
                     "-an",
                     "-c:v",
                     "libx264",
-                    "-crf",
-                    8,
+                    "-qp",
+                    0,
                     "-pix_fmt",
                     "yuv420p",
                     cut,
@@ -101,8 +127,12 @@ def render(request, root, ff, info, output):
             if stop == total and files.get("endFrame"):
                 inputs["endFrame"] = files["endFrame"]
             child = dict(
-                request, seed=seed, frames=size, files=inputs, sequencePart=True
+                request, prompt=prompt, seed=seed, frames=size, files=inputs, sequencePart=True
             )
+            if guide:
+                plan["control"] = digest(cut)
+                child["controlDigest"] = plan["control"]
+            child.pop("segmentPrompts", None)
             # Fresh MLX process per pass. Inherit the job process group for cancellation.
             subprocess.run(
                 [
@@ -116,6 +146,13 @@ def render(request, root, ff, info, output):
                 text=True,
                 check=True,
             )
+            if guide and digest(cut) != plan["control"]:
+                raise ValueError("O controle mudou durante a inferência.")
+            if guide:
+                receipt = json.loads((work / "control.json").read_text())
+                if receipt.get("guide") != plan["control"]:
+                    raise ValueError("A inferência não confirmou o recorte solicitado.")
+                plan["inference"] = receipt
             native = work / "model.mp4"
             verify(native, size + 1, request, info)
             take = work / "take.mp4"
@@ -162,7 +199,13 @@ def render(request, root, ff, info, output):
     )
     verify(Path("take.mp4"), total, request, info)
     Path("sequence.json").write_text(
-        json.dumps(dict(fps=24, frames=total, parts=manifest), indent=2)
+        json.dumps(
+            dict(fps=24, frames=total, engine=request["engine"],
+                 width=request["width"], height=request["height"],
+                 steps=request.get("steps"), parts=manifest, inputs=sources,
+                 output=digest(Path("take.mp4")), interval="[start,stop)"),
+            ensure_ascii=False, indent=2,
+        )
     )
     output("Sequência · intervalos e sementes", "sequence.json")
     output(f"Vídeo completo · {total / 24:g} s · {len(parts)} trechos", "take.mp4")

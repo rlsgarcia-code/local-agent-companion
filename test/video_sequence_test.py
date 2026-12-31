@@ -70,7 +70,7 @@ def raw(p):
 
 
 # Exercise the actual FFmpeg path with a controlled model double.
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as assets:
     os.chdir(tmp)
     path = Path.cwd()
     ff(
@@ -85,13 +85,17 @@ with tempfile.TemporaryDirectory() as tmp:
         "guide.mp4",
     )
     ff("-i", "guide.mp4", "-frames:v", 1, "start.png")
+    os.link("start.png", Path(assets, "start.png"))
+    os.link("guide.mp4", Path(assets, "guide.mp4"))
     request = dict(
         engine="ltx",
         frames=168,
+        prompt="A continuous shot.",
+        segmentPrompts=["First camera angle", "Second camera angle"],
         seed=2147483647,
         width=128,
         height=128,
-        files=dict(base=str(path / "start.png"), guide=str(path / "guide.mp4")),
+        files=dict(base=str(Path(assets, "start.png")), guide=str(Path(assets, "guide.mp4"))),
     )
     actual = subprocess.run
     history = []
@@ -102,10 +106,14 @@ with tempfile.TemporaryDirectory() as tmp:
         r = json.loads(kw["input"])
         i = len(history)
         history.append(r["seed"])
+        assert "segmentPrompts" not in r
+        assert r["controlDigest"] == seq.digest(Path(r["files"]["guide"]))
+        assert r["prompt"] == request["segmentPrompts"][int(r["seed"] == 0)]
         assert r["frames"] in (88, 80) and r["sequencePart"]
         if i == 1:
             raise InterruptedError()
         local = kw["cwd"]
+        (local / "control.json").write_text(json.dumps({"guide": r["controlDigest"]}))
         if r["seed"] == 0:
             assert (
                 Path(r["files"]["base"]).read_bytes()
@@ -139,6 +147,31 @@ with tempfile.TemporaryDirectory() as tmp:
         seq.render(request, root, ff, info, lambda *x: None)
         assert history[-2:] == [2147483647, 0]
         print("corrupted prefix regenerated OK")
+        Path("take.mp4").unlink()
+        request["segmentPrompts"][1] = "New direction"
+        seq.render(request, root, ff, info, lambda *x: None)
+        assert history == [2147483647, 0, 0, 2147483647, 0, 0]
+        summary = json.loads(Path("sequence.json").read_text())
+        assert [p["prompt"] for p in summary["parts"]] == request["segmentPrompts"]
+        a, b = summary["parts"]
+        assert (a["controlStart"], a["controlStop"]) == (0, 89)
+        assert (b["controlStart"], b["controlStop"]) == (88, 169)
+        assert a["transition"] == b["initial"]
+        assert summary["inputs"]["guide"] == seq.digest(Path("guide.mp4"))
+        assert a["control"] != b["control"]
+        assert all(x["inference"]["guide"] == x["control"] for x in (a, b))
+        assert summary["output"] == seq.digest(Path("take.mp4"))
+        Path("take.mp4").unlink()
+        marker = Path("part-02.json")
+        corrupt = json.loads(marker.read_text())
+        corrupt["inference"]["guide"] = a["control"]
+        marker.write_text(json.dumps(corrupt))
+        n = len(history)
+        seq.render(request, root, ff, info, lambda *x: None)
+        assert history[n:] == [0]
+        assert json.loads(marker.read_text())["inference"]["guide"] == b["control"]
+        print("divergent guide receipt regenerated OK")
+        del request["segmentPrompts"]
 
     # Largest output set. Simulate only the model, not packaging or time stamps.
     Path("take.mp4").unlink()
@@ -151,7 +184,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if args[0] != sys.executable:
             return actual(args, **kw)
         inputs = json.loads(kw["input"])
-        assert inputs["frames"] == 120
+        assert inputs["frames"] == 120 and inputs["prompt"] == request["prompt"]
         n = len(outputs)
         if n:
             assert Path(inputs["files"]["base"]).name == f"guard-{n:02}.png"

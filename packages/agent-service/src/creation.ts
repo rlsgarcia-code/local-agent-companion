@@ -26,6 +26,8 @@ import {
   engines,
   engineKey,
   creationTools,
+  videoDirection,
+  videoOperations,
   id as artifactId,
   creationRequest,
   creationControls,
@@ -125,6 +127,15 @@ function decode<T>(row: unknown): T {
 }
 function check(value: unknown, message: string): asserts value {
   if (!value) throw Error(message);
+}
+// Only authorized geometry and timeline hints cross the model boundary.
+function geometry(item: Pick<Item, "metadata" | "kind">) {
+  if (item.kind !== "image" && item.kind !== "video") return {};
+  const { width, height, seconds, fps, frames } = item.metadata ?? {};
+  if (typeof width !== "number" || typeof height !== "number") return {};
+  if (item.kind === "video" && typeof seconds === "number" && typeof fps === "string")
+    return { width, height, seconds, fps, ...(typeof frames === "number" ? { frames } : {}) };
+  return { width, height };
 }
 function publicItem(item: Item) {
   const {
@@ -420,7 +431,7 @@ export class CreationVault {
     return this.grants(scope, owner.run).flatMap((p) => {
       try {
         const i = this.item(scope, p.id);
-        return [{ ...p, title: i.title, engine: i.engine, kind: i.kind, stage: i.stage, version: i.version }];
+        return [{ ...p, ...geometry(i), title: i.title, engine: i.engine, kind: i.kind, stage: i.stage, version: i.version }];
       } catch {
         return [];
       }
@@ -448,7 +459,7 @@ export class CreationVault {
       if (!id) continue;
       const i = this.item(scope, id),
         grant = grants.find((g) => g.id === id);
-      const expected = ["base", "endFrame", "style", "view1", "view2"].includes(role)
+      const expected = ["base", "endFrame", "keyframe", "style", "view1", "view2"].includes(role)
         ? "image"
         : ["clip", "guide", "replacement"].includes(role)
           ? "video"
@@ -456,17 +467,19 @@ export class CreationVault {
       if (i.engine === "import" && ["audio", "video"].includes(i.kind))
         check(grant, "Indique este arquivo para o pedido atual.");
       if (role === "guide" && i.kind === "image")
-        throw Error("guide exige vídeo de profundidade. Para duas imagens use ltx com base e endFrame, sem guide.");
+        throw Error("guide exige vídeo de controle do perfil depth. Para duas imagens use ltx com base e endFrame, sem guide.");
       check(i.kind === expected, "Tipo incorreto para " + role);
 
-      if ((role === "base" || role === "endFrame") && ["ltx", "wan", "camera"].includes(r.engine))
+      if (["base", "endFrame", "keyframe"].includes(role) && ["ltx", "wan", "a2v", "camera"].includes(r.engine))
         check(
           i.state === "accepted" || grant || (i.state === "inbox" && j.authorized?.includes(i.id)),
-          role === "endFrame" ? "Escolha a imagem final antes de animar." : "Escolha a personagem ou imagem inicial antes de animar.",
+          role === "keyframe" ? "Escolha a pose intermediária antes de animar."
+            : role === "endFrame" ? "Escolha a imagem final antes de animar."
+            : "Escolha a personagem ou imagem inicial antes de animar.",
         );
       if (role === "guide") {
         check(
-          i.engine === "depth" && i.request?.width === r.width && i.request?.height === r.height,
+          i.engine === "depth" && i.name === "guide.mp4" && i.request?.width === r.width && i.request?.height === r.height,
           "Use um guia autorizado na resolução exata da tomada.",
         );
       }
@@ -574,7 +587,10 @@ export class CreationVault {
       const { engine } = creationTools.creation_catalog.parse(input);
       const profiles = this.executor.catalog(engine);
       const optional = unavailableServices;
-      if (engine) return { ok: true, detail: JSON.stringify(profiles) };
+      if (engine) {
+        const operations = videoOperations[engine];
+        return { ok: true, detail: JSON.stringify(operations ? profiles.map((p) => ({ ...p, operations })) : profiles) };
+      }
       const ranked = profiles.sort((a, b) => Number(b.ready) - Number(a.ready));
       const summary = ranked.map((p) => ({
         engine: p.key,
@@ -587,6 +603,7 @@ export class CreationVault {
       return {
         ok: true,
         detail: JSON.stringify({
+          videoDirection,
           available: summary.filter((p) => p.ready),
           optional: summary.filter((p) => !p.ready),
           blocked: optional,
@@ -611,6 +628,7 @@ export class CreationVault {
             stage: i.stage,
             pinned: i.pinned,
             observed: i.observed,
+            ...geometry(i),
             inputs: i.inputs,
           })),
         ),
@@ -636,6 +654,12 @@ export class CreationVault {
           job: job.id,
           state: job.status,
           detail: job.detail,
+          ...(job.status === "complete" && (req.engine === "a2v" || req.nativeAudio)
+            ? { finalVideoId: job.items.at(-1), fps: 24, frames: req.frames }
+            : {}),
+          ...(job.status === "complete" && ["retake", "extend"].includes(req.engine)
+            ? { finalVideoId: job.items.at(-1), fps: 24, editedFrames: req.frames }
+            : {}),
           ...(job.status === "complete" && isSequence(req)
             ? {
                 finalVideoId: job.items.at(-1),
@@ -653,6 +677,7 @@ export class CreationVault {
               kind: i.kind,
               version: i.version,
               inputs: i.inputs,
+              ...geometry(i),
             };
           }),
         }),
@@ -819,6 +844,17 @@ export class CreationVault {
           } else progress("Conferindo resultados recuperados");
           signal.throwIfAborted();
           const outputs = labels.parse(JSON.parse(readFileSync(join(stage, "complete.json"), "utf8")));
+          if (j.engine === "a2v" || j.request.nativeAudio)
+            check(
+              outputs.at(-1)?.file === "scene.mp4" && outputs.some((o) => o.file === "take.mp4") &&
+                outputs.some((o) => o.file === (j.engine === "a2v" ? "source.wav" : "sound.wav")),
+              "Confira a cena, a tomada muda e a pista de áudio.",
+            );
+          if (j.engine === "retake" || j.engine === "extend")
+            check(
+              outputs.map((o) => o.file).join(",") === "context.mp4,model.mp4,patch.mp4,take.mp4",
+              "A edição não entregou todas as etapas.",
+            );
           if (isSequence(j.request))
             check(
               outputs.at(-1)?.file === "take.mp4" && outputs.length === Math.ceil(j.request.frames / 120) + 2,

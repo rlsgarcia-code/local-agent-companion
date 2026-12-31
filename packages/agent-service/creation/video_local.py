@@ -150,7 +150,17 @@ def render(config, imagem, destino, raiz, guia, final=None):
     if guia:
         from ltx_pipelines_mlx.ic_lora import ICLoraPipeline
 
-        controle = [(str(guia), 1.0)]
+        import hashlib
+        import json
+        import mlx.core as mx
+        import time
+
+        def sha(arquivo):
+            with Path(arquivo).open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+
+        inicio = time.monotonic()
+        controle = [(str(guia), config.get("controle", 1.0))]
         adaptadores = [(str(raiz / "union" / "union.safetensors"), 1.0)]
         modelo = ICLoraPipeline(
             model_dir=str(raiz / "ltx"),
@@ -159,6 +169,17 @@ def render(config, imagem, destino, raiz, guia, final=None):
             low_ram_streaming=True,
         )
         modelo.generate_audio = False
+        registro = {
+            "revision": config.get("revision"),
+            "operation": "union", "guide": sha(guia), "first": sha(imagem),
+            "adapter": sha(adaptadores[0][0]), "strength": controle[0][1],
+            "adapterStrength": adaptadores[0][1], "passes": 1,
+            "frames": config["quadros_modelo"], "fps": 24,
+            "camera": config["camera"], "roles": config["papeis"],
+            "prompt": config["instrucao"], "seed": config["seed"],
+        }
+        if config.get("digest") and registro["guide"] != config["digest"]:
+            raise ValueError("O controle recortado diverge da entrada esperada.")
 
         modelo.generate_and_save(
             prompt=config["instrucao"],
@@ -172,17 +193,22 @@ def render(config, imagem, destino, raiz, guia, final=None):
             seed=config["seed"],
             single_stage=True,
         )
+        if sha(guia) != registro["guide"] or sha(imagem) != registro["first"]:
+            raise ValueError("A condição mudou durante o processamento.")
+        registro.update(seconds=round(time.monotonic()-inicio, 3),
+                        peakMlxBytes=mx.get_peak_memory(), generated=sha(destino))
+        Path("control.json").write_text(json.dumps(registro, ensure_ascii=False, indent=2))
         return
     from ltx_pipelines_mlx import cli
 
     sys.argv = [
         "ltx-2-mlx",
-        "generate",
+        "a2v" if config.get("audio") else "generate",
         "--distilled",
         "--model",
         str(raiz / "ltx"),
         "--prompt",
-        config["instrucao"],
+        " " + config["instrucao"] if config["instrucao"].startswith("-") else config["instrucao"],
         "--seed",
         str(config["seed"]),
         "--width",
@@ -193,18 +219,31 @@ def render(config, imagem, destino, raiz, guia, final=None):
         str(config["quadros_modelo"]),
         "--frame-rate",
         "24",
-        "--no-audio",
-        "--tile-frames",
-        str(config["blocos_tempo"]),
-        "--tile-spatial",
-        str(config["blocos_espaco"]),
+        *(
+            ["--audio", config["audio"]]
+            if config.get("audio")
+            else [
+                *([] if config.get("som") else ["--no-audio"]),
+                "--tile-frames", str(config["blocos_tempo"]),
+                "--tile-spatial", str(config["blocos_espaco"]),
+            ]
+        ),
         "--low-ram",
         "--output",
         destino,
     ]
+    beats = config.get("beats") or ()
+    # MLX rounds automatic lengths up, which can starve the last action.
+    if beats:
+        slots, extra = divmod(1 + (config["quadros_modelo"] - 1) // 8, len(beats))
+    for i, beat in enumerate(beats):
+        sys.argv.extend(["--segment", " " + beat, str(slots + int(i < extra))])
     if imagem is not None:
         sys.argv.extend(["--image", imagem, "0", "1.0"])
 
+    if config.get("pose"):
+        frame, strength = config["pose"]
+        sys.argv.extend(["--image", "pose.png", str(frame), str(strength), "guide"])
     if final:
         sys.argv.extend(["--image", final, "last", "1.0", "guide"])
 
@@ -325,3 +364,44 @@ def depth(pasta, trecho, destino, total, guarda, ffmpeg, w, h):
         enc.stdin.close()
         if enc.wait():
             raise ValueError("Confira a codificação do controle.")
+
+
+def edges(clip, destination, frames, ffmpeg, width, height):
+    """Extract the actual edge guide from the authorized silent interval at 24 fps."""
+    import cv2
+    import numpy as np
+    import subprocess
+
+    if not 8 <= frames <= 2160 or width * height > 1280 * 704:
+        raise ValueError("Confira os limites do controle Canny.")
+    cv2.setNumThreads(1)
+    with subprocess.Popen(
+        [ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+         "-i", str(clip), "-an", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"],
+        stdout=subprocess.PIPE,
+    ) as decoder, subprocess.Popen(
+        [ffmpeg, "-nostdin", "-n", "-v", "error", "-f", "rawvideo",
+         "-pix_fmt", "gray", "-s", f"{width}x{height}", "-framerate", "24",
+         "-i", "pipe:0", "-an", "-c:v", "libx264", "-crf", "8",
+         "-pix_fmt", "yuv420p", str(destination)],
+        stdin=subprocess.PIPE,
+    ) as encoder:
+        try:
+            for _ in range(frames):
+                frame = decoder.stdout.read(width * height)
+                if len(frame) != width * height:
+                    raise ValueError("Faltam quadros na referência de contornos.")
+                gray = np.frombuffer(frame, dtype=np.uint8).reshape(height, width)
+                edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 1.0), 80, 160)
+                encoder.stdin.write(edges.tobytes())
+            if decoder.stdout.read(1) or decoder.wait():
+                raise ValueError("Duração do controle diferente da autorizada.")
+            if frames % 8 == 0:
+                encoder.stdin.write(edges.tobytes())
+            encoder.stdin.close()
+            if encoder.wait():
+                raise ValueError("Codificação do guia Canny falhou.")
+        except BaseException:
+            decoder.kill()
+            encoder.kill()
+            raise

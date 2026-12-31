@@ -15,6 +15,9 @@ const required: Partial<Record<EngineKey, string[]>> = {
   camera: ["base"],
   slice: ["clip"],
   depth: ["clip"],
+  a2v: ["audio"],
+  retake: ["clip"],
+  extend: ["clip"],
   compose: ["clip", "replacement"],
   foley: ["clip"],
   whisper: ["audio"],
@@ -29,7 +32,8 @@ const optional: Partial<Record<EngineKey, string[]>> = {
   sd: ["base"],
   study: ["base", "style"],
   camera: ["clip"],
-  ltx: ["base", "endFrame", "guide"],
+  ltx: ["base", "endFrame", "guide", "keyframe"],
+  a2v: ["base"],
   wan: ["base"],
   mix: ["second", "third", "fourth", "clip"],
 };
@@ -42,7 +46,42 @@ export function isSequence(r: CreationRequest) {
 
 export function normalize(r: CreationRequest) {
   const k = r.engine;
-  if ((r.roles || r.cameraSource) && (!r.inputs.guide || k !== "ltx"))
+  if (["ltx", "a2v", "retake", "extend"].includes(k) && (r.guidance !== undefined || r.negative))
+    throw Error("O perfil Distilled usa passos fixos, sem guidance ou prompt negativo.");
+  if (k === "ltx" && r.start)
+    throw Error("Para selecionar um intervalo de controle use slice antes de gerar.");
+  if (["ltx", "a2v", "retake", "extend"].includes(k) && r.strength !== undefined)
+    throw Error("Use controlStrength com vídeo guia ou keyframeStrength com pose. Omita strength.");
+  if (r.nativeAudio && (k !== "ltx" || r.inputs.guide || r.frames > 113))
+    throw Error("Som nativo apenas em tomadas curtas LTX sem guia até 113 quadros.");
+  if (k === "a2v" && (!r.prompt || r.frames < 25 || r.frames > 97))
+    throw Error("Use de 25 a 97 quadros com prompt visual e áudio autorizado, sem guidance nem negative.");
+  if (k === "retake" || k === "extend") {
+    if (!r.prompt || r.frames > 96 || (k === "extend" && (r.start !== 0 || r.frames % 8 !== 0)))
+      throw Error("Descreva a ação em 8 a 96 quadros. Para estender use múltiplos de 8 sem start.");
+    if (r.width !== 512 || r.height !== 512)
+      throw Error("A edição conserva o tamanho da tomada. Omita width e height.");
+  }
+  if (r.inputs.keyframe || r.keyframeAt !== undefined || r.keyframeStrength !== undefined) {
+    if (k !== "ltx" || r.inputs.guide || !r.inputs.keyframe || r.keyframeAt === undefined ||
+        r.keyframeAt < 1 || r.keyframeAt >= r.frames - 1 || r.frames > 145)
+      throw Error("Use uma imagem em inputs.keyframe e keyframeAt entre os extremos de uma tomada LTX curta sem guia.");
+  }
+  if (r.beats) {
+    if (k !== "ltx" || r.inputs.guide || r.frames < 49 || r.frames > 113)
+      throw Error("Use beats em uma tomada LTX de 49 a 113 quadros sem guia. Para vídeo longo use segmentPrompts.");
+    if (!r.prompt || [r.prompt, ...r.beats].join(" ").length > 1800)
+      throw Error("Defina o cenário em prompt e limite a direção completa a 1.800 caracteres.");
+  }
+  if (r.segmentPrompts && !isSequence(r))
+    throw Error("Use segmentPrompts apenas no LTX ou Wan acima de 145 quadros. Para LTX curto consulte beats.");
+  if (r.segmentPrompts && r.segmentPrompts.length !== Math.ceil(r.frames / 120))
+    throw Error(`Informe ${Math.ceil(r.frames / 120)} instruções em segmentPrompts para ${r.frames} quadros.`);
+  if (r.motion !== undefined && k !== "depth")
+    throw Error("Selecione motion ao preparar o controle com depth.");
+  if (r.controlStrength !== undefined && (k !== "ltx" || !r.inputs.guide))
+    throw Error("A intensidade de controle exige inputs.guide no LTX.");
+  if ((r.roles !== undefined || r.cameraSource !== undefined) && (!r.inputs.guide || k !== "ltx"))
     throw Error("Informe papéis e fonte de câmera apenas ao usar um guia.");
   if (k === "openai") {
     if (Object.keys(r.inputs).some((k) => !["base", "style"].includes(k)))
@@ -95,7 +134,7 @@ export function normalize(r: CreationRequest) {
     throw Error("Escreva a instrução.");
   if (r.inputs.endFrame && (!r.inputs.base || r.inputs.guide))
     throw Error("Use uma imagem inicial e uma final no LTX, sem vídeo guia.");
-  if (r.inputs.guide && (!r.inputs.base || !r.roles || !r.cameraSource))
+  if (r.inputs.guide && (!r.inputs.base || !r.roles?.trim() || !r.cameraSource))
     throw Error("Defina a imagem inicial, os papéis e a câmera para usar o guia.");
   if (
     (r.region && (!r.inputs.base || !["flux", "sd", "study", "qwen"].includes(k))) ||
@@ -109,7 +148,7 @@ export function normalize(r: CreationRequest) {
     if (["ltx", "depth", "wan"].includes(k) && r.frames % (k === "wan" ? 4 : 8))
       throw Error("Para vídeo longo use frames = segundos inteiros × 24 ou blocos de 8 (LTX) ou 4 (Wan).");
   }
-  if (["ltx", "depth"].includes(k) && (r.frames % 8 > 1 || r.width % 64 || r.height % 64))
+  if (["ltx", "depth", "a2v"].includes(k) && (r.frames % 8 > 1 || r.width % 64 || r.height % 64))
     throw Error("Use dimensões múltiplas de 64 e 8n ou 8n+1 quadros.");
   if (k === "wan" && ((r.frames <= 145 && r.frames % 4 !== 1) || r.width % 32 || r.height % 32))
     throw Error("Use dimensões múltiplas de 32. Para Wan curto use 4n+1 quadros.");
@@ -125,6 +164,9 @@ export function normalize(r: CreationRequest) {
   const defaults: Partial<Record<EngineKey, number>> = {
     wan: 12,
     ltx: 8,
+    a2v: 8,
+    retake: 8,
+    extend: 8,
     qwen: 40,
     sd: 20,
     study: 24,
@@ -135,7 +177,7 @@ export function normalize(r: CreationRequest) {
   if (
     (k === "sd" && (steps < 4 || steps > 80)) ||
     (k === "sfx" && steps > 70) ||
-    (k === "ltx" && steps !== 8)
+    (["ltx", "a2v", "retake", "extend"].includes(k) && steps !== 8)
   )
     throw Error("Passos incompatíveis.");
   return {
@@ -164,7 +206,8 @@ export class CreationExecutor {
     return JSON.parse(readFileSync(path.join(this.assets, "models.json"), "utf8")) as ModelIndex;
   }
   private versions(k: EngineKey) {
-    return utility.has(k) ? [] : k === "ltx" ? [k, "union"] : [k];
+    if (utility.has(k)) return [];
+    return engines[k][2] === "ltx" ? ["ltx", "union"] : [k];
   }
   catalog(focus?: EngineKey) {
     const index = this.manifest();
@@ -262,7 +305,7 @@ export class CreationExecutor {
       path.join(this.root, "env", env, "bin/python"),
       "worker.py",
       stage,
-      { ...normalize(r), files },
+      { ...normalize(r), files, profileRevision: this.catalog(r.engine)[0]!.revision },
       signal,
       progress,
       false,
