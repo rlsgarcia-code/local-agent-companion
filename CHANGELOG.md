@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.26
+
+### Mac candidate with engine and SDK 1.1.26
+
+- Attach versioned visual selections to chat and compare local image and video edits.
+- Review masks, track contours and preserve protected areas during local LTX Retake and finishing.
+
 ## 0.13.25
 
 ### Mac candidate with engine and SDK 1.1.25

@@ -1,6 +1,6 @@
 # Agentes especializados pelo SDK público
 
-**Base de desenvolvimento** · Companion, motor e SDK 1.1.20, protocolo 1.0. **Candidato** · motor e SDK 1.1.25 no mesmo protocolo. Blocos responsáveis — motor, contratos e SDKs. O aceite cobre o serviço genérico e o adaptador de terminal. A conversa central do Mac é uma etapa posterior.
+**Base de desenvolvimento** · Companion, motor e SDK 1.1.20, protocolo 1.0. **Candidato** · motor e SDK 1.1.26 no mesmo protocolo. Blocos responsáveis — motor, contratos e SDKs. O aceite cobre o serviço genérico e o adaptador de terminal. A conversa central do Mac é uma etapa posterior.
 
 O trabalho parte de `992e9aa` em `feat/specialized-apps`. A mudança percorre o motor, o serviço, os contratos, os clientes TypeScript e Python e o pacote de exemplos. O teste de aceitação usa o cliente público e um serviço isolado com dados sintéticos.
 
