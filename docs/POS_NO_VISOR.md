@@ -1,8 +1,18 @@
 # Editar no artefato e conversar com o agente
 
-Proposta de interface para o Mac e inventário do ramo 0.13.25. [Perfis e testes](LTX_DIRECAO_E_POS.md) · [leituras](LTX_LEITURAS.md). Abrir uma versão continua sendo uma operação de leitura. As ações de geração e edição usam a autorização do projeto. Referências liberadas apenas para movimento ou câmera não ficam disponíveis para retoque integral.
+Editor no Mac e inventário da base 0.13.25. [Perfis e testes](LTX_DIRECAO_E_POS.md) · [leituras](LTX_LEITURAS.md). Abrir uma versão continua sendo uma operação de leitura. As ações de geração e edição usam a autorização do projeto. Referências liberadas apenas para movimento ou câmera não ficam disponíveis para retoque integral.
 
-## O que acontece hoje
+## Usar o editor integrado ao chat
+
+Em **Artefatos**, abra **Editar** na imagem ou no vídeo do projeto. O editor fica ao lado da conversa. Em uma imagem, marque a área com caixa, pincel ou laço, pinte o que deve ser protegido e confira o contorno. Em vídeo, delimite o trecho com os quadros inicial e final inclusivos. Ajuste os desenhos por quadro. A segmentação e o acompanhamento locais trabalham em blocos de até 24 quadros. Revise as falhas sinalizadas antes do envio.
+
+**Anexar ao chat** fixa a versão, a área e o tempo para um envio. Se mudar o desenho, anexe de novo. Experimente “refaça o movimento dentro da marca, mantendo o fundo e o som”. O agente recebe o resumo da seleção. O serviço vincula a geometria local à execução e confere novamente o acesso. Use a comparação com a origem para decidir se aceita a versão. [Passos de revisão e teste](MEDIA_CREATION_WORK.md#conferir-o-contorno-pelo-chat).
+
+O Retake do LTX local regenera o intervalo inteiro. O Companion compõe a região marcada com o original, confere o exterior decodificado em YUV e conserva a trilha de áudio da fonte, quando presente. O trecho usa 8 a 96 quadros em tomada de projeto SDR a 24 fps. A máscara restringe a composição final. A coerência visual do conteúdo gerado precisa de revisão. A luz local ajusta ganho, a remoção usa OpenCV e a sobreposição usa um segundo insumo. O controle de movimento por guia permanece distinto da máscara de edição.
+
+A tabela a seguir registra também os objetivos futuros. Continuam pendentes a geração de máscara alfa com Alpha Gen, iluminação generativa, inpainting espacial nativo do LTX, HDR/EXR e a integração do Shot Edit hospedado. Consulte a [pós-produção do LTX](https://docs.ltx.io/open-source-model/vfx-post-production/overview/).
+
+## Ponto de partida em 0.13.25, antes do editor
 
 O [visor](../desktop/renderer/artifacts.js) abre sob demanda. O comando de chat fecha o visor e coloca o ID e os parâmetros no texto editável. O vínculo do artefato vale para o pedido seguinte. A área e o intervalo enviados como texto não acompanham as mudanças do visor. A marca não é autorização de processamento externo.
 

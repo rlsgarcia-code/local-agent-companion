@@ -74,6 +74,15 @@ def render(request, weights, ffmpeg, ff, info, output):
     count, w, h = geometry(info(clip))
     if w % 64 or h % 64 or not 128 <= min(w, h) or w * h > 1280 * 704 or max(w, h) > 1920:
         raise ValueError("Use dimensões múltiplas de 64, entre 128 e 1920 e até 901120 pixels.")
+    selection = request.get("selection")
+    if selection:
+        if op != "retake" or (start, frames) != (selection["start"], selection["frames"]):
+            raise ValueError("O intervalo da máscara mudou.")
+        if any(s["codec_type"] not in ("audio","video") or s.get("color_transfer") in ("smpte2084","arib-std-b67")
+               or s.get("color_primaries") == "bt2020" for s in info(clip)["streams"]):
+            raise ValueError("Selecione um clipe SDR com vídeo e áudio.")
+        if (w,h)!=(selection["width"],selection["height"]):
+            raise ValueError("A geometria da seleção mudou.")
     left, length, arguments, offset = window(op, count, start, frames)
     # Isolate a local silent input for MLX. Both paths decode a full VAE window.
     ff("-i", clip, "-an", "-vf",
@@ -90,12 +99,20 @@ def render(request, weights, ffmpeg, ff, info, output):
     # Never publish the incidental synthesized audio from MLX's preview mux.
     ff("-i", "generated.mp4", "-map", "0:v:0", "-c:v", "copy", "model.mp4")
     Path("generated.mp4").unlink()
-    output("Janela regenerada", "model.mp4")
+    output("Intermediário sem composição · janela do modelo", "model.mp4")
     ff("-i", "model.mp4", "-an", "-vf",
        f"trim=start_frame={offset}:end_frame={offset + frames},setpts=N/(24*TB)",
        "-c:v", "libx264", "-qp", 0, "patch.mp4")
     if geometry(info("patch.mp4")) != (frames, w, h):
         raise ValueError("Trecho gerado incompleto.")
+    if selection and selection["strokes"]:
+        import edit_mask
+        import json
+        receipt = edit_mask.composite_patch(selection, ffmpeg, ff, clip, count, w, h)
+        has_audio = any(s["codec_type"] == "audio" for s in info(clip)["streams"])
+        receipt["audioPreserved"] = has_audio
+        Path("mask-review.json").write_text(json.dumps(receipt))
+        output("Proteção verificada · composição após Retake", "mask-review.json")
     output("Variação do intervalo" if op == "retake" else "Continuação", "patch.mp4")
     at = start if op == "retake" else count
     stop = at + frames
@@ -116,4 +133,10 @@ def render(request, weights, ffmpeg, ff, info, output):
         raise ValueError("A montagem alterou quadros protegidos ou a duração.")
     if after[at:stop] == before[at:stop]:
         raise ValueError("O trecho solicitado ficou idêntico ao original.")
+    if selection:
+        def audio_sha(path):
+            return subprocess.check_output([ffmpeg,"-nostdin","-v","error","-protocol_whitelist","file",
+                                            "-i",path,"-map","0:a","-c:a","copy","-f","streamhash","-"])
+        if any(s["codec_type"]=="audio" for s in info(clip)["streams"]) and audio_sha(clip)!=audio_sha("take.mp4"):
+            raise ValueError("O áudio protegido mudou.")
     output("Versão com quadros protegidos", "take.mp4")

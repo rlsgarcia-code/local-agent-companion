@@ -78,7 +78,12 @@ def image():
     refs = [source[k] for k in ("base", "style", "view1", "view2") if source.get(k)]
     original = Image.open(base).convert("RGBA") if base else None
     mask = None
-    if request.get("region"):
+    if request.get("selection"):
+        from edit_mask import raster
+        mask = raster(request["selection"], 0, original.size, original)
+        mask.save("mask.png")
+        output("Máscara do editor", "mask.png")
+    elif request.get("region"):
         w0, h0 = original.size
         mask = Image.new("L", (w0, h0))
         draw = ImageDraw.Draw(mask)
@@ -136,9 +141,11 @@ def image():
             mask,
         )
     if mask:
+        # Use a hard support for verification and blend the edge exactly once.
         result = Image.composite(
             result.resize(original.size).convert("RGBA"), original, mask
         )
+        mask = mask.point(lambda a: 255 if a else 0)
     result.save("image.png")
     with Image.open("image.png") as check:
         check.load()

@@ -1702,10 +1702,11 @@ export class AgentService {
         memoryId, status: "complete", createdAt: Date.now(),
       });
     };
-    const picked=reg.product==="companion-mac" && reg.workspace && "profile" in spec ?
-      this.creations.bind(namespace(reg),{run:run.id,thread:spec.spec.thread.id,message:spec.spec.assistantMessageId}):[];
     let execute: Promise<unknown>;
-    try { execute = "profile" in spec
+    try {
+    const picked=reg.product==="companion-mac" && reg.workspace && "profile" in spec ?
+      this.creations.bind(namespace(reg),{run:run.id,thread:spec.spec.thread.id,message:spec.spec.assistantMessageId},spec.spec.visualSelection):[];
+    execute = "profile" in spec
       ? this.desktop(reg).run({
           ...spec.spec,
           runId: run.id,

@@ -4,6 +4,7 @@ import type {
   OllamaRoleConfiguration,
 } from "./ollama";
 import { z } from "zod";
+import { visualSelection, type VisualSelection } from "./creation";
 import { modelRoles, providerSpec, type EngineUpdateBlockers, type ProviderSpec, type RunState } from "./index";
 import { webResearchConfiguration, type ModelOptimizationProfile, type ModelSelectionMode, type WebResearchConfiguration } from "./models";
 import type { HumanInputRequest, HumanInputResponse, PendingHumanInput } from "./human-input";
@@ -32,6 +33,7 @@ export const environmentId = z.enum(["assistant", "game-design", "media", "creat
 export type EnvironmentId = z.infer<typeof environmentId>;
 export const desktopRunSpec = z
   .object({
+    visualSelection: visualSelection.optional(),
     environment: environmentId.optional(),
     authorizedAudio: z.literal(true).optional(),
     authorizedVideo: z.literal(true).optional(),
@@ -473,6 +475,7 @@ export const desktopApprovalResponse = z.union([
 export type ApprovalResponse = z.infer<typeof desktopApprovalResponse>;
 
 export type SendRequest = {
+  visualSelection?: VisualSelection;
   approveForRun?: boolean;
   text: string;
   threadId: string;
@@ -524,6 +527,7 @@ export type DesktopWorkspaceProcessPort = {
 };
 
 export type DesktopRuntimeRunOptions = {
+  visualSelection?: VisualSelection;
   environment?: EnvironmentId;
   capabilityProfile?: DesktopCapabilityProfile;
   thread: DesktopThread;

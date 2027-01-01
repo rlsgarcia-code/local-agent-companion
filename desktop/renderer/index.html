@@ -153,6 +153,7 @@
             </div>
           </div>
           <div class="composer" id="composer">
+            <div id="visual-source" hidden></div>
             <textarea id="prompt" rows="1" placeholder="Peça uma análise, alteração ou investigação…"></textarea>
             <div id="composer-sources" class="composer-sources" aria-label="Fontes anexadas"></div>
             <div class="composer-footer">
@@ -229,6 +230,7 @@
           <button type="button" class="context-close" id="context-close" aria-label="Fechar contexto" title="Fechar contexto">×</button>
         </div>
         <section id="artifacts" class="hidden" aria-label="Artefatos">
+          <section id="visual-editor" hidden aria-label="Editor visual"></section>
           <header class="art-head">
             <div class="art-line" id="art-tabs"><button data-tab="inbox">Entrada</button><button data-tab="accepted">Acervo</button><button data-tab="hold">Em espera</button><button data-tab="catalog">Geradores</button></div>
             <div class="art-line"><input type="search" id="art-query" placeholder="Título, pedido ou etiqueta" aria-label="Buscar artefatos"><button id="art-filter" aria-expanded="false">Filtros</button><button id="art-refresh" title="Atualizar" aria-label="Atualizar">↻</button></div>

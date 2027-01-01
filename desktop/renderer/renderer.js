@@ -1823,7 +1823,9 @@ async function send() {
   resizePrompt();
   render();
   try {
-    await window.companion.send({ text, threadId, sources, approveForRun });
+    const selection=artifacts.selection();
+    await window.companion.send({ text, threadId, sources, approveForRun, visualSelection:selection });
+    artifacts.sent(selection);
     appState.composerSources.delete(threadId);
   } catch (error) {
     if (appState.snapshot.activeThreadId === threadId && !el.prompt.value.trim()) {

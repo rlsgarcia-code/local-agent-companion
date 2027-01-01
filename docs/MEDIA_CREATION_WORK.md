@@ -109,3 +109,30 @@ Objetivo aceito: [plano de direção](./PLANO_ONTOLOGIA_DIRECAO_LTX.md), sete en
 ## Continuidade e Mac · 0.13.25
 
 Pedido do autor: corrigir degradação acumulada, repetir a geração em duas etapas e inspecionar antes de atualizar o Mac principal. Blocos motor e Companion macOS. Coordenação Codex, dev/mac-0.13.25-continuity sobre d792a01, worktrees/companion/engine-creation. Algoritmo em creation/video_sequence.py, worker.py e video_local.py, testes locais, catálogo, versões e documentação. Preservar contratos opcionais, perfis e autorizações para cada fonte. Comparar 1.440 quadros contra o original, testar retomada, revisar a emenda e separar entrega, assinatura, instalação, reversão e decisão artística. Assinatura autorizada pelo usuário para esta branch pública em candidato só do Mac. Sem main ou release.
+
+## Editor contextual · pós no Mac
+
+Implementação local · Companion macOS sobre main 467c918 na árvore
+engine-creation, branch feat/mac-chat-media-editor. Coordenação Codex para o
+contrato de seleção, SDK do desktop, vínculo no serviço, instrução do agente,
+executor local, workers de imagem e vídeo e painel de Artefatos/compositor.
+Escopo de arquivos em packages/{contracts,agent-service,agent-core}, desktop,
+testes e documentação deste bloco. Preservar node_modules preexistente e o perfil
+instalado. Aceite técnico em perfil isolado com Electron, serviço, mídias sintéticas
+e conferência dos pixels fora da máscara, tempo e áudio. Revisão artística,
+assinatura e promoção do aplicativo são decisões separadas.
+
+### Conferir o contorno pelo chat
+
+1. Em **Criação de Mídia → Artefatos → Editar**, selecione a imagem ou a tomada de projeto a 24 fps. Instale o ambiente SD local em Geradores para usar a segmentação. Escolha a entrada e o fim inclusivo antes de desenhar.
+2. Desenhe um retângulo com um pouco de fundo em torno de um objeto. **Segmentar caixa** produz um contorno no quadro. **Segmentar 24** recalcula o contorno no sentido indicado por até 24 quadros, incluindo o atual. Usa GrabCut local e correspondência de textura. **Seguir 24** estima o deslocamento de uma marca existente. Confira cortes, oclusões, pouca textura e objetos semelhantes. A estimativa pode perder o alvo.
+3. Antes e depois das chaves, a máscara repete o primeiro ou o último desenho. Quando o acompanhamento cobre só parte do intervalo, as bandeiras pedem revisão. Clique na bandeira para ir ao quadro, ajuste a marca em **Mover no quadro**, ajuste o intervalo ou desfaça. Retire a bandeira com o botão de falha no quadro após revisar. Uma bandeira dentro do trecho bloqueia o envio e a prévia. Use **Conferir máscara** para revisar a composição efetiva com as áreas de proteção.
+4. Clique em **Anexar ao chat** e escreva o pedido. Para mudar a máscara já anexada, anexe de novo. O anexo vale para o próximo envio. Na pós local, o LTX Retake gera o trecho e o compositor aplica a máscara sobre a origem. Luz e remoção usam operações locais. Compare o resultado antes de aceitar a nova versão.
+5. Reprodução do teste local no ambiente SD com OpenCV, Pillow e NumPy: execute `python -B test/subject_track_test.py` e `python -B test/edit_mask_test.py`. O primeiro cobre deformação, oclusão em sentido inverso e imagem vazia. Para conferir a composição, execute `python -B test/video_edit_test.py` com FFmpeg e FFprobe no PATH. Esse teste usa um gerador substituto e compara o áudio do arquivo de saída com o original.
+
+### Resultado da validação no Mac · editor
+
+- Prévia local darwin-arm64 em perfil separado. Teste no Electron com imagem e vídeo sintéticos, criação de contorno, conferência da máscara, propagação em 15 quadros e extração do quadro 31 com as marcas para retoque. A interface capturou o anexo enviado. O serviço recebeu uma seleção no teste de integração com modelo de chat simulado e verificou que ela expirou na rodada seguinte. O teste de renderização direta usou o LTX local via MLX. O provedor de conversa em produção ainda precisa passar pelo fluxo completo.
+- Imagem SD local alterou 3.426 pixels dentro da seleção. Teste de vídeo SDR 512 × 320, 49 quadros a 24 fps, marcas de 8 a 39 inclusive. O teste decodificou os planos YUV originais e finais e verificou igualdade em cada amostra de peso zero e nos 17 quadros externos. O hash da faixa de áudio sintética foi o mesmo após Retake e remoção. Os testes de acabamento também exercitaram luz local, remoção e sobreposição com proteção móvel.
+- Inspeção visual de três Retakes sintéticos. Na maior tomada, o efeito vermelho aparece no quadro 12 e se perde no meio do trecho. A composição com máscara protege o exterior, mas exige comparar a ação ao longo do tempo. A remoção por difusão Navier–Stokes reduziu a mancha de cor observada com Telea. Ainda há pequena diferença de textura. A revisão artística cabe ao autor.
+- Para repetir os testes de acabamento, use o ambiente SD descrito acima com FFmpeg e FFprobe e execute `python -B test/video_finish_test.py`. O teste de integração usa `npm run compile:tests` e `node --require ./test/unit-network-guard.cjs --test --test-name-pattern='editor ·' dist-tests/test/creation.test.js`. Para reversão, feche a prévia e volte ao perfil do aplicativo instalado. Os registros de edição ficam no perfil que os criou.

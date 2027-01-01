@@ -42,6 +42,7 @@ def fingerprint(path):
 
 def verify(source, folder, operation, **params):
     files = {"clip": str(source)}
+    masked=params.pop("masked",False)
     settings = dict(operation=operation, **params)
     req = dict(start=0, frames=72, width=192, height=128, files=files, finish=settings)
     if operation in ("timing", "erase", "light", "overlay"):
@@ -60,6 +61,19 @@ def verify(source, folder, operation, **params):
         settings["points"] = [[0.1, 0.5], [0.5, 0.25], [0.8, 0.8]]
     if operation == "delivery":
         req.update(width=256, height=448)
+    if masked:
+        req.pop("region")
+        settings.pop("destination",None)
+        req["selection"] = dict(
+            width=192,height=128,start=48,frames=24,feather=3,margin=2,invert=False,
+            strokes=[
+                dict(tool="box",protect=False,radius=.05,keys=[
+                    dict(at=48,points=[[.1,.1],[.4,.6]]),
+                    dict(at=71,points=[[.4,.2],[.7,.7]])
+                ]),
+                dict(tool="brush",protect=True,radius=.03,keys=[dict(at=48,points=[[.25,.1],[.25,.5]])]),
+            ]
+        )
     with tempfile.TemporaryDirectory(dir=folder) as session:
         os.chdir(session)
         try:
@@ -67,6 +81,8 @@ def verify(source, folder, operation, **params):
             report = json.loads(Path("review.json").read_text())
             assert report["sha256"] == fingerprint(Path("take.mp4"))
             assert report["sources"]["clip"] == fingerprint(source)
+            if masked:
+                assert report["marks"]==2 and report["verifiedProtectedPixels"]
             assert report["frames"] == 72 and report["artisticReview"] == "pending"
             if operation == "delivery":
                 assert worker.geometry(info("take.mp4")) == (72, 256, 448)
@@ -161,6 +177,8 @@ with tempfile.TemporaryDirectory() as td:
             "delivery",
         ]:
             verify(source, folder, operation)
+        for op in ("light","erase","overlay"):
+            verify(source,folder,op,masked=True)
         for event in ["all", "last"]:
             verify(source, folder, "timing", event=event)
         assert fingerprint(source) == initial

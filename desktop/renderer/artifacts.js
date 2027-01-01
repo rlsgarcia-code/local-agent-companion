@@ -1,3 +1,4 @@
+import { visualEditor, editable } from "./visual-editor.js";
 const byId = (id) => document.getElementById("art-" + id);
 const node = (tag, style, text) => {
   const n = document.createElement(tag);
@@ -147,7 +148,7 @@ export function artifactPanel(snapshot, open, report) {
   }
   byId("close").onclick = close;
   viewer.oncancel = close;
-  const states = (items) =>
+  const states = (items,afterReview) =>
     Object.keys(status)
       .concat("discarded")
       .filter((k) => k !== "inbox" && items.some((i) => i.state !== k))
@@ -159,13 +160,14 @@ export function artifactPanel(snapshot, open, report) {
               change: { ids: items.map((i) => i.id), expected: items.map((i) => i.revision), state: k },
             });
             selected.clear();
+            afterReview?.(k);
             close();
             await refresh();
           },
           k === "accepted" ? "art-main" : k === "discarded" ? "art-danger" : "",
         ),
       );
-  async function preview(item, small = false) {
+  async function preview(item, small = false, owned=urls) {
     if (item.bytes > 128 * 1024 * 1024) throw Error("A prévia suporta até 128 MiB.");
     const bytes = new Uint8Array(item.bytes);
     for (let offset = 0; offset < item.bytes; ) {
@@ -186,10 +188,12 @@ export function artifactPanel(snapshot, open, report) {
     }
     const url = URL.createObjectURL(new Blob([bytes], { type: item.mime }));
     el.src = url;
-    if (!small) urls.push(url);
+    if (!small) owned.push(url);
     else el.onload = () => URL.revokeObjectURL(url);
     return el;
   }
+  const editor=visualEditor({rpc,preview,open,report,snapshot,refresh,states});
+  const editButton=i=>button("Editar",()=>{if(viewer.open)close();return editor.load(i.id)});
   function select(i) {
     const check = child("input", { type: "checkbox", checked: selected.has(i.id) });
     check.setAttribute("aria-label", "Selecionar " + i.title + " · " + i.stage);
@@ -236,6 +240,12 @@ export function artifactPanel(snapshot, open, report) {
       });
       const row = line(...states([i]));
       if (!i.restricted) row.append(attached);
+      if(editable(i))row.prepend(editButton(i));
+      if(editable(i) && item.request?.selection){
+        row.append(button("Reabrir marcas",async()=>{
+          close();await editor.load(item.request.selection.id,item.request.selection,i.id);
+        }));
+      }
       if (i.kind === "video")
         row.append(
           button("Revogar guia", async () => {
@@ -276,53 +286,6 @@ export function artifactPanel(snapshot, open, report) {
           }),
         );
       info.append(row);
-      if (i.kind === "image") {
-        let start,
-          regions = [];
-        const canvas = node("canvas");
-        canvas.width = 1000;
-        canvas.height = 1000;
-        canvas.setAttribute("aria-label", "Pinte a área a editar");
-        const draw = canvas.getContext("2d");
-        draw.fillStyle = "rgba(36,147,255,.32)";
-        const point = (e) => {
-          const r = canvas.getBoundingClientRect();
-          return [
-            Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-            Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
-          ];
-        };
-        const wrap = node("div", "art-area");
-        wrap.append(el, canvas);
-        previewBox.append(wrap);
-        canvas.onpointerdown = (e) => {
-          start = point(e);
-          canvas.setPointerCapture(e.pointerId);
-        };
-        canvas.onpointerup = (e) => {
-          if (!start || regions.length >= 64) return;
-          const [a, b] = start,
-            [x, y] = point(e);
-          start = null;
-          if (Math.abs(x - a) < 0.003 || Math.abs(y - b) < 0.003) return;
-          regions.push([Math.min(x, a), Math.min(y, b), Math.max(x, a), Math.max(y, b)]);
-          draw.fillRect(1000 * a, 1000 * b, (x - a) * 1000, (y - b) * 1000);
-        };
-        info.append(
-          node("p", "art-sub", "Arraste sobre a imagem para delimitar uma ou mais áreas."),
-          line(
-            button("Marcar no chat", async () => {
-              if (!regions.length) throw Error("Arraste para marcar a área.");
-              await rpc("attach", { id: i.id, thread });
-              compose(i, { region: regions });
-            }),
-            button("Limpar marca", () => {
-              draw.clearRect(0, 0, 1000, 1000);
-              regions = [];
-            }),
-          ),
-        );
-      }
       if (i.kind === "video") {
         const usage = child("select", {});
         for (const [id, label] of Object.entries({
@@ -331,32 +294,6 @@ export function artifactPanel(snapshot, open, report) {
           both: "Movimento e câmera",
         }))
           usage.add(new Option(label, id));
-        if(!i.restricted && i.engine!=="import"){
-          const layer=node("canvas"),box=node("div","art-area");
-          layer.width=1000;layer.height=1000;
-          const brush=layer.getContext("2d");brush.fillStyle="rgba(26,137,255,.32)";
-          let from,area;
-          function point(e){
-            const rect=layer.getBoundingClientRect();
-            return [Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))];
-          }
-          layer.onpointerdown=e=>{from=point(e);layer.setPointerCapture(e.pointerId)};
-          layer.onpointerup=e=>{
-            if(!from)return;
-            const [x,y]=point(e),[a,b]=from;from=null;
-            if(Math.abs(a-x)<.01||Math.abs(b-y)<.01)return;
-            area=[Math.min(x,a),Math.min(y,b),Math.max(x,a),Math.max(y,b)];
-            brush.clearRect(0,0,1000,1000);brush.fillRect(1000*a,1000*b,1000*(x-a),1000*(y-b));
-          };
-          layer.hidden=true;box.append(el,layer);previewBox.append(box);
-          info.append(line(button("Marcar área",()=>{el.pause();layer.hidden=!layer.hidden}),
-            button("Editar área no chat",async()=>{
-              if(!area)throw Error("Arraste para marcar uma área.");
-              const segment=interval();
-              await rpc("attach",{id:i.id,thread});
-              compose(i,{...segment,region:[area],fps:24});
-            })));
-        }
         info.append(field("Uso do trecho", usage));
         const start = child("input", { type: "number", min: 0, value: "0", step: 1 / 24 });
         const end = child("input", { type: "number", min: 0, value: "2", step: 1 / 24 });
@@ -397,14 +334,6 @@ export function artifactPanel(snapshot, open, report) {
             }),
           ),
         );
-        if (!i.restricted)
-          info.append(
-            button("Editar trecho no chat", async () => {
-              const segment = interval();
-              await rpc("attach", { id: i.id, thread });
-              compose(i, segment);
-            }),
-          );
       }
       const tags = child("input", { value: i.tags.join(", "), placeholder: "Ex. ponte, manhã" });
       info.append(
@@ -544,6 +473,7 @@ export function artifactPanel(snapshot, open, report) {
       node("small", "", i.stage + " · v" + i.version + (i.pinned ? " · Referência" : "")),
       node("small", "", i.engine + " · " + new Date(i.created).toLocaleDateString()),
     );
+    if(editable(i)) card.append(editButton(i));
     return card;
   }
   function actions() {
@@ -863,6 +793,7 @@ export function artifactPanel(snapshot, open, report) {
     }
     for (const item of items.slice(0, 6)) {
       const row = line(button(item.stage + " · " + item.title, () => inspect([item])));
+      if(editable(item)) row.append(editButton(item));
       if(item.state!=="hold"&&!item.restricted&&item.kind==="image" && item.bytes<=8388608){
         const target=child("img",{alt:item.title,loading:"lazy",className:"art-study"});
         const stampAtStart=stamp;
@@ -955,6 +886,8 @@ export function artifactPanel(snapshot, open, report) {
       if (seq !== generation) return;
       for (const article of document.querySelectorAll(".message.assistant"))
         chat(article, article.dataset.messageId, messages);
+      const last=snapshot()?.threads.find(t=>t.id===thread)?.messages.at(-1);
+      if(last?.role==="assistant" && last.status==="complete") editor.offer(messages.filter(i=>i.message===last.id), last.id);
     } catch (e) {
       if (seq === generation) note(e.message);
     }
@@ -965,6 +898,7 @@ export function artifactPanel(snapshot, open, report) {
     if (visible === opened && stamp === token) return;
     if (stamp !== token) {
       ++generation;
+      editor.reset();
       close();
       list = [];
       previousJobs = [];
@@ -978,11 +912,13 @@ export function artifactPanel(snapshot, open, report) {
     }
     stamp = token;
     visible = opened;
+    editor.visible(opened);
     root.classList.toggle("hidden", !opened);
     refresh();
   }
   return {
     refresh,
+    selection:editor.selection, sent:editor.sent,
     show,
     chat,
     catalog: () => {

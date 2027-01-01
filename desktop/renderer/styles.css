@@ -947,3 +947,70 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 }
 :is(#artifacts,.art-modal,.art-chat) button.art-danger {color:var(--danger,#df6459)}
 .inspector:has(#artifacts:not(.hidden)) .inspector-modes {flex-wrap:wrap;row-gap:7px}
+
+/* The gallery stays mounted so edits survive tab changes and comparisons. */
+#artifacts:has(> #visual-editor:not([hidden])) > :not(#visual-editor) {display:none}
+.app-shell.inspector-open:has(#visual-editor:not([hidden])) {--context-inspector:clamp(460px,40vw,840px)}
+#visual-editor:not([hidden]){grid-row:1/-1;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden;padding:12px;container-type:size}
+#visual-editor [hidden],#visual-source[hidden]{display:none!important}
+.ve-body{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:4px}
+.ve-section{padding:10px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.ve-viewport{flex:none;max-height:36cqh;overflow:auto;overscroll-behavior:contain;border-radius:9px;background:#15161a}
+.ve-stage{position:relative;margin:0 auto;background:#15161a;border-radius:8px;overflow:hidden;isolation:isolate}
+.ve-stage :is(canvas,video,img){position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:fill}
+.ve-stage canvas{touch-action:none;cursor:crosshair}
+#visual-editor textarea{resize:vertical;width:100%;min-height:54px;font-size:13px;line-height:1.5;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:inherit;padding:9px}
+#visual-editor small{color:var(--muted);font-size:11px}
+#visual-editor output{font-size:12px;overflow-wrap:anywhere}
+#visual-editor input[type=range]{padding:0;accent-color:var(--accent);cursor:pointer}
+#visual-editor :is(select, input[type=number]){max-width:100%;width:auto}
+#visual-editor .art-line{margin:3px 0}
+#visual-editor .ve-stage + .art-line{min-height:2px}
+#visual-editor .ve-section .art-line > label:has(input[type=range]){min-width:108px}
+#visual-editor input[type=range]{max-width:100%;height:20px}
+#visual-editor .ve-section select{padding-inline:6px}
+#visual-editor .art-line > strong{max-width:100%}
+#visual-editor .ve-body{padding-bottom:12px}
+#visual-editor small{overflow-wrap:anywhere}
+#visual-editor .ve-stage canvas:focus-visible{outline-offset:-3px}
+.app-shell.inspector-open:has(#visual-editor:not([hidden])){--inspector:min(clamp(458px,42vw,820px),max(0px,calc(100vw - var(--sidebar) - var(--execution) - 335px)))}
+#visual-editor .ve-keys button{color:var(--accent)}
+#visual-editor .ve-keys:empty,#visual-editor .ve-results:empty{display:none}
+.ve-after.ve-diff{mix-blend-mode:difference}
+.ve-scroll{overflow:auto;scrollbar-width:thin}
+.ve-ruler>input{width:100%!important}
+.ve-ruler{min-width:100%;margin:8px 0}
+.ve-track{height:12px;background:var(--line);border-radius:3px;overflow:hidden;margin:3px 0}
+.ve-track>div{height:100%;background:var(--accent);opacity:.6}
+.ve-ruler small{display:block}
+#visual-editor .ve-section input[type=range]{flex:1 1 75px;min-width:45px}
+#visual-editor .ve-section label input[type=number]{min-width:52px}
+#visual-editor .ve-section label{flex-wrap:nowrap}
+#visual-editor .ve-stage .ve-after{max-height:none}
+#visual-editor .ve-mark{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#visual-editor .ve-stage:has(.ve-after) canvas{display:none}
+#visual-editor .ve-stage canvas{user-select:none}
+#visual-editor .ve-stage:has(.ve-after) .ve-after{pointer-events:none}
+#visual-editor .ve-body{scroll-padding-top:10px}
+#visual-editor .ve-section .art-line select:only-child{min-width:95px}
+#visual-editor .ve-section .art-line :is(button,select){white-space:nowrap}
+#visual-editor .ve-section .art-line:has(select){flex-wrap:wrap}
+
+#visual-editor label{font-size:11px}
+#visual-editor button:disabled{opacity:.55}
+.ve-keys,.ve-results{display:flex;gap:6px;flex-wrap:wrap}
+#visual-editor .ve-keys{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;min-width:0;padding:1px 0 4px}
+#visual-editor .ve-keys button{flex:none;font-variant-numeric:tabular-nums}
+#visual-editor .ve-section select{min-width:0}
+#visual-editor > .art-line{flex:none}
+@media (max-height:560px){
+  #visual-editor:not([hidden]){gap:4px;padding-block:5px}
+}
+.ve-results{margin-top:10px}
+#visual-source:not([hidden]){display:flex;gap:4px;padding:8px 12px 0}
+#visual-source button{font-size:12px;color:var(--accent);border:1px solid var(--accent-line);background:var(--accent-soft);padding:5px 9px;border-radius:8px;max-width:85%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#visual-source button:last-child{margin-left:auto}
+
+.ve-matte{background:#15161a;color:#f7f8fb;border-radius:8px;padding:8px}
+.ve-matte img{display:block;max-width:100%;max-height:30vh;margin:auto}
+.ve-matte .art-line{justify-content:space-between}

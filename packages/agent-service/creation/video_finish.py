@@ -135,6 +135,13 @@ def render(request, ffmpeg, ff, info, output):
     clip = files["clip"]
     effect = request["finish"]
     operation = effect["operation"]
+    selection = request.get("selection")
+    if selection:
+        from edit_mask import weights, blend
+        if operation not in ("light","erase","overlay") or request.get("region") or effect.get("destination"):
+            raise ValueError("Este acabamento não aceita a máscara do editor.")
+        if (request["start"],request["frames"]) != (selection["start"],selection["frames"]):
+            raise ValueError("O trecho editável foi alterado.")
     probe = info(clip)
     count, w, h = geometry(probe)
     video = next(s for s in probe["streams"] if s["codec_type"] == "video")
@@ -149,6 +156,8 @@ def render(request, ffmpeg, ff, info, output):
         raise ValueError("Separe e preserve as legendas antes do acabamento.")
     start, duration = request["start"], request["frames"]
     stop = start + duration
+    if selection and (selection["width"],selection["height"])!=(w,h):
+        raise ValueError("Resolução da origem diferente da seleção.")
     if video.get("pix_fmt") != "yuv420p":
         raise ValueError(
             "Converta a fonte explicitamente para YUV 4:2:0 de 8 bits antes de editar."
@@ -300,12 +309,16 @@ def render(request, ffmpeg, ff, info, output):
                 means = cv2.cvtColor(
                     np.asarray(image.convert("RGB").resize((96, 96))), cv2.COLOR_RGB2YUV
                 ).mean(axis=(0, 1))
+        def frame_mask(i):
+            return weights(selection,i,w,h,planes(src[i])[0]) if selection else None
+
         changed = []
         for i in range(count):
             edited[i] = src[i]
             if not start <= i < stop or (timing and i not in receipt["selected"]):
                 continue
             x, y, rw, rh = box(i)
+            alpha = frame_mask(i)
             if operation == "trajectory":
                 points = effect["points"]
                 t = i * (len(points) - 1) / (count - 1)
@@ -331,10 +344,16 @@ def render(request, ffmpeg, ff, info, output):
                     roi = np.s_[y // q : (y + rh) // q, x // q : (x + rw) // q]
                     if operation == "erase":
                         mask = np.zeros_like(plane)
-                        mask[roi] = 255
+                        if alpha is None:
+                            mask[roi] = 255
+                        else:
+                            mask[alpha[p] > 0] = 255
                         if not mask.min() == 0:
                             raise ValueError("Deixe contexto em volta da marca.")
-                        plane[roi] = cv2.inpaint(plane, mask, 3, cv2.INPAINT_TELEA)[roi]
+                        # Preserve the legacy box recipe. Navier-Stokes avoids the
+                        # chroma bloom of fast marching on broad, flat selections.
+                        method = cv2.INPAINT_NS if selection else cv2.INPAINT_TELEA
+                        plane[roi] = cv2.inpaint(plane, mask, 3, method)[roi]
                     elif operation == "overlay":
                         plane[roi] = planes(patch[(i - start) % len(patch)])[p][roi]
                     elif operation == "palette" and p:
@@ -348,6 +367,8 @@ def render(request, ffmpeg, ff, info, output):
                             16,
                             235,
                         )
+                    if alpha is not None:
+                        plane[:] = blend(planes(src[i])[p], plane, alpha[p])
             if not np.array_equal(edited[i], src[i]):
                 changed.append(i)
         if not changed or (timing and changed != receipt["selected"]):
@@ -382,6 +403,10 @@ def render(request, ffmpeg, ff, info, output):
         for i in range(count):
             if not np.array_equal(check[i], edited[i]):
                 raise ValueError("A codificação alterou o intermediário.")
+            if i in changed and selection:
+                for original, result, weight in zip(planes(src[i]),planes(check[i]),frame_mask(i)):
+                    if np.any((original != result) & (weight == 0)):
+                        raise ValueError("A edição atingiu uma região preservada.")
             if i in changed and request.get("region"):
                 x, y, rw, rh = box(i)
                 for j, (a, b) in enumerate(zip(planes(src[i]), planes(check[i]))):
@@ -412,6 +437,9 @@ def render(request, ffmpeg, ff, info, output):
 
     receipt["sha256"] = sha("take.mp4")
     receipt["sources"] = {k: sha(v) for k, v in files.items()}
+    if selection:
+        # Keep the recipe in the scoped vault, never in a shareable report.
+        receipt["marks"] = len(selection["strokes"])
     receipt["inputs"] = request.get("inputs", {})
     receipt["title"] = request.get("title", "")
     receipt["protectedOutsideInterval"] = operation not in ("trajectory", "delivery")

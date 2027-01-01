@@ -63,7 +63,7 @@ export function normalize(r: CreationRequest) {
   }
   if (r.finish) {
     const f=r.finish, op=f.operation;
-    const supported = new Set(["engine","title","inputs","finish","tags","frames","start","width","height","region","brief","variationOf","reference","seed","prompt","steps"]);
+    const supported = new Set(["engine","title","inputs","finish","tags","frames","start","width","height","region","editSelection","selection","brief","variationOf","reference","seed","prompt","steps"]);
     if(Object.keys(r).some(k=>!supported.has(k)) || (r.steps!==undefined&&r.steps!==4))
       throw Error("Use somente os parâmetros do acabamento. Consulte creation_catalog({engine:finish}).");
 
@@ -75,7 +75,7 @@ export function normalize(r: CreationRequest) {
       throw Error("Escolha uma área com contexto em volta ou use compose para trocar o quadro.");
 
     if (Object.keys(r.inputs).some(key=>key!=="clip" && key!==ref) || (ref && !r.inputs[ref]) ||
-      (area ? r.region?.length!==1 : !!r.region) || (op==="trajectory")!==!!f.points ||
+      (area ? r.selection ? !["erase","light","overlay"].includes(op)||!r.selection.strokes.length||r.region||f.destination : r.region?.length!==1 : !!r.region||!!r.selection) || (op==="trajectory")!==!!f.points ||
       (!!f.destination && !area) || (f.event && op!=="timing") || (f.gain!==undefined && !["light","timing"].includes(op)) ||
       (op==="trajectory"&&(r.width%64!==0||r.height%64!==0)) || r.start+r.frames>2160 || (["trajectory","delivery"].includes(op) && r.start))
       throw Error("Confira o efeito, referências e a área do acabamento. Trajetória e entrega começam no quadro zero.");

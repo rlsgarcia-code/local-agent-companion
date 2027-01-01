@@ -5,6 +5,11 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, mkdtempSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../packages/agent-service/src/store";
+import { AgentService } from "../packages/agent-service/src/service";
+import { namespace } from "../packages/agent-service/src/security";
+import { ProviderModels } from "../packages/agent-core/src/provider-models";
+import { AIMessage, type BaseMessage } from "@langchain/core/messages";
+import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { CreationVault } from "../packages/agent-service/src/creation";
 import { CreationExecutor, normalize } from "../packages/agent-service/src/creation-executor";
 import {
@@ -584,4 +589,128 @@ test("direção · validar papéis, operação, intervalo e decisão pendente",(
   {brief:{...example,controls:[{...example.controls[0],input:"guide"}]}},
   {brief:{...example,controls:[{...example.controls[0],interval:[9,8]}]}},
  ])assert.throws(()=>submit(r));
+});
+
+test("editor · escopo da conversa, versão e máscara fixadas no envio",async t=>{
+  const {vault,owner,make,item,executor,review}=project(t);
+  const id=(await make()).ids![0]!;
+  const source=await item(id);
+  const selection={
+    id,hash:source.hash,revision:source.revision,usage:"edit" as const,width:1,height:1,
+    start:0,frames:1,margin:0,feather:0,invert:false,
+    strokes:[{tool:"box" as const,protect:false,radius:.02,keys:[{at:0,points:[[0,0],[1,1]] as [number,number][]}]}],
+  };
+  const user={...owner,run:randomUUID()};
+  assert.throws(()=>vault.bind("b",user,selection));
+  assert.throws(()=>vault.bind("a",user,{...selection,hash:"0".repeat(64)}));
+  const context=vault.bind("a",user,selection);
+  assert.match(JSON.stringify(context),/editSelection/);
+  assert.doesNotMatch(JSON.stringify(context),/points|strokes|[0-9a-f]{64}/);
+  const edit={editSelection:true,inputs:{base:id}};
+  await assert.rejects(make({inputs:{base:id}},user));
+  await assert.rejects(make({...edit,engine:"openai"},user));
+  await assert.rejects(make({...edit,region:[[0,0,1,1]]},user));
+  await assert.rejects(make(edit,{...user,run:randomUUID()}));
+  await assert.rejects(make({...edit,selection},user));
+  selection.margin=2;
+  assert.throws(()=>vault.bind("a",user,selection));
+  const out=await make(edit,user);
+  const result=await item(out.ids!.at(-1)!);
+  assert.equal(result.version,source.version+1);
+  assert.equal(result.request.selection.margin,0);
+  assert.equal(result.request.selection.hash,source.hash);
+  assert.equal(executor.count,2);
+  await review(id,"hold");
+  await assert.rejects(make(edit,user));
+  assert.throws(()=>vault.bind("a",{...user,run:randomUUID()},selection));
+});
+test("editor · gramática de máscara, limites do trecho e autorização de guia",async t=>{
+  const {vault,owner,make,rpc,item}=project(t);
+  const id=(await make()).ids![0]!;
+  const info=await item(id);
+  const selection={
+    id,hash:info.hash,revision:info.revision,usage:"edit",width:1,height:1,start:0,frames:1,
+    margin:0,feather:0,invert:false,strokes:[{tool:"box",protect:false,radius:.02,keys:[{at:0,points:[[0,0],[1,1]]}]}]
+  };
+  const parse=(m:unknown)=>creationControls.parse({action:"editor-preview",thread:owner.thread,op:randomUUID(),selection:m,operation:"sd",prompt:"cinza"});
+  assert.throws(()=>parse({...selection,strokes:[{...selection.strokes[0],protect:true}]}));
+  assert.throws(()=>parse({...selection,start:2159,frames:2}));
+  assert.throws(()=>parse({...selection,strokes:[{...selection.strokes[0],keys:[{at:1,points:[[0,0],[1,1]]}]}]}));
+  const preview=creationControls.parse({action:"editor-mask",thread:owner.thread,at:0,selection});
+  await assert.rejects(rpc(preview,"b"));
+  await assert.rejects(rpc(creationControls.parse({...preview,at:7})));
+  assert.throws(()=>creationControls.parse({...preview,path:"/tmp/example"}));
+  const command=parse(selection);
+  assert.ok(await rpc(command));
+  assert.equal((await rpc(command) as any).id,(await rpc(command) as any).id);
+  const imported=(await rpc({action:"import",title:"Guia",kind:"video",transferId:"original",thread:owner.thread})) as any;
+  const ref=await item(imported.id);
+  await assert.rejects(rpc({action:"editor-frame",id:ref.id,thread:owner.thread,revision:ref.revision,at:0}));
+  await assert.rejects(rpc({action:"editor-contour",id:ref.id,thread:owner.thread,hash:ref.hash,
+    revision:ref.revision,width:128,height:128,at:0,until:10,box:[[0,0],[.8,.8]]}));
+  assert.throws(()=>vault.bind("a",owner,{...selection,id:ref.id,revision:ref.revision,hash:ref.hash,frames:16} as any));
+});
+
+
+test("editor · a rodada de chat recebe a referência fixada e a próxima não herda autorização", async t=>{
+  const folder = mkdtempSync(join(tmpdir(),"companion-visual-"));
+  const store = new Store(join(folder,"metadata.sqlite"));
+  const service = new AgentService(store,folder);
+  const registration = {id:"visual",product:"companion-mac" as const,profile:"fixture",
+    workspace:folder,providers:["ollama" as const],hostTools:[]};
+  const scope=namespace(registration);
+  const vault = new CreationVault(store,folder,assets);
+  const api=(method:string,input:unknown={})=>service.dispatch(registration,method,input,"fixture");
+  const seen:string[]=[];
+  class EditorModel extends BaseChatModel {
+    _llmType(){return "editor-fixture"}
+    bindTools(){return this}
+    async _generate(messages: BaseMessage[]){
+      seen.push(messages.map(m=>m.text).join("\n"));
+      const message=new AIMessage("Posso alterar o centro da seleção e preservar o restante da imagem.");
+      return {generations:[{message,text:message.text}]};
+    }
+  }
+  const evaluator={withStructuredOutput:(_schema:unknown,{name}:{name:string})=>({
+    invoke:async()=>name==="completion_verdict"?{verdict:"satisfied",reason:"Resposta informativa."}:
+      {outcome:"answer",objective:"Descrever a seleção",requiredEvidence:"none"},
+  })};
+  t.mock.method(ProviderModels.prototype,"model",(role="executor")=>role==="executor"?new EditorModel({}):evaluator);
+  try {
+    const ref=await vault.dispatch(scope,{action:"import",title:"Área local",kind:"image",
+      thread:"a",transferId:"original"},()=>png,"owner") as any;
+    const source=await vault.dispatch(scope,{action:"inspect",id:ref.id}) as any;
+    const selection={
+      id:source.id,hash:source.hash,revision:source.revision,usage:"edit",width:1,height:1,
+      start:0,frames:1,margin:0,feather:0,invert:false,
+      strokes:[{tool:"box",protect:false,radius:.05,keys:[{at:0,points:[[.11,.12],[.7,.9]]}]}]
+    };
+    const send=async(id:string,marked:boolean)=>{
+      const session=await api("sessions.create",{title:id}) as {id:string};
+      const request="Quais regiões estão marcadas neste pedido?";
+      const run=await api("desktop.start",{sessionId:session.id,key:id,spec:{
+        thread:{id,title:id,messages:[],createdAt:0,updatedAt:0}, environment:"creation",
+        request,userQuestion:request,workspacePath:folder,modelRoles:{executor:"fixture"},
+        dockerSandboxEnabled:false,mode:"review",agentRuntime:"standard",assistantMessageId:id,contextPages:[],
+        ...(marked?{visualSelection:selection}:{})
+      }}) as {id:string};
+      for(let i=0;i<500;i++){
+        const status=store.run(registration,run.id).state;
+        if(status==="completed")return;
+        assert.notEqual(status,"failed");
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      assert.fail("A execução de leitura não terminou");
+    };
+    await send("a",true);
+    assert.ok(seen.some(s=>s.includes(source.id) && s.includes("[11,12,70,90]")));
+    assert.ok(seen.every(s=>!s.includes(source.hash) && !s.includes('"strokes":')));
+    seen.length=0;
+    await send("b",false);
+    assert.ok(seen.length && seen.every(s=>!s.includes(source.id)));
+  }finally{
+    await vault.close();
+    await service.close();
+    rmSync(folder,{recursive:true,force:true});
+  }
 });

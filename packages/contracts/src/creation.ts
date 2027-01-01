@@ -174,6 +174,7 @@ export const videoDirection = [
   "For a structural guide, explicitly choose a representation and inspect the exact control next to the starting image and the source. Check roles, supports, contact, occlusions and camera. Reject incompatible first poses before expensive animation. Use text for appearance, lighting and camera, not a rival choreography. Test a short interval, hold seed and settings fixed across control comparisons, then review seams in motion. Pixel continuity cannot certify identity or contact. Keep the source, guide and each output as separate versions.",
   "For a required intermediate pose consider a selected image in inputs.keyframe at keyframeAt (guide, not a pinned still). Think through continuity either side. A sequence of stills is not a motion guide. Avoid forcing conflicting identities into one instant.",
   "For authorized sound driving the picture use a2v with inputs.audio. For requested diegetic sound or voice in a short LTX shot set nativeAudio=true and direct the source, room and event timing. Use mix for independent tracks. Preserve existing audio unless asked to replace it. Keep silent requests silent.",
+  "A selected edit in this run is immutable. Always use editSelection:true and its exact source UUID (inputs.base for an image or inputs.clip for a video), omit region. For video use its exact start and frames. Local finish.erase and finish.light support masks. Local retake generates the interval with MLX then composites the mask; never claim spatial conditioning, independent relighting or shot-edit tracking. For a still use sd, flux or qwen locally. To inspect a guide use depth with the selected authorized clip and motion. Ask before widening scope.",
   "Match the edit to the intent. For one bad interval use retake, for a new action after an existing clip use extend, for exact replacement with existing media use compose. Pass inputs.clip from an authorized artifact. Keep context on both sides of a retake. Keep lighting and velocity across an extension. Check the edges visually before calling a join seamless. For audio use separate tracks and mix.",
   "When duration is open, choose the shortest shot that fits the action. Respect requested lengths. For long LTX/Wan shots over 145 frames always plan segmentPrompts, one complete prompt per balanced pass, ceil(frames/120). Each pass starts with the previous transition still. In fixed-camera LTX with an active structural guide, a returning layout can also reuse an earlier matching still as a soft end guide when the next instruction matches. Reuse the same segment prompt for a repeated beat. Change the prompt for an intentional change of appearance. Check identity, sharpness and movement inside each pass as well as at every join. Carry the previous exit pose, screen direction and camera into the next pass and advance to a new action. Only the final pass sees endFrame. Avoid replaying finished actions. Order the actions inside each pass naturally.",
 ].join(" ");
@@ -181,6 +182,44 @@ const normalized = z.number().min(0).max(1);
 export const rectangle = z
   .tuple([normalized, normalized, normalized, normalized])
   .refine(([l, t, r, b]) => l < r && t < b, "Marque uma região válida.");
+// Only the desktop supplies geometry. A model can reference, never rewrite, a frozen selection.
+const xy = z.tuple([normalized, normalized]);
+const anchor = z.object({
+  at: z.number().int().min(0).max(2159),
+  points: z.array(xy).min(1).max(128),
+}).strict();
+export const visualSelection = z.object({
+  id, hash: z.string().regex(/^[0-9a-f]{64}$/), revision:z.number().int().positive(),
+  usage:z.enum(["edit","guide"]), width:z.number().int().positive().max(32000), height:z.number().int().positive().max(32000),
+  start:z.number().int().min(0).max(2159), frames:z.number().int().positive().max(2160),
+  guides:z.enum(["relative","canny","luminance"]).optional(),
+  feather:z.number().int().min(0).max(32), margin:z.number().int().min(-32).max(32),
+  invert:z.boolean(),
+  strokes:z.array(z.object({
+    tool:z.enum(["box","lasso","brush","sample"]), protect:z.boolean(), radius:z.number().min(.001).max(.5),
+    keys:z.array(anchor).min(1).max(24),
+  }).strict()).max(64),
+}).strict().superRefine((m,c)=>{
+  let total=0;
+  const fail=(message:string)=>c.addIssue({code:"custom",message});
+  if(m.start+m.frames>2160 || m.width*m.height>32000000) fail("Seleção fora dos limites.");
+  if(m.usage==="guide" ? !m.guides||m.strokes.length||m.invert : !!m.guides) fail("Escolha guia ou edição local.");
+  if(!m.strokes.length && (m.invert || m.margin || m.feather))fail("Marque uma região antes de ajustar a máscara.");
+  if(m.strokes.length && m.strokes.every(s=>s.protect))fail("Inclua uma área para editar.");
+  for(const s of m.strokes){
+    let prev=-1;
+    for(const k of s.keys){
+      total+=k.points.length;
+      if(k.at<=prev||k.at<m.start||k.at>=m.start+m.frames)fail("Marca fora do trecho ou duplicada.");
+      prev=k.at;
+      if(k.points.length!==s.keys[0]!.points.length)fail("Mantenha o contorno nos quadros-chave.");
+      if(s.tool==="box"&&(k.points.length!==2 || k.points[0]![0]>=k.points[1]![0] || k.points[0]![1]>=k.points[1]![1]))fail("Retângulo inválido.");
+      if(s.tool==="sample"&&k.points.length!==1 || s.tool==="lasso"&&k.points.length<3)fail("Contorno inválido.");
+    }
+  }
+  if(total>2048)fail("Simplifique a máscara ou divida o trecho.");
+});
+export type VisualSelection = z.infer<typeof visualSelection>;
 export const inputRefs = z
   .object({
     base: id,
@@ -233,6 +272,7 @@ export const creationRequest = z
     guidance: z.number().min(1).max(15).optional(),
     strength: z.number().min(0).max(1).optional(),
     negative: z.string().max(1000).optional(),
+    editSelection: z.literal(true).optional().describe("Required for the author's active chat selection. Omit region. Supply selected id in inputs.base (local still) or inputs.clip (finish, retake). Use selected start and frames. Service resolves the frozen mask."),
     region: z.array(rectangle).min(1).max(64).optional(),
     targets: z.array(z.string().max(50)).max(2).optional(),
     colors: z.array(z.string().max(30)).max(1).optional(),
@@ -272,7 +312,7 @@ export const creationRequest = z
       .describe("For structural control describe who maps to each moving shape, which props and supports must remain, and how to handle occlusions."),
   })
   .strict();
-export type CreationRequest = z.infer<typeof creationRequest>;
+export type CreationRequest = z.infer<typeof creationRequest> & { selection?: VisualSelection };
 export const reviewState = z.enum(["inbox", "accepted", "hold", "discarded"]);
 export const creationDecision = z
   .object({
@@ -323,6 +363,24 @@ export type CreationPort = {
   ) => Promise<{ ok: boolean; detail: string; ids?: string[]; job?: string }>;
 };
 export const creationControls = z.discriminatedUnion("action", [
+  z.object({
+    action:z.literal("editor-mask"), thread:z.string().min(1).max(128), selection:visualSelection,
+    at:z.number().int().min(0).max(2159),
+  }).strict(),
+  z.object({
+    action:z.literal("editor-contour"), thread:z.string().min(1).max(128), id,
+    revision:z.number().int().positive(), hash:z.string().regex(/^[0-9a-f]{64}$/),
+    width:z.number().int().min(8).max(32000), height:z.number().int().min(8).max(32000),
+    at:z.number().int().min(0).max(2159), until:z.number().int().min(0).max(2159),
+    box:z.tuple([xy,xy]),
+  }).strict(),
+  z.object({
+    action:z.literal("editor-frame"),thread:z.string().min(1).max(128),id,
+    revision:z.number().int().positive(),at:z.number().int().min(0).max(2159),
+  }).strict(),
+  z.object({action:z.literal("editor-preview"),thread:z.string().min(1).max(128),selection:visualSelection,
+    operation:z.enum(["erase","light","retake","sd","flux","qwen"]),prompt:z.string().trim().max(4000),
+    gain:z.number().min(.1).max(3).optional(),op:id}).strict(),
  ...directionActions,
  z.object({action:z.literal("preferences")}).strict(),
  z.object({action:z.literal("prefer"),task:z.enum(["create","edit"]),model:imageVariants.nullable()}).strict(),

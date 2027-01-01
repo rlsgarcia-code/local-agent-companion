@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
+import importlib.util
 
 here = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(here / "packages/agent-service/creation"))
@@ -78,8 +79,23 @@ with tempfile.TemporaryDirectory() as base:
                 seen = []
                 req = dict(files={"clip": str(source)}, engine=action, seed=1, prompt="test",
                            start=first, frames=count)
+                # The same composite used after MLX must protect real decoded samples.
+                masked = first == 7 and importlib.util.find_spec("numpy") and importlib.util.find_spec("PIL")
+                if masked:
+                    req["selection"] = dict(
+                        width=128,height=192,start=first,frames=count,feather=2,margin=0,invert=False,
+                        strokes=[dict(tool="box",radius=.01,protect=False,
+                                      keys=[dict(at=first,points=[[.1,.1],[.6,.7]]),
+                                            dict(at=first+10,points=[[.2,.1],[.7,.7]])]),
+                                 dict(tool="brush",radius=.05,protect=True,
+                                      keys=[dict(at=first,points=[[.4,.25],[.4,.5]])])])
                 edit.render(req, root, "ffmpeg", ff, info, lambda label, file: seen.append(file))
-                assert seen == ["context.mp4", "model.mp4", "patch.mp4", "take.mp4"]
+                expected = ["context.mp4","model.mp4"]
+                if masked:
+                    expected.append("mask-review.json")
+                    report=json.loads(Path("mask-review.json").read_text())
+                    assert report["protected"] and report["audioPreserved"] and report["changed"] == list(range(first,first+count))
+                assert seen == expected + ["patch.mp4","take.mp4"]
                 assert edit.geometry(info("take.mp4")) == (48 + (count if action == "extend" else 0), 128, 192)
                 assert samples("take.mp4") == samples(source)
             finally:

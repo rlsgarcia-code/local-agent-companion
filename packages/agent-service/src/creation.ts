@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, spawn } from "node:child_process";
 import { statfsSync } from "node:fs";
 import { freemem } from "node:os";
 import { resolveReadablePath, readableFileVersion } from "../../adapter-workspace/src/workspace";
@@ -31,7 +32,7 @@ import {
   id as artifactId,
   creationRequest,
   imageVariants,creationControls,
-  type CreationRequest,
+  type CreationRequest, type VisualSelection,
   type CreationTool,
   type CreationPort,
   type EngineKey,
@@ -106,7 +107,7 @@ type Job = Owner & {
   resume?: string;
   authorized?: string[];
 };
-type Permission = { id: string; start?: number; frames?: number; usage?: "camera" | "movement" | "both" };
+type Permission = { id: string; visual?: VisualSelection; thread?:string; message?:string; start?: number; frames?: number; usage?: "camera" | "movement" | "both" };
 type Command = z.infer<typeof creationControls>;
 const mime: Record<string, string> = {
   ".mp4": "video/mp4",
@@ -196,6 +197,7 @@ function publicItem(item: Item) {
     shared,
     metadata,
     ...(!item.restricted && !["hold","discarded"].includes(item.state) ? {evidence:item.evidence} : {}),
+    ...(item.request?.selection && !item.restricted?{editedFrom:item.request.selection.id}:{}),
     ...(item.request?.brief && !item.restricted && !["hold","discarded"].includes(item.state)?{brief:item.request.brief}:{}),
   };
 }
@@ -204,6 +206,7 @@ export class CreationVault {
   private readonly dir: string;
   private readonly working = new Map<string, AbortController>();
   private readonly analyzing = new Set<string>();
+  private tracing = false;
   private tail: Promise<void> = Promise.resolve();
   private readonly db: Store["db"];
 
@@ -433,8 +436,71 @@ export class CreationVault {
       .all(scope, run)
       .map((row) => decode<Permission>(row));
   }
-  bind(scope: string, owner: Owner) {
+  private visualSource(scope: string, m: VisualSelection) {
+    const i = this.item(scope,m.id);
+    check(!["discarded","hold"].includes(i.state) && i.hash===m.hash && i.revision===m.revision,
+      "A origem mudou ou está em espera. Reabra a versão e marque novamente.");
+    check(!i.restricted && !["slice","depth"].includes(i.engine), "Autorize a origem pelo controle de guia.");
+    const still=i.kind==="image";
+    check(still || i.kind==="video" && i.engine!=="import", "Use uma imagem ou uma tomada integral do projeto.");
+    if(still) check(m.usage==="edit" && !m.start && m.frames===1 && m.strokes.length, "Marque uma área da imagem.");
+    else {
+      check(!m.strokes.length || m.width*m.height<=2097152, "Use uma máscara de vídeo de até 2 MP.");
+      if(i.metadata?.fps && typeof i.metadata.fps==="string"){
+        const [n,d="1"]=i.metadata.fps.split("/");
+        check(Number(n)===24*Number(d) && Number(d)>0,"Use uma tomada do projeto a 24 fps.");
+      }
+      check(m.frames>=8 && !m.strokes.some(s=>s.tool==="sample"), "Marque ao menos 8 quadros e use um contorno de vídeo.");
+      if(m.usage==="guide")check(m.frames%8<=1,"Selecione blocos de 8n ou 8n+1 quadros.");
+      if(typeof i.metadata?.frames==="number")check(m.start+m.frames<=i.metadata.frames,"O intervalo excede a tomada.");
+    }
+    if(i.metadata?.width)check(i.metadata.width===m.width && i.metadata.height===m.height,"Dimensões alteradas.");
+    return i;
+  }
+  private grantVisual(scope: string, owner: Owner, m: VisualSelection) {
+    const i=this.visualSource(scope,m);
+    const previous=this.grants(scope,owner.run).find(g=>g.visual);
+    check(!previous?.visual || (previous.thread===owner.thread && previous.message===owner.message),"Pedido vinculado a outra conversa.");
+    check(!previous || JSON.stringify(previous.visual)===JSON.stringify(m),"A seleção desta execução já foi fixada.");
+    const p:Permission={id:i.id,visual:m,thread:owner.thread,message:owner.message,...(m.usage==="guide"?{usage:"movement",start:m.start,frames:m.frames}:{})};
+    this.db.prepare("INSERT OR REPLACE INTO creation_grants VALUES(?,?,?,?)").run(scope,owner.run,i.id,JSON.stringify(p));
+  }
+
+  private resolveSelection(scope:string, owner:Owner, r:CreationRequest) {
+    const grant=this.grants(scope,owner.run).find(g=>g.visual);
+    check(!grant || grant.thread===owner.thread && grant.message===owner.message,"A marca pertence a outra conversa.");
+    const m=grant?.visual;
+    if(m?.usage==="guide"){
+      if(r.engine==="depth"){
+        const portion=r.inputs.clip && this.item(scope,r.inputs.clip);
+        check(portion && portion.engine==="slice" && portion.request?.inputs.clip===m.id &&
+          portion.request.start===m.start && portion.request.frames===m.frames && !r.start,
+          "Use o recorte marcado neste pedido antes de criar o guia.");
+      }
+      check(!r.editSelection,"O guia não concede edição.");
+      if(r.engine==="depth")check(r.motion===m.guides,"Conserve o controle escolhido pelo autor.");
+    }
+    if(m?.usage!=="edit"){
+      check(!r.editSelection,"Selecione a origem novamente no editor.");
+      return normalize(r);
+    }
+    check(r.editSelection && !r.region && (!r.variationOf || r.variationOf===m.id),
+      "Use editSelection:true e a versão indicada pelo autor, sem region.");
+    const i=this.item(scope,m.id);
+    if(i.kind==="image"){
+      check(r.inputs.base===m.id && !r.inputs.style && ["sd","flux","qwen"].includes(r.engine),
+        "Para esta máscara use inputs.base e um editor local de imagem.");
+    } else {
+      check(r.inputs.clip===m.id && r.start===m.start && r.frames===m.frames &&
+        (r.engine==="retake" || (r.engine==="finish" && ["light","erase","overlay"].includes(r.finish?.operation??"") && m.strokes.length)),
+        "Mantenha inputs.clip, start e frames. Use retake ou acabamento local na máscara.");
+    }
+    return normalize({...r,variationOf:m.id,selection:m});
+  }
+
+  bind(scope: string, owner: Owner, selection?: VisualSelection) {
     this.db.transaction(() => {
+      if(selection)this.grantVisual(scope,owner,selection);
       this.db
         .prepare(
           "INSERT OR IGNORE INTO creation_grants SELECT scope,?,id,data FROM creation_picks WHERE scope=? AND thread=?",
@@ -445,7 +511,22 @@ export class CreationVault {
     return this.grants(scope, owner.run).flatMap((p) => {
       try {
         const i = this.item(scope, p.id);
-        return [{ ...p, ...geometry(i), title: i.title, engine: i.engine, kind: i.kind, stage: i.stage, version: i.version }];
+        const {visual:m,thread:_thread,message:_message,...grant}=p;
+        const selection=m && {
+          usage:m.usage, input:i.kind==="video"?"clip":"base", revision:m.revision, start:m.start,frames:m.frames,
+          width:m.width,height:m.height, ...(m.usage==="guide"?{motion:m.guides,route:"slice → depth"}:{
+            editSelection:true, route:i.kind==="image"?"sd, flux, qwen":"retake or finish.light/erase/overlay with mask",
+            regions:m.strokes.slice(0,12).map(s=>{
+              const points=s.keys.flatMap(k=>k.points);
+              const xs=points.map(p=>p[0]), ys=points.map(p=>p[1]);
+              return {tool:s.tool,role:s.protect?"preserve":"mark",boundsPct:
+                [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>Math.round(v*100))};
+            }),
+            mask:m.strokes.length, protected:m.strokes.filter(s=>s.protect).length, invert:m.invert,
+            margin:m.margin, feather:m.feather, anchors:[...new Set(m.strokes.flatMap(s=>s.keys.map(k=>k.at)))].sort((a,b)=>a-b),
+          })
+        };
+        return [{ ...grant, ...(selection?{selection}:{}), ...geometry(i), title: i.title, engine: i.engine, kind: i.kind, stage: i.stage, version: i.version }];
       } catch {
         return [];
       }
@@ -469,6 +550,19 @@ export class CreationVault {
     const paths: Record<string, string> = {};
     const r = j.request;
     const grants = this.grants(scope, j.run);
+    const active=grants.find(g=>g.visual)?.visual;
+    if(active?.usage==="guide" && r.engine==="depth")check(active.guides===r.motion,"Confira o tipo de guia.");
+    if(active){
+      const bound=grants.find(g=>g.visual)!;
+      check(bound.thread===j.thread && bound.message===j.message,"A origem pertence a outra conversa.");
+    }
+    if(r.editSelection || r.selection || active?.usage==="edit"){
+      check(active && r.selection && r.editSelection && active.usage==="edit" &&
+        JSON.stringify(active)===JSON.stringify(r.selection),"Seleção revogada ou alterada.");
+      const source=this.item(scope,active.id);
+      check(source.revision===active.revision && source.hash===active.hash && !source.restricted &&
+        !["hold","discarded"].includes(source.state),"A versão mudou durante a edição.");
+    }
     for (const [role, id] of Object.entries(r.inputs)) {
       if (!id) continue;
       const i = this.item(scope, id),
@@ -478,6 +572,7 @@ export class CreationVault {
         : ["clip", "guide", "replacement"].includes(role)
           ? "video"
           : "audio";
+      if(grant?.visual?.usage==="guide")check(r.engine==="slice" && role==="clip","A autorização cobre apenas o guia.");
       if (i.engine === "import" && ["audio", "video"].includes(i.kind))
         check(grant, "Indique este arquivo para o pedido atual.");
       if(r.engine==="finish") check(!i.restricted && !["slice","depth"].includes(i.engine),"Use material integral autorizado para acabamento.");
@@ -541,6 +636,11 @@ export class CreationVault {
           (g) => g.frames && g.id === origin.request!.inputs.clip && g.start === origin.request!.start,
         );
         check(permitted?.frames === origin.request.frames, "Intervalo original não autorizado.");
+        if(permitted.visual){
+          const m=permitted.visual, source=this.item(scope,m.id);
+          check(source.hash===m.hash && source.revision===m.revision && source.state!=="hold" &&
+            (i.engine!=="depth" || i.request?.motion===m.guides),"O guia ou a origem mudou.");
+        }
         if (r.engine === "camera") {
           check(permitted.usage === "camera" || permitted.usage === "both", "Autorize o uso da câmera.");
         } else {
@@ -750,7 +850,7 @@ export class CreationVault {
         controls:[{effect:engines[parsed.engine][1]==="image"?"still":"action",intent:parsed.prompt.trim().slice(0,280),rule:"guide"}],
         review:["Conferir a prévia com o autor. Direção parcial, sem detalhamento por papel."]});
     }
-    const req = normalize(parsed);
+    const req = this.resolveSelection(scope,owner,parsed);
     const choice=this.direction(scope,owner.thread);
     if(req.brief && !req.brief.shot && choice.current.scopeOfChoice==="shot" &&
        choice.current.plan?.scene===req.brief.scene && choice.current.plan.shot)req.brief.shot=choice.current.plan.shot;
@@ -780,6 +880,11 @@ export class CreationVault {
           ...(job.status === "complete" && (req.engine === "a2v" || req.nativeAudio)
             ? { finalVideoId: job.items.at(-1), fps: 24, frames: req.frames }
             : {}),
+          ...(job.status==="complete" && req.selection ? {finalItemId:job.items.at(-1),source:req.selection.id,
+             selection:{revision:req.selection.revision,start:req.selection.start,frames:req.selection.frames,
+               mask:req.selection.strokes.length,verifiedExterior:job.evidence?.protected??(engines[req.engine][1]==="image"),
+               process:req.engine==="retake"?"temporal generation + local compositing":req.engine,
+               artisticReview:"pending"}}:{}),
           ...(job.status === "complete" && ["retake", "extend"].includes(req.engine)
             ? { finalVideoId: job.items.at(-1), fps: 24, editedFrames: req.frames }
             : {}),
@@ -1036,9 +1141,22 @@ export class CreationVault {
                 outputs.some((o) => o.file === (j.engine === "a2v" ? "source.wav" : "sound.wav")),
               "Confira a cena, a tomada muda e a pista de áudio.",
             );
+          if (j.engine==="retake" && j.request.selection?.strokes.length) {
+            const receipt=outputs.find(o=>o.file==="mask-review.json");
+            check(receipt,"Falta a verificação da máscara.");
+            const path=join(stage,receipt.file);
+            check(lstatSync(path).isFile(),"Relatório de proteção inválido.");
+            const bytes=readFileSync(path);
+            check(sha(bytes)===receipt.digest,"Relatório de proteção alterado.");
+            const report=JSON.parse(bytes.toString("utf8"));
+            const changed=z.array(z.number().int().nonnegative()).nonempty().max(96).parse(report.changed);
+            check(report.protected===true && changed.every(f=>f>=j.request.start && f<j.request.start+j.request.frames),
+              "O modelo alterou quadros protegidos.");
+            j.evidence={changed,protected:true,audioPreserved:report.audioPreserved===true};
+          }
           if (j.engine === "retake" || j.engine === "extend")
             check(
-              outputs.map((o) => o.file).join(",") === "context.mp4,model.mp4,patch.mp4,take.mp4",
+              outputs.map((o) => o.file).join(",") === (j.request.selection?.strokes.length ? "context.mp4,model.mp4,mask-review.json,patch.mp4,take.mp4" : "context.mp4,model.mp4,patch.mp4,take.mp4"),
               "A edição não entregou todas as etapas.",
             );
           if (isSequence(j.request))
@@ -1059,6 +1177,7 @@ export class CreationVault {
                 {
                   title: j.request.title,
                   restricted: ["slice", "depth"].includes(j.engine) ||
+                    (!!j.request.selection && ["context.mp4","model.mp4"].includes(result.file)) ||
                     (!!j.request.handoffAt && result.file === "control.mp4"),
                   stage: result.title,
                   name: result.file,
@@ -1129,6 +1248,130 @@ export class CreationVault {
   }
   async dispatch(scope: string, c: Command, read: () => Buffer | undefined = () => undefined, home?: string) {
     switch (c.action) {
+      case "editor-mask": {
+        const m=c.selection;
+        check(m.usage==="edit" && m.strokes.length && c.at>=m.start && c.at<m.start+m.frames,
+          "Escolha um quadro marcado dentro do trecho.");
+        const source=this.visualSource(scope,m);
+        const path=this.file(scope,source);
+        const python=join(this.executor.root,"env","sd","bin","python");
+        check(existsSync(python),"Instale o ambiente SD em Artefatos · Geradores para conferir a máscara.");
+        check(!this.tracing && !this.closing, "Aguarde a conferência em andamento.");
+        check(sha(readFileSync(path))===m.hash,"A origem mudou.");
+        this.tracing=true;
+        try {
+          const data=await new Promise<Buffer>((resolve,reject)=>{
+            const child=spawn(python,["-IB",join(this.assets,"edit_mask.py")],{
+              timeout:30000,env:{PATH:"/opt/homebrew/bin:/usr/bin:/bin"},stdio:"pipe"
+            });
+            const parts:Buffer[]=[];
+            let length=0;
+            child.stdout.on("data",b=>{
+              length+=b.length;
+              if(length>1024*1024)child.kill();
+              else parts.push(b);
+            });
+            child.stderr.resume();
+            child.once("error",reject);
+            child.once("close",code=>code===0 && length<=1024*1024 ? resolve(Buffer.concat(parts)) :
+              reject(Error("Máscara indisponível ou vazia. Confira a área, as proteções e o ambiente SD.")));
+            child.stdin.on("error",reject);
+            child.stdin.end(JSON.stringify({selection:m,at:c.at,path,kind:source.kind,root:this.executor.root}));
+          });
+          this.visualSource(scope,m);
+          check(data.length>8 && data.readUInt32BE(0)===0x89504e47,"Mapa de opacidade inválido.");
+          return {png:data.toString("base64")};
+        } finally {this.tracing=false}
+      }
+      case "editor-contour": {
+        const source = this.item(scope, c.id);
+        const {at, until, width, height, box} = c;
+        const [[x,y],[u,v]] = box;
+        check(x<u && y<v && Math.abs(at-until)<24, "Use uma caixa e até 24 quadros.");
+        const assertSource = () => {
+          const i = this.item(scope,c.id);
+          check(i.revision===c.revision && i.hash===c.hash && !i.restricted && i.state!=="hold" &&
+            !["depth","slice"].includes(i.engine), "Reabra uma versão atual e liberada.");
+          if(i.kind==="image")check(!at && !until && width*height<=32000000, "Imagem fora dos limites.");
+          else {
+            check(i.kind==="video" && i.engine!=="import" && width*height<=2097152, "Use uma tomada de projeto de até 2 MP.");
+            if(typeof i.metadata?.frames==="number")check(Math.max(at,until)<i.metadata.frames,"Quadro fora da tomada.");
+            if(typeof i.metadata?.fps==="string"){
+              const [n,d="1"]=i.metadata.fps.split("/");
+              check(Number(n)===24*Number(d) && Number(d)>0,"Use uma tomada a 24 fps.");
+            }
+          }
+          if(i.metadata?.width)check(i.metadata.width===width && i.metadata.height===height,"Geometria alterada.");
+          check(sha(readFileSync(this.file(scope,i)))===c.hash,"A origem mudou.");
+        };
+        check(!this.tracing && !this.closing, "Aguarde o contorno em andamento.");
+        assertSource();
+        const python=join(this.executor.root,"env","sd","bin","python");
+        check(existsSync(python),"Instale o ambiente SD em Artefatos · Geradores para segmentar localmente.");
+        this.tracing=true;
+        try {
+          const {stdout}=await promisify(execFile)(python,["-IB",join(this.assets,"subject_track.py"),
+            this.executor.root,this.file(scope,source),source.kind,JSON.stringify({at,until,width,height,box})],
+            {timeout:45000,maxBuffer:128*1024,env:{PATH:"/opt/homebrew/bin:/usr/bin:/bin"}})
+            .catch(()=>{throw Error("Segmentação local indisponível. Confira o ambiente SD e a mídia de origem.")});
+          assertSource();
+          return z.object({
+            keys:z.array(z.object({at:z.number().int().min(Math.min(at,until)).max(Math.max(at,until)),
+              points:z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).length(40)})).max(24),
+            issue:z.number().int().min(Math.min(at,until)).max(Math.max(at,until)).optional(),
+            detail:z.string().max(256).optional(),
+          }).parse(JSON.parse(stdout));
+        } finally {this.tracing=false}
+      }
+      case "editor-frame": {
+        const source = this.item(scope, c.id);
+        const assertSource = (i: Item) => {
+          if(i.metadata?.fps && typeof i.metadata.fps==="string"){
+            const [n,d="1"]=i.metadata.fps.split("/");
+            check(Number(n)===24*Number(d) && Number(d)>0,"Use vídeo de projeto a 24 fps.");
+          }
+          check(i.kind === "video" && i.revision === c.revision && !i.restricted &&
+            i.state !== "hold" && !["slice","depth","import"].includes(i.engine),
+            "Selecione uma tomada de projeto liberada e atual.");
+          check(i.hash===source.hash && sha(readFileSync(this.file(scope,i)))===source.hash,"A origem mudou.");
+        };
+        assertSource(source);
+        const {stdout} = await promisify(execFile)(join(this.executor.root, "bin", "ffmpeg"), [
+          "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", this.file(scope,source),
+          "-map", "0:v:0", "-vf", "trim=start_frame="+c.at+":end_frame="+(c.at+1),
+          "-frames:v", "1", "-an", "-c:v", "png", "-f", "image2pipe", "pipe:1",
+        ], {encoding:"buffer",timeout:30000,maxBuffer:32*1024*1024});
+        check(stdout.length > 8 && stdout.readUInt32BE(0)===0x89504e47, "O quadro solicitado não existe.");
+        assertSource(this.item(scope,c.id));
+        const item=this.publish(scope,{run:randomUUID(),thread:c.thread,message:""},{
+          engine:"frame", title:("Quadro "+c.at+" · "+source.title).slice(0,132),
+          stage:"Quadro para retoque", job:randomUUID(),name:"frame.png",inputs:[source.id],
+          metadata:{frame:c.at,sourceHash:source.hash,sourceRevision:source.revision},
+        },stdout);
+        return publicItem(item);
+      }
+      case "editor-preview": {
+        const m=c.selection;
+        check(m.usage==="edit","Para preparar o guia, use o chat.");
+        const owner={run:c.op,thread:c.thread,message:""};
+        check(["light","erase"].includes(c.operation)||c.prompt,"Descreva a alteração.");
+        check(!c.gain||c.operation==="light","O ganho altera somente luz.");
+        const profile=this.executor.catalog(c.operation==="light"||c.operation==="erase"?"finish":c.operation)[0]!;
+        check(profile.ready,"Instale "+profile.name+" em Artefatos · Geradores antes de renderizar.");
+        const finish=c.operation==="light"||c.operation==="erase";
+        const request=creationRequest.parse({
+          engine:finish?"finish":c.operation, title:("Prévia · "+this.item(scope,m.id).title).slice(0,132),
+          inputs:["sd","qwen","flux"].includes(c.operation)?{base:m.id}:{clip:m.id},
+          editSelection:true,start:m.start,frames:Math.max(8,m.frames),prompt:c.prompt,
+          ...(finish?{finish:{operation:c.operation,...(c.operation==="light"?{gain:c.gain??1.35}:{})}}:{})
+        });
+        const job=this.db.transaction(()=>{
+          this.grantVisual(scope,owner,m);
+          return this.start(scope,owner,this.resolveSelection(scope,owner,request),sha(JSON.stringify(["editor",c.thread,c.op])));
+        })();
+        void this.schedule(scope,job);
+        return {id:job.id,status:job.status,detail:job.detail};
+      }
       case "preferences":
         return {models:imageVariants.options,create:this.preference(scope,"create")?.model??null,edit:this.preference(scope,"edit")?.model??null};
       case "prefer":
@@ -1254,6 +1497,7 @@ export class CreationVault {
           c.ids.map((id) => {
             const i = this.item(scope, id);
             check(i.state !== "hold" && i.request && i.inputs.includes(c.before), "Dependência ausente.");
+            check(!i.request.editSelection,"Marque a nova versão para refazer uma edição local.");
             const inputs = Object.fromEntries(
               Object.entries(i.request.inputs).map(([k, v]) => [k, v === c.before ? c.after : v]),
             );
