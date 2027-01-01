@@ -67,7 +67,8 @@ export class GameAgentTools {
   linked(reg: Registration, sessionId: string) {
     this.store.session(reg, sessionId);
     const row = this.store.db.prepare("SELECT project FROM game_session_projects WHERE namespace=? AND session=?").get(namespace(reg), sessionId) as { project: string } | undefined;
-    return row ? this.projects.get(reg, row.project) : null;
+    const bound=this.store.db.prepare("SELECT game FROM mac_game_links WHERE namespace=?").get(namespace(reg)) as {game:string}|undefined;
+    return bound ? this.projects.get(reg,bound.game) : row ? this.projects.get(reg, row.project) : null;
   }
   select(reg: Registration, sessionId: string, projectId: string) {
     this.store.session(reg, sessionId);

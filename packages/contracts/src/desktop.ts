@@ -141,6 +141,12 @@ export const resultReferences = z.array(z.object({
   id: z.string().regex(/^[a-f0-9-]{32,64}$/),
 }).strict()).max(12);
 export const desktopReport = z.object({
+  delivery: z.object({
+    state: z.enum(["available","partial","unknown","absent"]),
+    verification: z.enum(["confirmed","pending","failed","inconclusive"]),
+    redirected: z.boolean(),
+    generated: z.number().int().nonnegative(),
+  }).strict().optional(),
   partialBatch: z.object({
     available: z.number().int().min(1).max(49),
     skipped: z.number().int().min(1).max(49),
@@ -421,6 +427,7 @@ export type DesktopChange = {
 };
 
 export type DesktopEvent =
+  | { type:"guidance-applied"; key:string }
   | { type: "snapshot"; snapshot: DesktopSnapshot }
   | {
       type: "run-start";

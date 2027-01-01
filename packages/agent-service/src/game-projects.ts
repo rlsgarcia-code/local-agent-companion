@@ -24,6 +24,7 @@ type FileVerifier = (registration: Registration, file: GameFile) => void;
 export class GameProjects {
   constructor(private readonly store: Store, private readonly verifyFile: FileVerifier) {
     store.db.exec(`
+      CREATE TABLE IF NOT EXISTS mac_game_links(project TEXT PRIMARY KEY,namespace TEXT UNIQUE,game TEXT UNIQUE);
       CREATE TABLE IF NOT EXISTS game_projects(id TEXT PRIMARY KEY,namespace TEXT NOT NULL,value TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS game_projects_namespace ON game_projects(namespace);
       CREATE TABLE IF NOT EXISTS game_revisions(project TEXT NOT NULL REFERENCES game_projects(id),revision INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(project,revision));
@@ -137,6 +138,8 @@ export class GameProjects {
   }
 
   private insert(reg: Registration, document: GameDocument, origin: GameRevision["origin"]): GameProject {
+    if(this.store.db.prepare("SELECT 1 FROM mac_game_links WHERE namespace=?").get(namespace(reg)))
+      throw new AgentError(errors.conflict,"Este projeto já tem um jogo. Crie outro projeto para iniciar um jogo diferente.");
     const id = randomUUID(), now = Date.now(), digest = gameContentHash(document);
     const project: GameProject = { id, title: document.title, engine: document.engine,
       dimension: document.brief.dimension, revision: 1, contentHash: digest, createdAt: now, updatedAt: now };

@@ -120,7 +120,12 @@ export type GraphExecutor = (
   spec: RunSpec,
   context: ExecutionContext,
 ) => Promise<unknown>;
+import { relatedOrigins } from "./memory-network";
+import { ProjectRoom } from "./project-room";
+import { RunGuidance } from "./run-guidance";
 export class AgentService {
+  private readonly projects:ProjectRoom;
+  private readonly guidance: RunGuidance;
   private readonly running = new Map<string, AbortController>();
   private readonly runningTasks = new Map<string, Promise<void>>();
   private readonly memoryJobs: Array<{
@@ -187,6 +192,7 @@ export class AgentService {
     this.memory = new ProductMemory(store);
     this.workspaceMemory = new WorkspaceMemory(store);
     this.workMemory = new WorkMemory(store);
+    this.guidance = new RunGuidance(store);
     this.handoffs = new ApplicationHandoffs(store);
     this.personal = new PersonalMemory(store);
     this.models = new Models(store, directory);
@@ -196,6 +202,7 @@ export class AgentService {
           (transfer.mime !== "application/octet-stream" && transfer.mime !== file.mime))
         throw new AgentError(errors.invalid, "Game file requires a verified blob with matching size, SHA-256 and media type.");
     });
+    this.projects = new ProjectRoom(store,this.games);
     const gameBlobs: GameBlobAccess = {
       read: (reg, file) => {
         const transfer = this.transfers.get(reg, file.transferId);
@@ -405,6 +412,7 @@ export class AgentService {
     if (method.startsWith("games.workflows.") && reg.product === "kidos") throw new AgentError(errors.forbidden, "KidOS production stages and budgets require their protected Core integration.");
     const p = params ?? {};
     switch (method) {
+      case "projects.command": return this.projects.command(reg,p);
       case "app.media.ticket": {
         if (reg.product !== "companion-app") throw new AgentError(errors.forbidden, "Application only.");
         const { audience } = z.object({audience:mediaTicket}).strict().parse(p);
@@ -849,13 +857,13 @@ export class AgentService {
             "chunked-transfers",
             "durable-approvals",
             "bound-tool-receipts",
-            ...(reg.product === "companion-mac" ? [applicationMediaCapability,"workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability,creationCapability] : []),
+            ...(reg.product === "companion-mac" ? ["projects-v1","run-guidance-v1","execution-summary-v1",applicationMediaCapability,"workspace-validation-procedures-v1",homeCapability,audioCapability,videoCapability,environmentCapability,creationCapability] : []),
             ...(reg.product !== "companion-app" ? ["installed-tool-invocation-v1", "installed-tool-inspection-v1"] : []),
             ...(reg.product==="kidos"&&this.options.adapter?.reconcileInference?["installed-inference-inspection-v1"]:[]),
             "ollama-model-jobs",
             "model-assistance",
             "public-session-snapshots",
-            ...(reg.product === "companion-app" ? [applicationMediaCapability, ...applicationCapabilities.filter(name => reg.workspace || name === "app-catalog-v1")] : [
+            ...(reg.product === "companion-app" ? ["projects-v1",applicationMediaCapability, ...applicationCapabilities.filter(name => reg.workspace || name === "app-catalog-v1")] : [
               "game-projects-v2",
               "game-mutation-inspection-v1",
               "game-revision-comparison-v1",
@@ -1082,6 +1090,8 @@ export class AgentService {
         }
         return this.store.run(reg, created.run.id);
       }
+      case "desktop.guide":
+        return this.guidance.add(reg,p);
       case "runs.get":
         return this.readRun(
           reg,
@@ -1737,7 +1747,13 @@ export class AgentService {
             overview: () => this.workMemory.overview(reg, { limit: 8 }),
             list: (query: Parameters<WorkMemory["list"]>[1]) => this.workMemory.list(reg, { ...query, limit: Math.min(query.limit ?? 8, 10) }),
             get: (id: string) => this.workMemory.get(reg,id),
-            context: (query: string) => this.workMemory.context(reg, spec.spec.thread.id, cleanMemoryText(query),spec.spec.environment),
+            context: (query: string) => {
+              const clean=cleanMemoryText(query);
+              const history=this.workMemory.context(reg,spec.spec.thread.id,clean,spec.spec.environment);
+              if(spec.spec.provider?.kind!=="ollama")return history;
+              const origins=relatedOrigins(this.store,reg,clean);
+              return origins.length?{...history,origins}:history;
+            },
           } } : {}),
           ...(reg.workspace ? { workspaceMemory: {
             list: (query: Parameters<WorkspaceMemory["list"]>[1]) => this.workspaceMemory.list(reg, query),
@@ -1968,6 +1984,13 @@ export class AgentService {
                 return result;
               } }
             : undefined,
+          guidance: reg.product==="companion-mac" ? {
+            list: () => this.guidance.list(reg,run.id),
+            applied: (keys:string[]) => {
+              for(const key of this.guidance.confirm(reg,run.id,keys))
+                this.emit(reg, run.sessionId,run.id,"desktop.guidance",{key});
+            }
+          } : undefined,
           inferenceBudget: this.inferencePort(reg, run, controller.signal, true, spec.spec.environment === "game-design"),
           openPreview: async (url) => {
             const result = await this.wait(reg, run, "tool", { operation: "preview", url }) as { opened?: boolean; message?: string } | undefined;

@@ -494,6 +494,12 @@ export class AgentClient {
     const transfer = await this.upload(`game-archive:${createHash("sha256").update(data).digest("hex")}`, data, "application/json");
     return this.gameRequest("games.projects.import", { requestId, transferId: transfer.id, blobs: references });
   }
+  projectCommand<T=unknown>(input:import("../../contracts/src").ProjectCommand):Promise<T>{
+    return this.call("projects.command",input);
+  }
+  guideRun(id:string, messageId:string, key:string, text:string):Promise<{key:string;applied:boolean}> {
+    return this.call("desktop.guide",{id,messageId,key,text});
+  }
   async startRun(sessionId: string, key: string, spec: unknown, profile: "generic" | "desktop" = "generic"): Promise<Run> {
     const data = Buffer.from(JSON.stringify(spec));
     const method = profile === "desktop" ? "desktop.start" : "runs.start";

@@ -311,6 +311,15 @@ export function createTaskCompletionMiddleware(options: {
   const delivery = options.deliveryContext;
   const capabilities = delivery?.effects.filter(effect =>
     options.availableTools?.includes(effect.name.split(".")[0]!)) ?? [];
+  const creationDelivery = options.environment?.id === "creation" && !gameProductionAvailable &&
+    capabilities.some(c => c.name === "artifact_generate" && c.evidence === "artifact_effect");
+  const creationGuidance = creationDelivery
+    ? "The selected environment is not a request to produce media. Identify the requested output, independently of the subject. " +
+      "Lists, descriptions, explanations, scripts and prompts delivered in chat are information (answer with no effects), even about visual subjects. " +
+      "Use execution with artifact_effect and artifact_generate only for production or editing of actual images, video or audio. " +
+      "A scene brief specifying the desired video and duration can itself request production. Keep the duration and creative constraints. " +
+      "User clarifications override prior guesses. A text-only choice excludes generation. A library lookup requires no generation. "
+    : "";
   const clarifyOnly = Boolean(delivery && capabilities.length && !gameProductionAvailable);
   const priorReferences = delivery?.references?.filter(ref => capabilities.some(c => c.name === ref.operation)) ?? [];
   const continuationGuidance = priorReferences.some(ref => ref.partial)
@@ -381,7 +390,7 @@ export function createTaskCompletionMiddleware(options: {
     "Each entry groups terminal operations sharing guidance. A shared description may mention other operations or preconditions. " +
     "The listed operations exist, including discoverable groups. Ignore guesses about missing tools. For every registered change, set outcome to execution. Copy its evidence into requiredEvidence and put the exact operation in requiredEffects. " +
     "Returning an identifier after producing a result is still execution. Use answer only for information with no effect and no registered change evidence. " +
-    JSON.stringify(inventoryOfChanges(1000))
+    creationGuidance + JSON.stringify(inventoryOfChanges(1000))
   )] : [];
   const invokeSchema = async <T extends Record<string, unknown>>(schema: z.ZodType<T>, parse: (text: string) => T,
     name: string, messages: BaseMessage[]): Promise<T> => {
@@ -479,7 +488,7 @@ export function createTaskCompletionMiddleware(options: {
         "For an inventory of available items select coverage inventory even if the user describes their type. Use matches if the user restricts access to a subset. " +
         "Keep limits and exclusions. A constraint on one step does not cancel an independent request. Use additional only for remaining explicit changes beyond primary, one per output. List prerequisites separately as inputs. " +
         "The operations below change state. They are alternatives, not a workflow. A shared description does not imply a requested action. " +
-        JSON.stringify(inventoryOfChanges(250)) + " " + responseLanguageInstruction(options.responseLanguage ?? "pt-BR")),
+        creationGuidance + JSON.stringify(inventoryOfChanges(250)) + " " + responseLanguageInstruction(options.responseLanguage ?? "pt-BR")),
       new HumanMessage(JSON.stringify({history: previousConversation.slice(-8).map(m =>
         ({ role: m.role, content: m.content.slice(0, 1000) })), previousResults: priorReferences})),
       new HumanMessage(JSON.stringify({currentRequest: delivery!.request, userDirection}))
@@ -516,7 +525,10 @@ export function createTaskCompletionMiddleware(options: {
     // A conflicting decision must not unlock writes or mark a partial read complete.
     return executionContract.parse({outcome:"uncertain", objective:intent.goal,
       conflictingEffects: previous.conflictingEffects ?? previous.requiredEffects,
-      reason: english ? "Confirm the intended result." : "Confirme o resultado desejado."});
+      reason: creationDelivery
+        ? (english ? "Do you want to create media, find an existing item or just get a written description?"
+          : "Você quer gerar a mídia, buscar um item existente ou receber apenas uma descrição em texto?")
+        : (english ? "Confirm the intended result." : "Confirme o resultado desejado.")});
   };
   return createMiddleware({
     name: "TaskCompletionGate",
@@ -528,8 +540,19 @@ export function createTaskCompletionMiddleware(options: {
       const contract = state.taskContract;
       if (!delivery || !contract || options.mode === "plan" || gameProductionAvailable ||
           !capabilities.length || !answer || !isToolMessage(answer) || answer.name !== "ask_user" ||
-          answer.status === "error" || (contract.outcome !== "uncertain" && !isWrittenDeliverable(contract))) return;
-      const intent = await destination(options.conversation.slice(0,-1), answer.text.slice(0,3000), contract.conflictingEffects);
+          answer.status === "error") return;
+      // A choice of format may correct an earlier production hypothesis. Never
+      // drop a receipt or turn a refusal into a fresh operation on resumption.
+      const pendingCreation = creationDelivery && contract.outcome === "execution" &&
+        contract.requiredEvidence === "artifact_effect" &&
+        !options.executionEvidence?.().some(e => e.kind === "artifact_effect") &&
+        !options.approvalWasDenied?.() && !options.declinedOperations?.().length;
+      if (!pendingCreation && contract.outcome !== "uncertain" && !isWrittenDeliverable(contract)) return;
+      const directions = creationDelivery
+        ? state.messages.filter(isToolMessage).filter(m => m.name === "ask_user" && m.status !== "error")
+            .slice(-8).map(m => m.text.slice(0, 1500)).join("\n").slice(-3000)
+        : answer.text.slice(0,3000);
+      const intent = await destination(options.conversation.slice(0,-1), directions, contract.conflictingEffects);
       const resolved = resolveDestination(intent, contract);
       traceScope("clarification", contract, resolved);
       await options.onContract?.(resolved);
@@ -786,12 +809,18 @@ export function createTaskCompletionMiddleware(options: {
         let textOnlyEdit = false;
         // Reassess ambiguous text-vs-action boundaries independently, before exposing tools.
         // Do not send the initial hypothesis, fetched pages, attachments or remembered directives.
+        // An incompatible answer/evidence pair or a Studio-only outcome in Creation
+        // is not an instruction to write files or invoke a generator.
+        const invalidCreationScope = (scope: TaskContract) => creationDelivery &&
+          ((scope.outcome === "answer" && !isWrittenDeliverable(scope)) ||
+           scope.outcome === "game_delivery" || scope.outcome === "game_project_change");
+        let unresolvedCreation = false;
         const reviewDelivery = delivery && options.mode !== "plan" && !gameProductionAvailable &&
-          (isWrittenDeliverable(contract) || (capabilities.length > 0 && contract.outcome === "workspace_change") ||
+          (isWrittenDeliverable(contract) || invalidCreationScope(contract) || (capabilities.length > 0 && contract.outcome === "workspace_change") ||
            (contract.outcome === "execution" &&
             (contract.requiredEvidence === "none" || capabilities.some(c => c.evidence === contract.requiredEvidence)))) &&
           (previousConversation.length > 0 || (capabilities.length > 0 &&
-            (contract.outcome !== "answer" || contract.requiredEvidence === "none" || contract.requiredEffects.length > 0)));
+            (contract.outcome !== "answer" || contract.requiredEvidence === "none" || invalidCreationScope(contract) || contract.requiredEffects.length > 0)));
         if (reviewDelivery) {
           const reviewed = await invokeSchema(contractFormat, parseScope, "delivery_intent_review", [
             new SystemMessage(
@@ -813,9 +842,18 @@ export function createTaskCompletionMiddleware(options: {
           ]);
           // A written classification carrying effect evidence is contradictory.
           // Defer to the independent destination check. The review grants no authority.
-          if (capabilities.some(c => c.evidence === reviewed.requiredEvidence) &&
-              (reviewed.outcome === "answer" || reviewed.outcome === "plan")) {
+          // Both classifiers chose a written answer. A stray generative field
+          // on an answer cannot turn it into a request to produce media.
+          const agreedText = creationDelivery && initialScope.outcome === "answer" &&
+            isWrittenDeliverable(initialScope) && reviewed.outcome === "answer" &&
+            reviewed.requiredEvidence === "artifact_effect";
+          unresolvedCreation = !agreedText && invalidCreationScope(reviewed);
+          if (agreedText) {
+            contract = {...initialScope, requiredEffects: []};
+          } else if (unresolvedCreation || (capabilities.some(c => c.evidence === reviewed.requiredEvidence) &&
+              (reviewed.outcome === "answer" || reviewed.outcome === "plan"))) {
             contract = {...reviewed, requiredEffects: [], outcome:"uncertain",
+              ...(unresolvedCreation ? {requiredEvidence:"none" as const} : {}),
               conflictingEffects: initialScope.outcome === "execution" ? initialScope.requiredEffects : [],
               reason: english ? "Confirm the requested final state." : "Confirme o resultado solicitado."};
           } else if (reviewed.outcome === "execution" || reviewed.outcome === "workspace_change" || reviewed.outcome === "uncertain") {
@@ -987,7 +1025,7 @@ export function createTaskCompletionMiddleware(options: {
         const registeredEffect = capabilities.some(c => c.evidence === contract.requiredEvidence);
         const inconsistent = contract.outcome === "execution"
           ? readEvidence || contract.requiredEvidence === "none"
-          : registeredEffect || (contract.outcome === "uncertain" && readEvidence);
+          : unresolvedCreation || registeredEffect || (contract.outcome === "uncertain" && readEvidence);
         // A clarification is a step within a task. Its reply neither proves an
         // effect nor grants permission. Never use an invalid pair as authority.
         const unresolvedFollowup = previousConversation.some(m => m.role === "user") &&
@@ -1515,7 +1553,10 @@ export function createTaskCompletionMiddleware(options: {
         const missing = missingEffects(contract.requiredEffects ?? [],
           (options.executionEvidence?.() ?? []).filter(event => event.kind === contract.requiredEvidence));
         if (missing.length && verdict.verdict !== "blocked") {
-          verdict = { verdict: "needs_work", acceptedChecks: [], reason: "Missing confirmed operations: " + missing.join(", ") + ". Check only unresolved targets. " + (verdict.verdict === "needs_work" ? verdict.reason : "") };
+          const reason = missing.every(name => name === "artifact_generate")
+            ? (english ? "Media creation has not been confirmed." : "A geração da mídia solicitada ainda não foi confirmada.")
+            : "Missing confirmed operations: " + missing.join(", ") + ". Check only unresolved targets.";
+          verdict = { verdict: "needs_work", acceptedChecks: [], reason: reason + (verdict.verdict === "needs_work" ? " " + verdict.reason : "") };
         }
         const requiredExecutionSatisfied = contract.requiredEvidence === "web_search" ? Boolean(webSources?.length)
           : contract.requiredEvidence === "workspace_read" ? observedRead

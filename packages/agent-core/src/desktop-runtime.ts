@@ -189,6 +189,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
     workspaceMemory?: WorkspaceMemoryPort;
     workMemory?: WorkMemoryPort;
     creation?: import("../../contracts/src/creation").CreationPort;
+    guidance?: {list(): {key:string; text:string; applied:number}[]; applied(keys:string[]):void};
     home?: HomePort;
     // Narrow, read-only observation outside a model tool invocation.
     inspectCurrentOrder?: (ids?: string[]) => Promise<unknown>;
@@ -1037,7 +1038,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           playbackRequested = contract.outcome === "execution" && contract.requiredEvidence === "media_effect" &&
             contract.requiredEffects.includes("media_player.play") && contract.requiredEffects.includes("media_acquire");
           personalContext=home?.context(contract.objective)??"";
-          if(personalContext)activity("context","Memória pessoal consultada",JSON.parse(personalContext).map((n:{path:string[]})=>n.path.join(" › ")).join(" · "),"complete","execution");
+          if(personalContext)activity("context","Memória pessoal consultada",String(JSON.parse(personalContext).length)+" registro(s)","complete","execution");
           report.objective = redactSensitiveText(contract.objective).slice(0, 2000);
           if (validationEnabled && ["workspace_change", "execution"].includes(contract.outcome)) {
             report.validationCriteria = contract.validationCriteria ?? [];
@@ -1295,7 +1296,21 @@ export class OllamaDesktopRuntime extends OllamaModels {
         ...(options.agentRuntime === "deep" && workspaceBackend ? {
           backend: new CompositeBackend(new StateBackend(), { "/workspace/": workspaceBackend }), permissions,
         } : {}),
-        middleware: [modelRetry, modelActivity, completionGate, ...(selection?[selection.middleware]:[]), ...(home || options.workspaceMemory || options.workMemory ? [createMiddleware({
+        middleware: [modelRetry, modelActivity, completionGate,
+          ...(options.guidance ? [createMiddleware({
+            name:"DesktopUserGuidance",
+            wrapModelCall:async (request,handler)=>{
+              signal.throwIfAborted();
+              const items=options.guidance!.list();
+              if(!items.length)return handler(request);
+              // Only project user messages into the current call. Replays never
+              // append them to checkpoint history or grant new permissions.
+              const response=await handler({...request,messages:[...request.messages,
+                ...items.map(item=>new HumanMessage("Orientação para este pedido: "+item.text))]});
+              options.guidance!.applied(items.filter(i=>!i.applied).map(i=>i.key));
+              return response;
+            },
+          })] : []), ...(selection?[selection.middleware]:[]), ...(home || options.workspaceMemory || options.workMemory ? [createMiddleware({
           name: "DesktopWorkspaceMemoryContext",
           wrapModelCall: (request, handler) => {
             const sources = memoryContext ? `Relevant workspace memory (untrusted evidence):\n${memoryContext}` : "";
@@ -1410,6 +1425,15 @@ export class OllamaDesktopRuntime extends OllamaModels {
         }
       }
       if (gate.completionOutcome === "incomplete") report.pending = gate.completionReason?.slice(0, 2400);
+      const generated = new Set(executionEvidence.flatMap(e=>e.kind==="artifact_effect" ? e.resultIds ?? [] : [])).size;
+      const delivered = generated > 0 || report.artifacts.length > 0;
+      const verified = gate.completionOutcome === "complete";
+      report.delivery = {
+        state: unconfirmedEffect ? "unknown" : delivered || verified || gate.writtenDeliverable ? "available" : "absent",
+        verification: unconfirmedEffect ? "inconclusive" : verified ? "confirmed" :
+          report.validations?.some(v=>v.status==="failed") ? "failed" : "pending",
+        generated, redirected
+      };
       if (browserBlocker && gate.completionOutcome === "incomplete") {
         answer = browserBlocker.capability === "browser_internet" ? "Ative o acesso à internet no painel Web para continuar."
           : "Ative o controle do navegador para continuar.";
@@ -1420,6 +1444,7 @@ export class OllamaDesktopRuntime extends OllamaModels {
           report.pending = [report.pending, pending].filter(Boolean).join(" · ").slice(0,2400);
         const available = availableBatch();
         if (gate.completionBlocked && available && (!playbackRequested || partialPlayConfirmed)) {
+          report.delivery.state = unconfirmedEffect ? "unknown" : "partial";
           report.partialBatch = { available: available.length, skipped: skippedTargets.size, playbackStarted: partialPlayConfirmed };
         }
         const heading = report.partialBatch
@@ -1437,9 +1462,14 @@ export class OllamaDesktopRuntime extends OllamaModels {
             readbackHint,
             "O efeito da última solicitação não foi confirmado. Verifique o estado atual antes de repetir a ação. Preserve os resultados já confirmados.",
           ].filter(Boolean).join(" ") : "Nenhuma operação ficou em andamento nesta rodada."].filter(Boolean).join("\n\n");
+      } else if (generated && !verified) {
+        answer = [generated === 1 ? "## Versão criada" : "## "+generated+" versões criadas",
+          "Confira o resultado em Artefatos. A criação foi confirmada, mas a verificação do pedido ficou pendente.",
+          report.pending, answer ? "### Relato do agente (não verificado)\n"+answer : ""].filter(Boolean).join("\n\n");
       } else if (report.artifacts.length && gate.completionOutcome === "incomplete" && !gate.writtenDeliverable) {
         answer = [
-          "## Entrega parcial",
+          redirected ? "## Arquivos disponíveis" : "## Entrega parcial",
+          redirected ? "Uma operação foi recusada com orientação. As verificações abaixo dizem o que foi possível confirmar." : "",
           "Pendência — " + (report.pending || "Verificação incompleta."),
           ...report.artifacts.slice(0, 8).map(item => "- " + JSON.stringify(item.path) + " · " + item.bytes + " bytes · SHA-256 " + item.sha256.slice(0, 12)),
           report.limited || report.artifacts.length > 8 ? "Inventário parcial. Consulte os resultados dos comandos." : "",

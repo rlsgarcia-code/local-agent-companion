@@ -7,7 +7,7 @@ import { namespace } from "./security";
 import type { ApplicationDecision, DecisionWrite } from "../../contracts/src/application";
 import type { Store } from "./store";
 
-type StoredNode = Omit<WorkMemoryNode, "sources" | "childCount"> & { inbox?: true; fixedSummary?: true };
+type StoredNode = Omit<WorkMemoryNode, "sources" | "childCount"> & { inbox?: true; sensitive?:boolean;fixedSummary?: true };
 type NodeRow = { cursor: number; value: string };
 const words = (query: string) => [...new Set(query.match(/[\p{L}\p{N}]{2,}/gu) ?? [])].slice(0, 16);
 
@@ -151,7 +151,7 @@ export class WorkMemory {
         node = { ...node, summary: round.summary };
       }
     }
-    const { inbox: _inbox, fixedSummary: _fixedSummary, result, request, report, ...data } = node;
+    const { sensitive:_sensitive,inbox: _inbox, fixedSummary: _fixedSummary, result, request, report, ...data } = node;
     const state = detail && node.kind === "front" ? this.frontState(scope, node.id) : undefined;
     return { ...data, ...(detail && report ? { report, proofIds: roundProofs(node.id, report).map(proof => proof.id) } : {}), ...(state ? { state } : {}), ...(detail && result ? { result } : {}), ...(detail && request ? { request } : {}),
       childCount: count, sources: this.sources(scope, sourceNode) };
@@ -206,7 +206,7 @@ export class WorkMemory {
     if (!node || node.status !== "active") return undefined;
     const terminal: StoredNode = { ...node, outcome, status: queue && !sensitive ? "queued" : "unavailable",
       summary: sensitive ? "Síntese indisponível para esta rodada." : `Rodada ${outcome === "verified" || outcome === "completed" ? "concluída" : "encerrada"}.`,
-      ...(sensitive ? { title: "Rodada com leitura sensível", request: undefined } : {}),
+      ...(sensitive ? { sensitive:true, title: "Rodada com leitura sensível", request: undefined } : {}),
       ...(!sensitive && report ? { report } : {}),
       ...(!sensitive && result ? { result: result.slice(0, 2400) } : {}),
       updatedAt: run.updatedAt, revision: node.revision + 1 };
@@ -338,17 +338,19 @@ export class WorkMemory {
     const parameters = !input.procedures && input.parentId ? [scope, input.parentId] : [scope];
     const match = terms.length ? "AND work_memory_search MATCH ?" : "";
     const from = terms.length ? "work_memory_search JOIN work_memory_nodes n ON n.rowid=work_memory_search.rowid" : "work_memory_nodes n";
+    const ranked=terms.length>0&&reg.product==="companion-mac";
+    const paging=ranked?"ORDER BY bm25(work_memory_search, 5.0, 2.0, 1.0),n.rowid DESC LIMIT ? OFFSET ?":"AND (? IS NULL OR n.rowid<?) ORDER BY n.rowid DESC LIMIT ?";
     const rows = this.store.db.prepare(`SELECT n.rowid AS cursor,n.value FROM ${from}
       WHERE n.namespace=? AND n.deleted=0 ${filter} ${match}
       AND (coalesce(json_extract(n.value,'$.inbox'),0)=0 OR EXISTS (
         SELECT 1 FROM work_memory_nodes child WHERE child.parent=n.id AND child.deleted=0))
-      AND (? IS NULL OR n.rowid<?) ORDER BY n.rowid DESC LIMIT ?`)
+      ${paging}`)
       .all(...parameters, ...(terms.length ? [terms.map(term => `"${term}"`).join(" OR ")] : []),
-        input.before ?? null, input.before ?? null, limit + 1) as NodeRow[];
+        ...(ranked?[limit+1,input.before??0]:[input.before ?? null, input.before ?? null, limit + 1])) as NodeRow[];
     const { pending } = this.store.db.prepare(`SELECT count(*) AS pending FROM work_memory_nodes WHERE namespace=?
       AND kind='round' AND deleted=0 AND json_extract(value,'$.status') IN ('active','queued')`).get(scope) as { pending: number };
     return { items: rows.slice(0,limit).map(row => this.project(scope, JSON.parse(row.value) as StoredNode)),
-      next: rows.length > limit ? rows[limit - 1]!.cursor : null, pending };
+      next: rows.length > limit ? (ranked?(input.before??0)+limit:rows[limit - 1]!.cursor) : null, pending };
   }
 
   overview(reg: Registration, input: WorkMemoryQuery = {}): WorkMemoryOverview {

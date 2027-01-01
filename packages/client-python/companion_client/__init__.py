@@ -427,6 +427,12 @@ class AgentClient:
                 if self.socket:
                     self.socket.settimeout(previous_timeout)
 
+    def project_command(self, command: dict):
+        return self.call("projects.command", command)
+
+    def guide_run(self, run_id: str, message_id: str, key: str, text: str) -> dict:
+        return self.call("desktop.guide", {"id": run_id, "messageId": message_id, "key": key, "text": text})
+
     def engine_info(self) -> dict:
         """Return negotiated engine version, protocol, product and capabilities."""
         return self.call("engine.info")

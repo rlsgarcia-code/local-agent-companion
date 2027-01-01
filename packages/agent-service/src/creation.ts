@@ -1202,7 +1202,7 @@ export class CreationVault {
         j.detail = j.install ? "Instalação concluída" : "Arquivos conferidos";
       } catch (e) {
         j.status = this.closing && !j.install ? "working" : signal.aborted ? "cancelled" : "failed";
-        j.detail = (e as Error).message.slice(0, 320);
+        j.detail = signal.aborted && !this.closing ? "Geração interrompida antes da entrega. Confira as referências e tente novamente." : (e as Error).message.slice(0, 320);
         j.items = [];
       } finally {
         this.record(scope, j);
@@ -1653,7 +1653,7 @@ export class CreationVault {
         ) {
           this.working.get(key(scope, c.id))?.abort();
           job.status = "cancelled";
-          job.detail = "Cancelado";
+          job.detail = "Você cancelou este pedido. Revise as referências antes de tentar novamente.";
           this.record(scope, job);
         }
         return job.status;
